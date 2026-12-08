@@ -818,8 +818,8 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.jaro_winkler_of(a STRING, b STR
 );
 
 
--- The next eight functions bound a Jaro–Winkler score from above: if a bound is below a threshold, so is the score.
--- winkler's and jaro_most's parameters are ANY TYPE, as read_value's steps' are, because their arguments nest.
+-- The next five functions bound a Jaro–Winkler score from above: if a bound is below a threshold, so is the score.
+-- winkler's parameters are ANY TYPE, as read_value's steps' are, because its arguments nest.
 -- common_start returns the number of leading characters that two strings share, up to 4.
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.common_start(a STRING, b STRING) AS (
   IF(LEFT(a, 1) = LEFT(b, 1),
@@ -1246,7 +1246,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'cda340ae4723f31cbcd308d4ae098ceae54afafb41a5d67152c56fbbd701c5c9', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '66535b48191d6e1f1b23abd22f65e80f25fa6f727ada9a0cccf77f9bce7a555e', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 -- This file maps the input's columns to the fields that records.sql reads. It is the mapping of the generated data,
 -- whose columns design/generate.py writes. A deployment keeps its own mapping, in the same form, outside the
@@ -2630,14 +2630,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT 'cda340ae4723f31cbcd308d4ae098ceae54afafb41a5d67152c56fbbd701c5c9' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT '66535b48191d6e1f1b23abd22f65e80f25fa6f727ada9a0cccf77f9bce7a555e' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'cda340ae4723f31cbcd308d4ae098ceae54afafb41a5d67152c56fbbd701c5c9', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '66535b48191d6e1f1b23abd22f65e80f25fa6f727ada9a0cccf77f9bce7a555e', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -2734,7 +2734,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'cda340ae4723f31cbcd308d4ae098ceae54afafb41a5d67152c56fbbd701c5c9', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '66535b48191d6e1f1b23abd22f65e80f25fa6f727ada9a0cccf77f9bce7a555e', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.
