@@ -20,13 +20,13 @@
 -- them, as LAST_NAME_KANA || GIVEN_NAME_KANA does.
 -- config.toml's [input] columns lists every column read here.
 
--- input_rows holds each distinct input row as the file gave it, with its ID read as mapped reads it (nayose_id).
--- records.sql sets aside rows from it as they were given, and counts its rows per ID to find an ID given with
--- different content. Rows identical in every column are one: their hash (row_hash) is (BigQuery's DISTINCT refuses an
--- array). shortcut: two different rows of one 64-bit hash would be one, about one chance in 20 million at 1.3M rows.
+-- input_rows holds each distinct input row's hash (row_hash), with its ID read as mapped reads it (nayose_id): two
+-- small columns, whatever the input's width. records.sql counts the hashes per ID to find an ID given with different
+-- content, and reads the rows it sets aside from input by their hash. Rows identical in every column are one hash.
+-- shortcut: two different rows of one 64-bit hash would be one, about one chance in 20 million at 1.3M rows.
 CREATE OR REPLACE TEMP TABLE input_rows AS
-SELECT read_value(CONT_ID, TRUE, @nulls) AS nayose_id, * FROM input AS given_row
-WHERE TRUE QUALIFY ROW_NUMBER() OVER (PARTITION BY row_hash(given_row)) = 1;
+SELECT DISTINCT read_value(CONT_ID, TRUE, @nulls) AS nayose_id, row_hash(given_row) AS row_hash
+FROM input AS given_row;
 
 -- firsts takes each list's first item, in a step of its own: read_value reads its argument in several places.
 CREATE OR REPLACE TEMP TABLE mapped AS

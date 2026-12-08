@@ -300,18 +300,23 @@ def unmapped(engine: Engine, c: dict, looks: dict[str, str]) -> pd.DataFrame | N
     sample = int(c["report"]["sample_records"])
     con.execute(f"CREATE OR REPLACE TEMP TABLE nayose_sample AS SELECT {cast} FROM input LIMIT {sample}")
     n = max(1, con.execute("SELECT COUNT(*) FROM nayose_sample").fetchall()[0][0])
-    filled = "SELECT * FROM (UNPIVOT nayose_sample ON COLUMNS(*) INTO NAME c VALUE v) WHERE trim(v, ?) <> ''"
-    counted = con.execute(f"SELECT c, COUNT(*), COUNT(DISTINCT v) FROM ({filled}) GROUP BY c", [BLANK]).fetchall()
-    shape = {x: (k / n, d / max(1, k)) for x, k, d in counted}
-    fits = {x: {} for x in columns}
-    for field, regex in looks.items():
-        matched = con.execute(f"SELECT c, AVG(regexp_matches(v, ?)::INT) FROM ({filled}) GROUP BY c", [regex, BLANK])
-        for x, share in matched.fetchall():
-            fits[x][field] = share
+    con.execute("CREATE OR REPLACE TEMP TABLE nayose_values AS SELECT * FROM "  # a table, read by every thread
+                "(UNPIVOT nayose_sample ON COLUMNS(*) INTO NAME c VALUE v)")
+    shares = "".join(f", AVG(regexp_matches(v, {sql_text(regex)})::INT)" for regex in looks.values())
+    counted = con.execute(f"SELECT c, COUNT(*), COUNT(DISTINCT v){shares} "  # one pass over the sample: every look
+                          "FROM nayose_values WHERE trim(v, ?) <> '' GROUP BY c", [BLANK]).fetchall()
+    con.execute("DROP TABLE nayose_values")
+    shape = {x: (k / n, d / max(1, k)) for x, k, d, *_ in counted}
+    fits = {x: {} for x in columns} | {x: dict(zip(looks, matched)) for x, _, _, *matched in counted}
     best = {x: max(fits[x].items(), key=lambda kv: kv[1], default=("", 0.0)) for x in columns}
     rows = [dict(column=x, filled=shape.get(x, (0.0, 0.0))[0], distinct=shape.get(x, (0.0, 0.0))[1],
                  looks_like=best[x][0] if best[x][1] > 0 else "", share=best[x][1]) for x in columns]
     return pd.DataFrame(rows).sort_values(["share", "filled"], ascending=False, kind="stable", ignore_index=True)
+
+
+def sql_text(s: str) -> str:
+    """Return `s` as an SQL string literal: a constant, so DuckDB compiles a regex once, not a row at a time."""
+    return "'" + s.replace("'", "''") + "'"
 
 
 def code_version() -> str:
@@ -383,19 +388,50 @@ def character_kind(ch: str) -> str:
 
 def shape(value: str) -> str:
     """Return a value's shape: each run of one kind of character, with the run's length past one (03-1234 → D2-D4)."""
-    runs = ((kind, len(list(run))) for kind, run in itertools.groupby(map(character_kind, value)))
-    return "".join(kind + (str(n) if n > 1 else "") for kind, n in runs)
+    return runs("".join(map(character_kind, value)))
+
+
+def runs(kinds: str) -> str:
+    """Return text of characters' kinds as its runs: each run's kind, with its length past one (DD-DDDD → D2-D4)."""
+    counted = ((kind, len(list(run))) for kind, run in itertools.groupby(kinds))
+    return "".join(kind + (str(n) if n > 1 else "") for kind, n in counted)
+
+
+def kinds_sql(x: str) -> str:
+    """Return DuckDB SQL giving the text `x` with each character its kind, as character_kind gives it. A Latin
+    letter's ranges go first: the other kinds are letters themselves, which a later range must not read again."""
+    ranges = {}  # each kind's ranges, one regex a kind
+    for low, high, kind in sorted(CHARACTER_KINDS, key=lambda k: k[2] not in ("A", "Ａ")):
+        ranges[kind] = ranges.get(kind, "") + f"{low}-{high}"
+    for kind, chars in ranges.items():
+        x = f"regexp_replace({x}, '[{chars}]', '{kind}', 'g')"
+    return x
 
 
 def report_shapes(engine: Engine, sample: int) -> list[str]:
-    """Return SHAPES: each input column's commonest shapes, mapped or not, on the input's first `sample` rows."""
-    frame = engine.con.execute(f"SELECT CAST(COLUMNS(*) AS VARCHAR) FROM input LIMIT {sample}").df()
+    """Return SHAPES: each input column's commonest shapes, mapped or not, on the input's first `sample` rows.
+
+    DuckDB reads the characters' kinds (kinds_sql) and counts each column's distinct texts of kinds: Python makes
+    each distinct one a shape, never a value. A tie is broken as the values come, by the row a shape is first in.
+    """
+    con, columns = engine.con, [x for x, _ in engine.columns("input")]
+    read = con.execute(f"SELECT COUNT(*) FROM (SELECT 1 FROM input LIMIT {sample})").fetchone()[0]
+    con.execute("CREATE OR REPLACE TEMP TABLE nayose_values AS SELECT * FROM (UNPIVOT (SELECT rowid AS nayose_row, "
+                f"CAST(COLUMNS(*) AS VARCHAR) FROM input LIMIT {sample}) ON COLUMNS(* EXCLUDE (nayose_row)) "
+                "INTO NAME c VALUE v)")  # a table, read by every thread: the sample alone is one row group, one thread
+    counted = con.execute(f"SELECT c, {kinds_sql('v')} AS k, COUNT(*), MIN(nayose_row) FROM nayose_values "
+                          "WHERE trim(v, ?) <> '' GROUP BY c, k", [BLANK]).fetchall()
+    con.execute("DROP TABLE nayose_values")
+    found = {x: {} for x in columns}  # each column's shapes: [values, the first row]
+    for x, kinds, n, first in counted:
+        held = found[x].setdefault(runs(kinds), [0, first])
+        held[0], held[1] = held[0] + n, min(held[1], first)
     rows = []
-    for column in frame.columns:
-        values = [v for v in frame[column].dropna() if v.strip(BLANK)]
-        shapes = collections.Counter(map(shape, values))
-        top = [f"{s} {n / len(values):.0%}" for s, n in shapes.most_common(4) if n >= AT_LEAST]  # shortcut: 4 a column
-        rows.append(dict(column=column, filled=percent(len(values) / max(len(frame), 1)), shapes=number(len(shapes)),
+    for column, shapes in found.items():
+        values = sum(n for n, _ in shapes.values())
+        commonest = sorted(shapes.items(), key=lambda kv: (-kv[1][0], kv[1][1]))[:4]  # shortcut: 4 a column
+        top = [f"{s} {n / values:.0%}" for s, (n, _) in commonest if n >= AT_LEAST]
+        rows.append(dict(column=column, filled=percent(values / max(read, 1)), shapes=number(len(shapes)),
                          commonest=" · ".join(top)))
     return [f"SHAPES  (each input column's commonest shapes, on its first {sample:,} rows: D a digit, K katakana, "
             f"H hiragana, C kanji, A a letter, _ a space, Ｄ Ａ ＿ ｋ full or half width; {AT_LEAST}+ values a shape)",
@@ -421,9 +457,12 @@ def report_key_table(engine: Engine, c: dict) -> list[str]:
       FROM generators AS n LEFT JOIN listed ON listed.g = n.name LEFT JOIN found ON found.g = n.name
       LEFT JOIN blocks ON blocks.g = n.g WHERE n.used ORDER BY only_it DESC, candidates DESC, name""").df()
 
+    sets = [(set(g), n) for g, n in con.execute(  # the matches no rule finds, by their generators: read once
+        "SELECT generators, COUNT(*) FROM key_matches WHERE NOT ruled AND generators <> [''] GROUP BY generators"
+    ).fetchall()]
+
     def lost(drop: list[str]) -> int:  # the matches each of whose generators would go, which no rule finds
-        return con.execute("SELECT COUNT(*) FROM key_matches WHERE NOT ruled AND generators <> [''] "
-                           "AND list_has_all(?, generators)", [drop]).fetchone()[0] if drop else 0
+        return sum(n for g, n in sets if g <= set(drop))
     drop = list(table.loc[table["only_it"] == 0, "generator"])
     while lost(drop):
         drop.remove(min(drop, key=lambda k: lost([x for x in drop if x != k])))

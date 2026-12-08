@@ -102,7 +102,7 @@ class Engine(typing.Protocol):
     def frame(self, sql: str, values: dict | None = None) -> pd.DataFrame: ...  # a small result only
     def columns(self, table: str) -> list[tuple[str, str]]: ...  # a table's columns, as (name, type)
     def put(self, table: str, frame: pd.DataFrame) -> None: ...  # a small frame made a table
-    def read_parquet(self, table: str, files: list, columns: list[str] = ()) -> None: ...  # input files as a table
+    def read_parquet(self, table: str, files: list, columns: list[str] = ()) -> None: ...  # files as a table
     def scratch(self) -> contextlib.AbstractContextManager: ...  # temporary tables that end with it
     def close(self) -> None: ...
 
@@ -264,9 +264,10 @@ def null_regex(nulls: list[str]) -> str:
 def records(engine: Engine, files: list | None, temp: set | None = None) -> None:
     """Run stage 1 on `engine`: load the input files, then run mapping.sql and records.sql.
 
-    The files become the table input, with every column mapping.sql reads that a file lacks, as missing; with
-    `files` None, the table input is used as it is. With `temp`, a lookup's temporary tables, the input is a record
-    asked about, and the stage writes temporary tables alone (run_file). O(Δ·L), plus O(N) for the placeholders.
+    The files become the table input (on DuckDB a view of them, read in place), with every column mapping.sql reads
+    that a file lacks, as missing; with `files` None, the table input is used as it is. With `temp`, a lookup's
+    temporary tables, the input is a record asked about, and the stage writes temporary tables alone (run_file).
+    O(Δ·L), plus O(N) for the placeholders.
     """
     lookup = temp is not None
     c = config()
@@ -279,9 +280,12 @@ def records(engine: Engine, files: list | None, temp: set | None = None) -> None
     run_file(engine, mapping(), temp=temp, **values_of("mapping"))
     stage(engine, "records", temp=temp, **values_of("records", lookup=lookup))
     if files is not None and engine.name == "duckdb":
-        # DuckDB holds a temporary table whole, so it keeps only the rows the report samples (unmapped)
+        # DuckDB's input is a view of the files: the rows the report samples (unmapped) are kept as a table, which a
+        # lookup of the same engine replaces
         sample = int(c["report"]["sample_records"])
-        engine.run(f"CREATE OR REPLACE TEMP TABLE input AS SELECT * FROM input LIMIT {sample}")
+        engine.run(f"CREATE OR REPLACE TEMP TABLE input_head AS SELECT * FROM input LIMIT {sample}")
+        engine.run("DROP VIEW input")
+        engine.run("ALTER TABLE input_head RENAME TO input")
 
 
 def values_of(name: str, refit: bool = True, lookup: bool = False, given: bool = True) -> dict:

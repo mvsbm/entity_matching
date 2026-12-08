@@ -248,16 +248,19 @@ class DuckDB:
     """Run nayose's SQL on DuckDB, in process, after translating it (duckdb_sql), with twins of BigQuery's functions.
 
     A run's tables are in the database file at `path`, or in memory with a spill folder of its own when `path` is
-    None. `compute` holds DuckDB's settings (threads, memory_limit, temp_directory). With `read_only`, only
-    temporary objects can be made.
+    None. `compute` holds DuckDB's settings (threads, memory_limit, temp_directory). memory_limit is MEMORY_LIMIT
+    unless given: past it DuckDB spills to disk, and the rest of the machine's memory is left to Python (the
+    comparisons, EM) and to everything else the machine runs. With `read_only`, only temporary objects can be made.
     """
     name = "duckdb"
     MISSING = (duckdb.CatalogException,)  # what a query of a table the run lacks raises
+    MEMORY_LIMIT = "50%"  # of the machine's memory (DuckDB's own default is 80%)
 
     def __init__(self, path: Path | None = None, compute: dict | None = None, read_only: bool = False) -> None:
         self.con = duckdb.connect(str(path) if path else ":memory:", read_only=read_only)
         self.spill = None
-        settings = {k: v for k, v in (compute or {}).items() if v not in ("", None)}
+        given = {k: v for k, v in (compute or {}).items() if v not in ("", None)}
+        settings = {"memory_limit": self.MEMORY_LIMIT} | given
         if not path and "temp_directory" not in settings:  # spilled records in a folder only this job can read
             self.spill = tempfile.mkdtemp(prefix="nayose-spill-")
             settings["temp_directory"] = self.spill
@@ -314,31 +317,35 @@ class DuckDB:
             self.con.unregister("nayose_put")
 
     def read_parquet(self, table: str, files: list[Path], columns: list[str] = (), lists: list[str] = ()) -> None:
-        """Load Parquet files as the temporary table `table`, their columns joined by name.
+        """Make Parquet files the temporary view `table`, their columns joined by name.
 
         Each column of each file gets a name of its own (names), and each of `columns` the files lack is added, as
         missing. A column of `lists` is a list of text: added as one if the files lack it, and a value given plain (not
-        in a list) is read as a list of that one item. Text that isn't UTF-8 is refused. The files are copied once, as
-        the mapping reads them twice and a file read in place each time is slower. The table is temporary: nothing
-        reads it past the job that loads it, so the run's file keeps no copy.
+        in a list) is read as a list of that one item. The files are read in place, never copied: a statement reads
+        only the columns it names, a row group at a time, so a wide file costs no memory for the columns no step
+        reads. Text that isn't UTF-8 is refused where it is read (the mapping reads every column).
         """
         def quote(n: str) -> str:
             return '"' + n.replace('"', '""') + '"'
 
-        parts = [f"SELECT * FROM read_parquet(?) AS t({', '.join(map(quote, names(pq.read_schema(f).names)))})"
-                 for f in files]
-        self.con.execute(f'CREATE OR REPLACE TEMP TABLE "{table}" AS ' + " UNION ALL BY NAME ".join(parts),
-                         [str(f) for f in files])
+        files_read = " UNION ALL BY NAME ".join(
+            f"SELECT * FROM read_parquet('{str(f).replace(chr(39), chr(39) * 2)}') "
+            f"AS t({', '.join(map(quote, names(pq.read_schema(f).names)))})" for f in files)
+        for kind in ("TABLE", "VIEW"):  # whichever an earlier load left (DuckDB drops a name of its own kind only)
+            with contextlib.suppress(duckdb.CatalogException):
+                self.con.execute(f"DROP {kind} IF EXISTS {quote(table)}")
+        self.con.execute(f"CREATE TEMP VIEW {quote(table)} AS {files_read}")
         have = {n.casefold(): (n, kind) for n, kind in self.columns(table)}
         listed = {c.casefold() for c in lists}
-        for c in columns:
-            if c.casefold() not in have:
-                kind = "VARCHAR[]" if c.casefold() in listed else "VARCHAR"
-                self.con.execute(f'ALTER TABLE "{table}" ADD COLUMN {quote(c)} {kind}')
-            elif c.casefold() in listed and not have[c.casefold()][1].endswith("[]"):
-                n = quote(have[c.casefold()][0])
-                self.con.execute(f'ALTER TABLE "{table}" ALTER COLUMN {n} TYPE VARCHAR[] '
-                                 f'USING IF({n} IS NULL, NULL, [CAST({n} AS VARCHAR)])')
+        plain = [quote(have[c.casefold()][0]) for c in columns
+                 if c.casefold() in listed and c.casefold() in have and not have[c.casefold()][1].endswith("[]")]
+        added = [f"CAST(NULL AS {'VARCHAR[]' if c.casefold() in listed else 'VARCHAR'}) AS {quote(c)}"
+                 for c in columns if c.casefold() not in have]
+        if plain or added:
+            lists_made = ", ".join(f"IF({n} IS NULL, NULL, [CAST({n} AS VARCHAR)]) AS {n}" for n in plain)
+            self.con.execute(f"CREATE OR REPLACE TEMP VIEW {quote(table)} AS SELECT *"
+                             f"{f' REPLACE ({lists_made})' if plain else ''}{''.join(f', {a}' for a in added)} "
+                             f"FROM ({files_read})")
 
     @contextlib.contextmanager
     def scratch(self):

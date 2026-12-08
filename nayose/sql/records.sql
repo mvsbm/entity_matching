@@ -48,16 +48,21 @@ CREATE OR REPLACE TEMP TABLE this_batch AS SELECT COALESCE(MAX(batch) + 1, 0) AS
 --    The list of IDs held twice leaves out a missing ID, because a NULL in a NOT IN list fails the test for every row.
 
 CREATE OR REPLACE TABLE set_aside AS
-SELECT * EXCEPT (nayose_id),
-  CASE WHEN nayose_id IS NULL OR blank(nayose_id) THEN 'no ID'
-       WHEN nayose_id IN (SELECT id FROM records) THEN 'already in the run'
-       ELSE 'the same ID with different content' END AS reason
-FROM input_rows
-WHERE nayose_id IS NULL
-   OR blank(nayose_id)
-   OR nayose_id IN (SELECT id FROM records)
-   OR nayose_id IN (SELECT nayose_id FROM input_rows WHERE nayose_id IS NOT NULL
-                    GROUP BY nayose_id HAVING COUNT(*) > 1);
+WITH flagged AS (  -- the hashes of the rows set aside: DuckDB reads input only if there is one, BigQuery scans it
+  SELECT row_hash,
+    CASE WHEN nayose_id IS NULL OR blank(nayose_id) THEN 'no ID'
+         WHEN nayose_id IN (SELECT id FROM records) THEN 'already in the run'
+         ELSE 'the same ID with different content' END AS reason
+  FROM input_rows
+  WHERE nayose_id IS NULL
+     OR blank(nayose_id)
+     OR nayose_id IN (SELECT id FROM records)
+     OR nayose_id IN (SELECT nayose_id FROM input_rows WHERE nayose_id IS NOT NULL
+                      GROUP BY nayose_id HAVING COUNT(*) > 1)
+)
+SELECT given_row.*, flagged.reason
+FROM input AS given_row JOIN flagged ON row_hash(given_row) = flagged.row_hash
+WHERE TRUE QUALIFY ROW_NUMBER() OVER (PARTITION BY flagged.row_hash) = 1;
 
 
 -- 2. Each field is standardized by its chain of steps, in order. A value that its chain leaves empty is missing.
