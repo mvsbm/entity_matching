@@ -52,7 +52,7 @@ def population(spec) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 @contextlib.contextmanager
-def variant(**changed):  # config.toml with these values changed (fit's prior_recall, input's columns), for the runs inside
+def variant(**changed):  # config.toml with these values changed (input's columns), for the runs inside
     text = (nayose.HERE / "config.toml").read_text(encoding="utf-8")
     for key, value in changed.items():
         lines = text.splitlines()
@@ -131,13 +131,11 @@ def quality(engine: DuckDB, truth: pd.DataFrame) -> dict:
 
 
 def scenarios() -> pd.DataFrame:
-    base, measured = SPEC, float(nayose.config()["fit"]["prior_recall"])
+    base = SPEC
     variants = {"as reported (seed 0)": (base, {}), "seed 1": (replace(base, seed=1), {}), "seed 2": (replace(base, seed=2), {}),
                 "typos doubled": (replace(base, name_typo_rate=2 * base.name_typo_rate, phone_typo_rate=2 * base.phone_typo_rate,
                                           address_typo_rate=2 * base.address_typo_rate), {}),
-                "fields emptier (last column 45% filled)": (replace(base, rate_end=0.45), {}),
-                "prior_recall halved (λ ×2)": (base, {"prior_recall": 0.5 * measured}),  # λ changes by 2×, so every weight by about ±1 bit
-                "prior_recall ×1.5 (λ ×⅔)": (base, {"prior_recall": 1.5 * measured})}
+                "fields emptier (last column 45% filled)": (replace(base, rate_end=0.45), {})}
     rows, made = [], {}
     for name, (spec, changed) in variants.items():
         if repr(spec) not in made:

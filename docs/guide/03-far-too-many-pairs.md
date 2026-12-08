@@ -23,9 +23,9 @@ The standard answer is **blocking**: compare two records only if they already sh
 
 $$P = \sum_{\text{blocks}} \binom{k}{2}$$
 
-A generator's key can combine fields, such as the phone and the prefecture. `score.sql` writes 18 generators of such keys, built from the phone, the address, the address code, the CIF ID, the folded names and their readings, the postal code, the prefecture and the birth date.
+A generator's key can combine fields, such as the phone and the prefecture. `score.sql` writes 19 generators of such keys, built from the phone, the address, the address code, the CIF ID, the folded names and their readings, the postal code, the prefecture and the birth date.
 
-**One-deletion keys.** Each record also emits its value with each single character deleted, so two values one edit apart always share a key ([below](#keeping-every-potential-match)). `score.sql` writes four generators of them. Together they are the 22 **candidate generators**, each written once and chosen by name in `config.toml` `[score] generators`.
+**One-deletion keys.** Each record also emits its value with each single character deleted, so two values one edit apart always share a key ([below](#keeping-every-potential-match)). `score.sql` writes five generators of them, one of them over the name and the birth date together, so one typo in either still shares a key. Together they are the 24 **candidate generators**, each written once and chosen by name in `config.toml` `[score] generators`.
 
 **Two more, measured at design time and left out.** A **sorted neighbourhood** sorts all records by a value, such as the folded name, and compares each record with the next three (a window of 4): a typo near the end of a name keeps the record close in the sorted order. Its reach shrinks as the file grows ([below](#keeping-every-potential-match)). **TF-IDF neighbours** cut each name into overlapping pieces of 2–3 characters, give rare pieces more weight, and compare each record with its 5 most similar names (a cosine similarity of at least 0.5): this finds typos anywhere in a name, even in the first character. It compares every record with every other ([below](#scaling-to-a-million-records)).
 
@@ -55,7 +55,7 @@ Measured at design time on train, for the 6,355 true pairs the rules missed. Eac
 | + TF-IDF (person, company) | 33,126 | 86.1% |
 | + the scalable generators, the name's reading and last sounds, and the birth date (below) | 96,672 | 89.2% |
 
-The folded names find the most for the pairs they make; the sorted windows make the most pairs. The method lists pairs by 22 of these 30 generators, all of which make keys. It leaves out the phone, the address and the address code alone, which grow with the square of the file, TF-IDF, which compares every name with every other, and the sorted windows, whose reach shrinks as the file grows (next sections). On validation it lists **2,869 candidates holding 79.6% of the 2,198 true pairs the rules missed**, while skipping 99.995% of all pairs. On train, every true pair that could reach the threshold shares one of its keys, at train's size and at a million records ([below](#keeping-every-potential-match)), so the pairs it leaves out lack the evidence to reach the threshold.
+The folded names find the most for the pairs they make; the sorted windows make the most pairs. When these were measured, the method listed pairs by 22 of these 30 generators, all of which make keys. It has since added two keys on the name and the birth date (`name_birth_date_deletions`, and `given_name_birth_date` for a family name that changed), for files whose birth dates are well filled, and its default list leaves out `person_name`, as `name_reading` finds every pair it finds. It leaves out the phone, the address and the address code alone, which grow with the square of the file, TF-IDF, which compares every name with every other, and the sorted windows, whose reach shrinks as the file grows (next sections). On validation it lists **2,869 candidates holding 79.6% of the 2,198 true pairs the rules missed**, while skipping 99.995% of all pairs. On train, every true pair that could reach the threshold shares one of its keys, at train's size and at a million records ([below](#keeping-every-potential-match)), so the pairs it leaves out lack the evidence to reach the threshold.
 
 **In short:** a few cheap generators find most duplicates; the extra ones buy the last few percentage points.
 
@@ -95,7 +95,7 @@ Each generator's pairs on train split into pairs of one entity, P_same, which gr
 | · the scores | O(C·K·L²) | as C | |
 | `decide.sql`: the entities people's decisions make | O(D + N) | N | 0.18 s |
 
-*N records · n = 100,000 records in the fit's sample · S = 10⁷ pairs sampled for u · K comparisons (6) · P_em pairs in EM's blocks · L characters in a value · P_r, P_g pairs in a rule's or a generator's blocks · U records queried, q n-grams per name · C candidates · D people's decisions. The rows in bold are left out of the method. Every symbol and step: [performance](../performance.md#end-to-end-the-cost-of-every-step).*
+*N records · n = 125,000 records in the fit's sample · S = 10⁷ pairs sampled for u · K comparisons (6) · P_em pairs in EM's blocks · L characters in a value · P_r, P_g pairs in a rule's or a generator's blocks · U records queried, q n-grams per name · C candidates · D people's decisions. The rows in bold are left out of the method. Every symbol and step: [performance](../performance.md#end-to-end-the-cost-of-every-step).*
 
 Everything is near-linear except two sorts of step:
 
@@ -127,7 +127,7 @@ Each generator splits the 10,000 phone values into hundreds of thousands of comb
 
 An exact address would defeat F2's purpose, which is address typos. The first three characters survive typos later in the address.
 
-**Fix 3: fit on a fixed-size sample, then measure u on the file.** The fit takes a fixed sample of 100,000 records, made of whole postal areas, so a household's records stay together. On it, λ (the chance that two random records are the same entity) comes from near-certain rules, and m from EM. The fit's own u sample, 10⁶ pairs, feeds only EM. Then u, how often two different entities agree on a field by chance, is measured on the whole file:
+**Fix 3: fit on a fixed-size sample, then measure u on the file.** The fit takes a fixed sample of 125,000 records, made of whole postal areas (a record without a postal code goes with its name), so a household's records stay together. On it, m comes from EM; λ (the chance that two random records are the same entity) comes from the whole file's pairs equal on a name and a birth date or phone, beyond chance. The fit's own u sample, 10⁶ pairs, feeds only EM. Then u, how often two different entities agree on a field by chance, is measured on the whole file:
 
 - **Counted** for the leading exact levels, from value counts.
 - **Counted** for a one-edit level right after them on the same column: the CIF ID, the phone and the birth date "one digit off". The distinct values are joined on their one-deletion keys, so these three comparisons need no sample at all.
@@ -241,7 +241,7 @@ On train, every true pair that could reach the threshold shares a key, at its si
 - `nayose/sql/score.sql`: the generators by name, their order each one's bit in a pair's `mask`; 2. The keys (`made_keys`, the changed records' keys, a deletion generator's every value with one character deleted; `every_key`, the index of every record's keys; `key_blocks`, the blocks the batch's keys name, each with its records counted; `listed`, the pairs of the blocks under `@oversized`, each with its `mask`); 4. The gate (`gate_pairs`, each oversized block's sample; `gated`, each block's `verdict`: listed or skipped); 5. The candidates (`cands`, with the generators whose keys listed each pair); 3. The model's bits (`level_bits`; `bound_of`, the most points a pair's cheap tests allow)
 - `nayose/config.toml` `[score]`: `generators` (the generators a run uses, by name), `oversized` (64), `search_floor` (0 points), `keep_from` (0 points: the pairs a run keeps)
 - `nayose/sql/records.sql`, 6. The copies: the fields behind the compound keys (`any_name__initial`, `postal_code__first3`, `address__address_first3`, `person_name__kana_fold_long_vowel_last3`)
-- `nayose/sql/fit.sql`: 1. The sample (`fit_sample`, whole postal areas by hash); 2. u: 2b `u_counted` (the leading exact levels, from value counts), 2c `u_one_edit` (a one-edit level after them, through one-deletion keys), 2d `u_drawn` and `u_patterns` (the rest sampled); 3. The model's `u_filled` (what bounds a level no sampled pair reached); `config.toml` `[fit]`: `fit_records`, `fit_u_max_pairs`, `u_max_pairs`
+- `nayose/sql/fit.sql`: 1. The sample (`fit_sample`, whole postal areas, else names, by hash); 2. u: 2b `u_counted` (the leading exact levels, from value counts), 2c `u_one_edit` (a one-edit level after them, through one-deletion keys), 2d `u_drawn` and `u_patterns` (the rest sampled); 3. The model's `u_filled` (what bounds a level no sampled pair reached); `config.toml` `[fit]`: `fit_records`, `fit_u_max_pairs`, `u_max_pairs`
 - `nayose/em.py`: `exact_u`, `sampled_u`, `u_bound`, `assemble` (u on the file)
 - `scripts/benchmark.py`: `cost`, whole builds on generated files from 13,000 to a million records
 

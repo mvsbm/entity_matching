@@ -237,8 +237,8 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.fit_model(counts STRING, settin
 
 The model has three sorts of number:
 
-    λ   how likely two random records are one entity: the pairs the near-certain rules find (the prior), divided by
-        the share of all matches those rules find (prior_recall), divided by every pair of the sample.
+    λ   how likely two random records are one entity: the file's pairs equal on the name and on the birth date (or the
+        phone) beyond what chance gives, over the share m of matches equal on both, over the pairs that fill both.
     u   how often two different entities fall into a level by chance: counted exactly where fit.sql counts it, else
         measured on sampled pairs, else, when no sampled pair reached the level, an upper bound.
     m   how often one entity's two records fall into a level: learned by EM sessions on the sample's pairs that
@@ -263,11 +263,8 @@ MAX_ITERATIONS = 25  # Splink's max_iterations
 CONVERGED = 1e-4  # Splink's em_convergence: stop once no m and no λ moves by more than this
 ELSE = "else"  # the label of each comparison's last level: none of the others
 LAMBDA_CAP = 1 - 1e-9  # the most the rescaled λ can be, a hair under 1, so that its log-odds stay finite (score.sql's)
-PRIOR_RULES = {  # fit_prior's columns, named as the report names the rules
-    "cif_name": "customer_id + full_name",
-    "cif_company": "customer_id + company_name",
-    "name_code_phone": "full_name + address_code + phone",
-}
+ANCHORS = ("birth", "phone")  # fit_prior counts pairs equal on the person's name and on each of these, exactly
+REFITS = 2  # shortcut: m from λ, then λ from m, twice (START_M only starts λ off); raise it if λ still moves
 
 
 def fit(counts: str, settings: str, given_fit: str | None = None) -> str:
@@ -286,10 +283,10 @@ def fit(counts: str, settings: str, given_fit: str | None = None) -> str:
     # by comparison, then the strongest level first
     levels = sorted(tables["levels"], key=lambda lv: (lv["position"], -lv["gamma"]))
     measures = measured(tables, config)
-    model = (json.loads(given_fit)["model"] if given_fit is not None
-             else learn(levels, measures["sample"], tables["prior"][0], tables["patterns"] or [], config))
     file = measures["file"]
     exact = exact_u(levels, file)
+    model = (json.loads(given_fit)["model"] if given_fit is not None
+             else learn(levels, measures["sample"], tables["prior"][0], tables["patterns"] or [], config, exact))
     sampled = sampled_u(levels, file, [x for x in comparisons(levels) if ELSE not in exact.get(x, {})])
     return fitted(model, assemble(model, file, sampled), file["n"])
 
@@ -402,29 +399,37 @@ def comparisons(levels: list[dict]) -> list[str]:
 
 # ---------- the model learned on the sample ----------
 
-def learn(levels: list[dict], counts: dict, prior_counts: dict, patterns: list[dict], settings: dict) -> dict:
-    """Learn the model on the sample: u, then λ, then m by the EM sessions in order.
+def learn(levels: list[dict], counts: dict, prior_counts: dict, patterns: list[dict], settings: dict,
+          file_exact: dict[str, dict[str, float]]) -> dict:
+    """Learn the model on the sample: u, then m by the EM sessions in order and λ from the anchors, REFITS times.
 
-    Raises ValueError when no near-certain rule, or no session's field, finds a pair in the sample, or the rules find
-    more pairs than their recall allows.
+    `file_exact` is each counted level's u on the file, where the anchors are counted. Raises ValueError when no
+    session's field joins two records of the sample, or the anchors give no evidence (prior_rate).
     """
     names = comparisons(levels)
     model, filled_u = sample_u(levels, counts, names)
-    records, prior_pairs = prior_counts["records"], prior_counts["prior_pairs"]
-    rules_found = [rule for rule in PRIOR_RULES if prior_counts[rule]]
+    records = prior_counts["records"]
     sessions = [s["field"] for s in settings["em_sessions"]]
     patterns_of = {s: [tuple(p[n] for n in names) + (p["pairs"],) for p in patterns if p["session"] == s]
                    for s in sessions}
     em_pairs = {s: sum(p[-1] for p in patterns_of[s]) for s in sessions if patterns_of[s]}
-    lam = prior_rate(records, prior_pairs, rules_found, sessions, em_pairs, settings["prior_recall"])
+    if not em_pairs:
+        raise ValueError(f"no two records of the {records:,} the fit samples share {' or '.join(sessions)}, "
+                         "the pairs it learns from: map those fields to filled columns")
     with_pairs = [s for s in settings["em_sessions"] if s["field"] in em_pairs]
-    learned, filled_m = learn_m(model, with_pairs, patterns_of, names, lam)
+    # λ is a per-pair rate: counted on the file, it is rescaled to the sample's size, as fitted() rescales it back
+    scale = (prior_counts["file_records"] - 1) / max(records - 1, 1)
+    anchors = anchor_counts(prior_counts, file_exact)
+    lam = prior_rate(anchors, [START_M, START_M]) * scale
+    for _ in range(REFITS):
+        learned, filled_m = learn_m(model, with_pairs, patterns_of, names, min(lam, LAMBDA_CAP))
+        lam = prior_rate(anchors, anchor_m(model, filled_m, anchors["anchor"])) * scale
     adjusted = sensible_m(model, {tuple(x) for x in filled_m})
-    skipped = [PRIOR_RULES[r] for r in PRIOR_RULES if r not in rules_found] + [s for s in sessions if s not in em_pairs]
+    skipped = [s for s in sessions if s not in em_pairs]
     by_session = {s: [[name, label, m] for (name, label), m in m_of.items()] for s, m_of in learned.items()}
-    return dict(model, probability=lam, fit_records=records,
+    return dict(model, probability=min(lam, LAMBDA_CAP), fit_records=records,
                 notes=dict(fit_records=records, filled=dict(u=filled_u, m=filled_m), skipped=skipped, adjusted=adjusted,
-                           em_pairs=em_pairs, em_sessions=by_session))
+                           em_pairs=em_pairs, em_sessions=by_session, prior=anchors))
 
 
 def sample_u(levels: list[dict], counts: dict, names: list[str]) -> tuple[dict, list[list[str]]]:
@@ -439,26 +444,48 @@ def sample_u(levels: list[dict], counts: dict, names: list[str]) -> tuple[dict, 
     return model, filled_u
 
 
-def prior_rate(records: int, prior_pairs: int, rules_found: list[str], sessions: list[str], em_pairs: dict,
-               recall: float) -> float:
-    """Return λ: the pairs the near-certain rules find, over their recall, over every pair of the sample.
+def anchor_counts(prior_counts: dict, file_exact: dict[str, dict[str, float]]) -> dict:
+    """Return the file's evidence for λ: of the anchors, the one whose matches beyond chance are surest.
 
-    Raises ValueError when no near-certain rule, or no session's field, finds a pair in the sample, or the rules find
-    more pairs than their recall allows.
+    For each anchor, the name with one of ANCHORS: the pairs equal on both, those chance gives, and the pairs that fill
+    both. Chance is the two levels' u on the file, multiplied: two different people agree on a name and on a birth date
+    (or a phone) independently. The surest has the most matches beyond chance for the noise in its count (its square
+    root). Raises ValueError when no anchor's pairs are more than chance gives.
     """
-    if not rules_found:
-        raise ValueError(f"no two records of the {records:,} the fit samples agree on any near-certain rule "
-                         f"({'; '.join(PRIOR_RULES.values())}), so the chance that two records match can't be "
-                         "estimated: map the fields those rules read")
-    if not em_pairs:
-        raise ValueError(f"no two records of the {records:,} the fit samples share {' or '.join(sessions)}, "
-                         "the pairs it learns from: map those fields to filled columns")
-    all_pairs = int(records * (records - 1) / 2)
-    if prior_pairs > all_pairs * recall:
-        raise ValueError(f"the near-certain rules find {prior_pairs:,} of the {all_pairs:,} pairs, more than a recall "
-                         f"of {recall} allows (at least {prior_pairs / all_pairs:,.2f}): "
-                         "raise [fit] prior_recall, or make the prior rules stricter")
-    return prior_pairs / recall / all_pairs
+    found = []
+    for other in ANCHORS:
+        anchored, agree = prior_counts[f"{other}_anchored"], prior_counts[f"{other}_pairs"]
+        filled = anchored * (anchored - 1) / 2
+        chance = filled * file_exact.get("name", {}).get("exact", 0.0) * file_exact.get(other, {}).get("exact", 0.0)
+        if agree - chance >= 1:
+            found.append(dict(anchor=other, agree=agree, chance=chance, filled=filled, anchored=anchored))
+    if not found:
+        raise ValueError(f"no more pairs of the {prior_counts['file_records']:,} records agree on name and "
+                         f"{' or on name and '.join(ANCHORS)} than chance gives, so the chance that two records match "
+                         "can't be estimated: map person_name, and birth_date or phone, to filled columns")
+    return max(found, key=lambda a: (a["agree"] - a["chance"]) / math.sqrt(a["agree"]))
+
+
+def anchor_m(model: dict, filled_m: list[list[str]], other: str) -> list[float]:
+    """Return the m of the name's and `other`'s exact levels as EM learned them.
+
+    Raises ValueError where no session learned one (its m is its u)."""
+    out = []
+    for name in ("name", other):
+        if [name, "exact"] in filled_m:
+            raise ValueError(f"no EM session learned how often a match's {name} is exact, which λ is counted by: "
+                             f"add a session ([fit] em_sessions) on a field other than {name}")
+        out.append(next(lv["m"] for lv in model["levels"] if lv["comparison"] == name and lv["label"] == "exact"))
+    return out
+
+
+def prior_rate(anchors: dict, m: list[float]) -> float:
+    """Return λ on the file: the pairs equal on both anchors beyond chance, over the share `m` of matches that are,
+    over the pairs that fill both."""
+    matches = anchors["agree"] - anchors["chance"]
+    for share_of in m:
+        matches = matches / share_of
+    return matches / anchors["filled"]
 
 
 def learn_m(model: dict, with_pairs: list[dict], patterns_of: dict[str, list[tuple]], names: list[str],
@@ -570,15 +597,22 @@ def maximise(expected: dict, m: dict, order: list[str]) -> dict[tuple[str, int],
         filled = 0.0
         for key in sorted(k for k in expected if k[0] == name and k[1] >= 0):  # a loop, not sum(), as in expect
             filled += expected[key]
-        for key in (k for k in m if k[0] == name):
-            new[key] = share(expected, key, filled)
+        its = [k for k in m if k[0] == name]
+        for key in its:
+            new[key] = share(expected, key, filled, len(its))
     return new
 
 
-def share(expected: dict, key: tuple[str, int], filled: float) -> float | None:
-    """Return a level's m: its expected matches over its comparison's `filled`; None where no pair reached it."""
-    m = expected[key] / filled if key in expected and filled else math.nan
-    return m if m >= 1e-300 else None  # no pair reached it, or its share is nothing (NaN too)
+def share(expected: dict, key: tuple[str, int], filled: float, levels: int) -> float | None:
+    """Return a level's m: its expected matches over its comparison's `filled`; None where no pair reached it.
+
+    One match more is shared out among the comparison's `levels` (add-one smoothing). Among thousands of matches it
+    moves no m by much, but a level that a few matches never reached can't weigh -50 bits: m is at least
+    1/(levels · (filled + 1)).
+    """
+    if key not in expected or not filled:
+        return None  # no pair reached it
+    return (expected[key] + 1 / levels) / (filled + 1)
 
 
 def sensible_m(model: dict, filled: set[tuple[str, str]]) -> list[list]:
@@ -1213,13 +1247,13 @@ DECLARE v_placeholder_min INT64 DEFAULT 64;
 DECLARE v_spread INT64 DEFAULT 10;
 DECLARE v_crowd INT64 DEFAULT 64;
 DECLARE v_lookup BOOL DEFAULT FALSE;
-DECLARE v_fit_records INT64 DEFAULT 100000;
+DECLARE v_fit_records INT64 DEFAULT 125000;
 DECLARE v_seed STRING DEFAULT '0';
 DECLARE v_fit_u_max_pairs FLOAT64 DEFAULT CAST(1000000.0 AS FLOAT64);
 DECLARE v_u_max_pairs FLOAT64 DEFAULT CAST(10000000.0 AS FLOAT64);
-DECLARE v_settings STRING DEFAULT '{"fit_records": 100000, "prior_recall": 0.0217, "fit_u_max_pairs": 1000000, "u_max_pairs": 10000000, "rebuild_after": 0.1, "seed": 0, "em_sessions": [{"field": "phone", "start": [["phone", "exact"]]}, {"field": "address", "start": []}]}';
+DECLARE v_settings STRING DEFAULT '{"fit_records": 125000, "fit_u_max_pairs": 1000000, "u_max_pairs": 10000000, "rebuild_after": 0.1, "seed": 0, "em_sessions": [{"field": "phone", "start": [["phone", "exact"]]}, {"field": "address", "start": []}, {"field": "birth", "start": [["birth", "exact"]]}, {"field": "name", "start": [["name", "exact"]]}]}';
 DECLARE v_refit BOOL DEFAULT TRUE;
-DECLARE v_generators ARRAY<STRING> DEFAULT ARRAY<STRING>['customer_id', 'phone_prefecture', 'phone_postal_area', 'phone_name_initial', 'person_name', 'company_name', 'company_name_deletions', 'person_name_deletions_postal_area', 'given_name_postal', 'address_phone', 'address_code_phone', 'address_name_initial', 'address_code_name_initial', 'given_name_address_code', 'customer_id_deletions', 'birth_date', 'given_name_phone', 'birth_date_deletions_prefecture', 'name_reading', 'phone_name_tail', 'postal_name_tail', 'postal_area_name_tail'];
+DECLARE v_generators ARRAY<STRING> DEFAULT ARRAY<STRING>['customer_id', 'phone_prefecture', 'phone_postal_area', 'phone_name_initial', 'company_name', 'company_name_deletions', 'person_name_deletions_postal_area', 'given_name_postal', 'address_phone', 'address_code_phone', 'address_name_initial', 'address_code_name_initial', 'given_name_address_code', 'customer_id_deletions', 'birth_date', 'given_name_phone', 'birth_date_deletions_prefecture', 'name_reading', 'phone_name_tail', 'postal_name_tail', 'postal_area_name_tail', 'name_birth_date_deletions', 'given_name_birth_date'];
 DECLARE v_rules ARRAY<STRING> DEFAULT ARRAY<STRING>['X1_CIF_FULL_NAME', 'X2_CIF_COMPANY_NAME', 'X3_CIF_PHONE', 'X4_FULL_NAME_ADDRCD_PHONE', 'X5_COMPANY_NAME_ADDRCD_PHONE', 'F1_NAME~_ADDRCD_PHONE', 'F2_NAME~_ADDRESS~_PHONE', 'F3_NAME~_CIF', 'F4_NAME_ADDRCD_PHONE~', 'F5_COMPANY~_PHONE_POSTAL', 'F6_COMPANY~_ADDRCD_PHONE', 'X6_GIVEN_ADDRCD_PHONE'];
 DECLARE v_keep_from FLOAT64 DEFAULT CAST(0.0 AS FLOAT64);
 DECLARE v_search_floor FLOAT64 DEFAULT CAST(0.0 AS FLOAT64);
@@ -1246,7 +1280,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '66535b48191d6e1f1b23abd22f65e80f25fa6f727ada9a0cccf77f9bce7a555e', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'd4ca1297d1e880f0eba6783328cb22ca642dcee813e9912c65e73b5a39ef8625', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 -- This file maps the input's columns to the fields that records.sql reads. It is the mapping of the generated data,
 -- whose columns design/generate.py writes. A deployment keeps its own mapping, in the same form, outside the
@@ -1257,7 +1291,8 @@ END IF;
 -- second argument is TRUE, for a column of numbers, it also reads 12345.0 as 12345 and a number cut short in E
 -- notation as missing.
 -- A column that isn't text is cast to text first. A float column of codes, for example, is cast as
--- CAST(CAST(x AS INT64) AS STRING).
+-- CAST(CAST(x AS INT64) AS STRING). A list column (an array) gives an item as list[SAFE_OFFSET(0)], the first; a
+-- bare list[1] is refused, as BigQuery reads it as OFFSET(1), the second.
 -- Each field takes the first of its sources, in order, whose columns are all filled. A source of two columns joins
 -- them, as LAST_NAME_KANA || GIVEN_NAME_KANA does.
 -- config.toml's [input] columns lists every column read here. A column that the file lacks is read as missing.
@@ -1695,9 +1730,10 @@ CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.nayose`.fit (probability FLOAT64, fit_r
 
 
 -- 1. compared holds the columns that the comparisons, the near-certain rules and EM's keys read. Only these columns
---    are read, so only these are billed. The sample takes postal areas whole, in the order of their hash, until it
---    holds v_fit_records records, and cuts the last area by its records' hash. So a household's records stay together,
---    but in that last area, and a smaller sample is part of a bigger one.
+--    are read, so only these are billed. The sample takes groups whole, in the order of their hash, until it holds
+--    v_fit_records records, and cuts the last group by its records' hash. A record's group is its postal area, else
+--    (no postal code) its folded name, else its company's. So a household's records stay together, and a person's
+--    where postal codes are rare, but in that last group, and a smaller sample is part of a bigger one.
 CREATE OR REPLACE VIEW `YOUR_PROJECT.nayose`.compared AS
 SELECT
   id, person_name, full_name, given_name__kana_fold, person_name__kana_fold, person_name__kana_fold_long_vowel,
@@ -1710,7 +1746,10 @@ FROM `YOUR_PROJECT.nayose`.records;
 -- A build given a model (v_refit false) learns none, so its sample is empty.
 CREATE OR REPLACE TEMP TABLE fit_sample AS
 SELECT compared.* FROM `YOUR_PROJECT.nayose`.compared
-JOIN (SELECT id FROM `YOUR_PROJECT.nayose`.records WHERE v_refit ORDER BY `YOUR_PROJECT.nayose`.er_hash(postal_code__first3), `YOUR_PROJECT.nayose`.er_hash(id) LIMIT 100000)
+JOIN (SELECT id FROM `YOUR_PROJECT.nayose`.records WHERE v_refit
+      ORDER BY `YOUR_PROJECT.nayose`.er_hash(COALESCE(postal_code__first3, person_name__kana_fold,
+                                company_name__nfkc_strip_legal_form_kana_fold)), `YOUR_PROJECT.nayose`.er_hash(id)
+      LIMIT 125000)
   USING (id);
 
 
@@ -1953,51 +1992,48 @@ levels AS (
     STRUCT(6, 'birth', 0, 'else', 'else')
   ])
 ),
--- λ is how likely two random records are one entity. fit_model estimates it from prior_pairs, the pairs that
--- any of the near-certain rules find in the sample, each pair counted once. Each rule's own count is kept too,
--- because a rule that finds no pair in the sample is skipped, and the report names it.
--- The near-certain rules are score.sql's X1, X2 and X4. X3 (customer ID and phone) and X5 (company name, address
--- code and phone) are left out, because [fit] prior_recall is the share of all matches that X1, X2 and X4 find,
--- as measured on labelled data, and λ divides prior_pairs by it.
+-- λ is how likely two random records are one entity. fit_model estimates it from anchors, counted on the file whole:
+-- the person's name with the birth date, and with the phone. For each, the pairs equal on both (…_pairs), among the
+-- pairs of the records that fill both (…_anchored). Two different people rarely share both, so the pairs beyond what
+-- chance gives (each level's u) are matches, and λ is those matches over the share m of matches that agree on both.
+-- No constant measured on other data enters it: a file whose customer IDs join more or fewer of its matches gives
+-- the same λ.
 fit_prior AS (
   SELECT
     (SELECT COUNT(*) FROM fit_sample) AS records,
-    (SELECT COUNT(*) FROM (
-       SELECT x.id AS l, y.id AS r FROM fit_sample AS x JOIN fit_sample AS y  -- X1, customer ID and full name
-         ON x.customer_id = y.customer_id AND x.full_name = y.full_name AND x.id < y.id
-       UNION DISTINCT
-       SELECT x.id, y.id FROM fit_sample AS x JOIN fit_sample AS y  -- X2, customer ID and company name
-         ON x.customer_id = y.customer_id AND x.company_name = y.company_name AND x.id < y.id
-       UNION DISTINCT
-       SELECT x.id, y.id FROM fit_sample AS x JOIN fit_sample AS y  -- X4, full name, address code and phone
-         ON x.full_name = y.full_name AND x.address_code = y.address_code AND x.phone = y.phone AND x.id < y.id
-    )) AS prior_pairs,
-    (SELECT COALESCE(SUM(`YOUR_PROJECT.nayose`.pairs_of(n)), 0) FROM (SELECT COUNT(*) AS n FROM fit_sample  -- X1's pairs
-       WHERE customer_id IS NOT NULL AND full_name IS NOT NULL GROUP BY customer_id, full_name)) AS cif_name,
-    (SELECT COALESCE(SUM(`YOUR_PROJECT.nayose`.pairs_of(n)), 0) FROM (SELECT COUNT(*) AS n FROM fit_sample  -- X2's pairs
-       WHERE customer_id IS NOT NULL AND company_name IS NOT NULL GROUP BY customer_id, company_name)) AS cif_company,
-    (SELECT COALESCE(SUM(`YOUR_PROJECT.nayose`.pairs_of(n)), 0) FROM (SELECT COUNT(*) AS n FROM fit_sample  -- X4's pairs
-       WHERE full_name IS NOT NULL AND address_code IS NOT NULL AND phone IS NOT NULL
-       GROUP BY full_name, address_code, phone)) AS name_code_phone
+    (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.compared) AS file_records,
+    (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.compared WHERE person_name IS NOT NULL AND birth_date IS NOT NULL) AS birth_anchored,
+    (SELECT COALESCE(SUM(`YOUR_PROJECT.nayose`.pairs_of(n)), 0) FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose`.compared
+       WHERE person_name IS NOT NULL AND birth_date IS NOT NULL GROUP BY person_name, birth_date)) AS birth_pairs,
+    (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.compared WHERE person_name IS NOT NULL AND phone IS NOT NULL) AS phone_anchored,
+    (SELECT COALESCE(SUM(`YOUR_PROJECT.nayose`.pairs_of(n)), 0) FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose`.compared
+       WHERE person_name IS NOT NULL AND phone IS NOT NULL GROUP BY person_name, phone)) AS phone_pairs
 ),
--- EM learns in sessions, one for each field it pairs records by ([fit] em_sessions). The phone session's pairs are
--- the sample's pairs that share a phone, and the address session's share an address. Each pattern of levels is
--- stored once, with its count of pairs. A session can't learn the comparison its field chose the pairs by, as
--- every pair agrees on it, so that comparison is NULL in its session.
+-- EM learns in sessions, one for each field it pairs records by ([fit] em_sessions): the sample's pairs that share
+-- a phone, an address, a birth date or a name. Each pattern of levels is stored once, with its count of pairs. A
+-- session can't learn the comparison its field chose the pairs by, as every pair agrees on it, so that comparison is
+-- NULL in its session.
 em_pairs AS (  -- a pair keeps its two records whole, and name_score runs once a pair for name_level
   SELECT 'phone' AS session, x, y, `YOUR_PROJECT.nayose`.name_score(x, y) AS s_name
   FROM fit_sample AS x JOIN fit_sample AS y ON x.phone = y.phone AND x.id < y.id
   UNION ALL
   SELECT 'address', x, y, `YOUR_PROJECT.nayose`.name_score(x, y)
   FROM fit_sample AS x JOIN fit_sample AS y ON x.address__address = y.address__address AND x.id < y.id
+  UNION ALL
+  SELECT 'birth', x, y, `YOUR_PROJECT.nayose`.name_score(x, y)
+  FROM fit_sample AS x JOIN fit_sample AS y ON x.birth_date = y.birth_date AND x.id < y.id
+  UNION ALL
+  SELECT 'name', x, y, CAST(NULL AS FLOAT64)  -- its name level is NULL: no name_score
+  FROM fit_sample AS x JOIN fit_sample AS y ON x.person_name = y.person_name AND x.id < y.id
 ),
 em_patterns AS (
   SELECT session, name, company, address, phone, cif, birth, COUNT(*) AS pairs
   FROM (
-    SELECT session, `YOUR_PROJECT.nayose`.name_level(x, y, s_name) AS name, `YOUR_PROJECT.nayose`.gamma_company(x, y) AS company,
+    SELECT session, IF(session = 'name', CAST(NULL AS INT64), `YOUR_PROJECT.nayose`.name_level(x, y, s_name)) AS name,
+           `YOUR_PROJECT.nayose`.gamma_company(x, y) AS company,
            IF(session = 'address', CAST(NULL AS INT64), `YOUR_PROJECT.nayose`.gamma_address(x, y)) AS address,
            IF(session = 'phone', CAST(NULL AS INT64), `YOUR_PROJECT.nayose`.gamma_phone(x, y)) AS phone, `YOUR_PROJECT.nayose`.gamma_cif(x, y) AS cif,
-           `YOUR_PROJECT.nayose`.gamma_birth(x, y) AS birth
+           IF(session = 'birth', CAST(NULL AS INT64), `YOUR_PROJECT.nayose`.gamma_birth(x, y)) AS birth
     FROM em_pairs
   )
   GROUP BY session, name, company, address, phone, cif, birth
@@ -2124,7 +2160,8 @@ SELECT g, name, name IN UNNEST(v_generators) AS used FROM UNNEST([
   'customer_id', 'phone_prefecture', 'phone_postal_area', 'phone_name_initial', 'person_name', 'company_name', 'company_name_deletions',
   'person_name_deletions_postal_area', 'given_name_postal', 'address_phone', 'address_code_phone', 'address_name_initial',
   'address_code_name_initial', 'given_name_address_code', 'customer_id_deletions', 'birth_date', 'given_name_phone',
-  'birth_date_deletions_prefecture', 'name_reading', 'phone_name_tail', 'postal_name_tail', 'postal_area_name_tail'
+  'birth_date_deletions_prefecture', 'name_reading', 'phone_name_tail', 'postal_name_tail', 'postal_area_name_tail',
+  'name_birth_date_deletions', 'given_name_birth_date'
 ]) AS name WITH OFFSET AS g;
 
 CREATE OR REPLACE TEMP TABLE rules AS
@@ -2238,6 +2275,12 @@ SELECT generators.g, key, id FROM (
   UNION ALL SELECT 'postal_name_tail', postal_code || CHR(31) || person_name__kana_fold_long_vowel_last3, id FROM changed_records
   UNION ALL SELECT 'postal_area_name_tail', postal_code__first3 || CHR(31) || person_name__kana_fold_long_vowel_last3, id
     FROM changed_records
+  UNION ALL SELECT 'name_birth_date_deletions', SUBSTR(x, 1, i - 1) || SUBSTR(x, i + 1), id  -- one typo in either
+    FROM (SELECT person_name__kana_fold || CHR(31) || birth_date AS x, id FROM changed_records
+          WHERE person_name__kana_fold IS NOT NULL AND birth_date IS NOT NULL),
+      UNNEST(GENERATE_ARRAY(1, LENGTH(x) + 1)) AS i
+    WHERE i = 1 OR i > LENGTH(x) OR SUBSTR(x, i - 1, 1) <> SUBSTR(x, i, 1)
+  UNION ALL SELECT 'given_name_birth_date', given_name__kana_fold || CHR(31) || birth_date, id FROM changed_records
 ) JOIN generators USING (name)
 WHERE key IS NOT NULL AND generators.used;
 
@@ -2630,14 +2673,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT '66535b48191d6e1f1b23abd22f65e80f25fa6f727ada9a0cccf77f9bce7a555e' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT 'd4ca1297d1e880f0eba6783328cb22ca642dcee813e9912c65e73b5a39ef8625' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '66535b48191d6e1f1b23abd22f65e80f25fa6f727ada9a0cccf77f9bce7a555e', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'd4ca1297d1e880f0eba6783328cb22ca642dcee813e9912c65e73b5a39ef8625', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -2734,7 +2777,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '66535b48191d6e1f1b23abd22f65e80f25fa6f727ada9a0cccf77f9bce7a555e', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'd4ca1297d1e880f0eba6783328cb22ca642dcee813e9912c65e73b5a39ef8625', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

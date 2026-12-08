@@ -72,7 +72,7 @@ def test_a_run_is_built_updated_matched_decided_and_looked_up_in_its_folder(tmp_
         assert code == 2 and "changed since the run was built" in said["error"] and "--overwrite" in said["fix"], words
     g.df.head(30).to_parquet(tmp_path / "few.parquet", index=False)
     code, said = job("build", tmp_path / "few.parquet", "--out", tmp_path / "few")
-    assert code == 2 and "near-certain rule" in said["error"] and not (tmp_path / "few" / "run.duckdb").exists()  # a fit refused: no run made
+    assert code == 2 and "than chance gives" in said["error"] and not (tmp_path / "few" / "run.duckdb").exists()  # a fit refused: no run made
 
 
 def test_a_second_writer_is_told_to_try_again_later(tmp_path, population):

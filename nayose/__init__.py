@@ -124,19 +124,25 @@ RENAMED = {
     ("report", "patterns"): ("[report.patterns]", "[report.looks]"),
 }
 ADDED = (("report", "sample_records"), ("report", "patterns_shown"))  # what an older config.toml lacks
+# What an older config.toml holds that nothing reads now: (section, key) → why
+REMOVED = {("fit", "prior_recall"): "λ is counted on the file, from pairs equal on name and birth date or phone"}
 
 
 def config() -> dict:
     """Return config.toml, or the file NAYOSE_CONFIG names (a variant, at design time).
 
     Raises InputError for a key an older config.toml names otherwise (RENAMED, and an EM session's key, now its field),
-    or one it lacks (ADDED).
+    holds though nothing reads it (REMOVED), or lacks (ADDED).
     """
     path = Path(os.environ.get("NAYOSE_CONFIG") or HERE / "config.toml")
     c = tomllib.loads(path.read_text(encoding="utf-8"))
     for (section, key), (was, now) in RENAMED.items():
         if key in c.get(section, {}):
             raise InputError(f"{path.name}: {was} is named {now} now", fix=f"rename {was} {now}")
+    for (section, key), why in REMOVED.items():
+        if key in c.get(section, {}):
+            raise InputError(f"{path.name}: [{section}] {key} is read no more: {why}",
+                             fix=f"delete [{section}] {key}")
     if any("key" in session for session in c.get("fit", {}).get("em_sessions", [])):
         raise InputError(f"{path.name}: [fit] em_sessions' key is named field now",
                          fix="rename each session's key field")
@@ -212,6 +218,11 @@ def check_mapping_statement(file: str, sql: str) -> None:
         raise InputError(f"{file}: a mapping reads, and makes temporary tables alone, "
                          f"one statement to a line ending in ';': {tail}",
                          fix="make it CREATE OR REPLACE TEMP TABLE <a name of its own> AS SELECT …")
+    for b in tree.find_all(exp.Bracket):  # BigQuery's arr[1] is OFFSET(1), the second item, as DuckDB runs it too
+        if b.args.get("offset") is None and not b.expressions[0].is_string:
+            raise InputError(f"{file}: a list item is taken as {b.sql('bigquery')}, which BigQuery reads as "
+                             "OFFSET: counted from 0, so [1] is the second item",
+                             fix="write [SAFE_OFFSET(0)] for the first item (SAFE_: missing where the list is empty)")
 
 
 def temp_table_name(tree: exp.Expression | None) -> str | None:

@@ -102,34 +102,35 @@ The other levels (such as fold JW low, address close) come from 10 million rando
 
 **u is measured on every file a build scores.** Some fields have more distinct values in a bigger file: there are more addresses and more CIF IDs. Two random records then agree on them less often, so u is smaller. A u measured on train would under-credit those agreements on a bigger file, and over-credit them on a smaller one. Measuring u on the whole file being scored keeps each weight right at any size. An update scores with the build's u ([architecture](../architecture.md#5--an-update)). The scores and the check on oversized key blocks ([chapter 3](03-far-too-many-pairs.md)) use the same u. It needs no labels, and costs about the same at any size: the fit, with this measurement inside it, takes 2.75 seconds at 13,019 records and 6.03 at a million ([`reports/benchmark.md`](../../reports/benchmark.md)).
 
-**λ, from near-certain rules.** Pairs that agree on CIF ID and name, on CIF ID and company name, or on name, address code and phone are almost surely matches. Counting them, and dividing by the share of true pairs these rules find, gives λ. That share, measured on train's labels at design time, is 2.2% (`[fit] prior_recall` in `config.toml`), used for files without labels. The chance two random records match depends on the file's size, so λ is rescaled for each file. On val, a file of 10,496 records, it is about 1 in 23,000 pairs (−14.5 bits).
+**λ, from pairs that agree on two fields.** Two different people rarely share both a name and a birth date. So in the whole file, count the pairs equal on both, and take away the pairs chance would give (the two fields' u, multiplied, times the pairs that fill both). What remains are matches. Not every match agrees on both, though: divide by the share that does, the two exact levels' m, which EM learns. That gives the matches among the pairs that fill both, and λ. The same count is made with the name and the phone, and λ comes from whichever of the two has the most matches beyond chance for the noise in its count. λ and m depend on each other, so the two are refitted twice, starting from m = 0.95. No constant measured on other data enters it: an earlier λ divided rule-found pairs by the share of matches the rules found on synthetic data, which was off by 5 bits on a real file whose customer IDs and phones were mostly empty. The chance two random records match depends on the file's size, so λ is rescaled for each file. On train, a file of 31,226 records, it is about 1 in 48,000 pairs (−15.56 bits; from the labels, −16.07).
 
 **m, by expectation–maximization (EM).** Take the pairs that share a phone number. They are a mix of true pairs and strangers, in unknown proportions. EM alternates two steps until the numbers settle:
 
 1. **Guess the matches:** with the current m, u and λ, compute each pair's probability of being a match.
 2. **Update m:** recount each level, weighting every pair by that probability.
 
-It runs once on pairs that share a phone and once on pairs that share an address (`[fit] em_sessions`). Each run learns the m values of the *other* fields, and a level's m is the median of what the runs learn. A run fits λ and m on a fixed sample of 100,000 records, made of whole postal areas, so the cost doesn't grow with the file. That fit draws its own u sample of 1 million pairs, which feeds only EM; the scores use the u measured on the whole file.
+It runs on pairs that share a phone, then an address, then a birth date, then a name (`[fit] em_sessions`). Each run learns the m values of the *other* fields, and a level's m is the median of what the runs learn. The fit learns m on a fixed sample of 125,000 records, so the cost doesn't grow with the file. The sample is made of whole groups: a record's postal area, or, where it has no postal code, its name (else its company's). So a household's records stay together, and so do a person's where postal codes are rare. That fit draws its own u sample of 1 million pairs, which feeds only EM; the scores use the u measured on the whole file.
 
-**Does EM get it right?** Our synthetic data has labels, so we can check. Trained on the same records, EM and the labels learn close weights. This is the configuration as written, where "fold JW high" starts at 0.95:
+**Does EM get it right?** Our synthetic data has labels, so we can check. On train's 31,226 records, EM and the labels (each level's share of the true pairs, over the same u) learn close weights:
 
 | Level | EM | From labels |
 |---|---|---|
-| name exact | +15.55 | +15.79 |
-| name fold JW high | +11.50 | +11.48 |
-| same address | +13.35 | +13.65 |
-| phone exact | +11.30 | +11.64 |
-| cif else | −0.02 | −0.03 |
-| company else | −2.71 | −1.51 |
-| name else | −2.67 | −4.39 |
+| name exact | +15.44 | +15.66 |
+| name fold JW high | +13.75 | +13.86 |
+| same address | +13.78 | +13.68 |
+| phone exact | +11.68 | +11.61 |
+| birth exact | +13.96 | +14.07 |
+| cif else | −0.04 | −0.04 |
+| company else | −2.68 | −1.52 |
+| name else | −3.31 | −4.76 |
 
-The largest gap, about 1.7 bits, is the name's else level, a different name.
+The largest gap, about 1.5 bits, is the name's else level, a different name.
 
 **What can go wrong.** A level may never occur in the sample, if its threshold is too strict, or if a lower level can never be reached because the level above it always catches the pair first. Splink then quietly uses default values, which can create strong evidence out of nothing. We use cautious bounds instead. A level no random pair reaches gets u at its 95% upper bound, and a level never seen in training counts 0 bits. The company comparison has no "JW high" level for that reason: no pair reaches it, in the sample or in EM, so it would add 0 bits for a second string comparison on every pair.
 
-EM can go wrong the other way too. A level its learning pairs never reach gets an m of almost 0, and so a huge negative weight: a phone one digit off would count as near-proof of two different people, where a typo is the likelier story. So no level weighs less than its comparison's "else" level. And "one digit off" stands for a typo in a value that matches share; where matches never shared the exact value in training (an ID unique to each record), being one digit off just means neighbouring IDs, so it counts 0 bits.
+EM can go wrong the other way too. A level its learning pairs never reach gets an m of almost 0, and so a huge negative weight: a phone one digit off would count as near-proof of two different people, where a typo is the likelier story. On a real file, EM learned from a few hundred pairs and gave a different company name −55 bits. So each M step adds one match more, shared out among a comparison's levels (add-one smoothing): among thousands of matches it moves no m by much, but a level can't fall to near-zero m from a handful of pairs. And no level weighs less than its comparison's "else" level. And "one digit off" stands for a typo in a value that matches share; where matches never shared the exact value in training (an ID unique to each record), being one digit off just means neighbouring IDs, so it counts 0 bits.
 
-**In short:** counts and random pairs give u, near-certain rules give λ, and EM gives m, with no labels needed.
+**In short:** counts and random pairs give u, pairs equal on a name and a birth date (or phone) beyond chance give λ, and EM gives m, with no labels needed.
 
 ## Challenge: empty fields
 
@@ -200,9 +201,9 @@ Pairs of two people of one household are counted apart, neither true nor false: 
 ## In the code
 
 - `nayose/sql/functions.sql`, 2. The comparisons: `name_score` and `name_level`, `gamma_company`, `gamma_address`, `gamma_phone`, `gamma_cif`, `gamma_birth`
-- `nayose/sql/fit.sql`: 1. The sample; 2. u (counted where it can be, the rest sampled, on the sample and on the file); 3. The model (`fit_model`, given as WITHs `levels`, each level's label and agreement, λ's `fit_prior`, the near-certain rules' pairs, and EM's `em_patterns`, a session a field; it makes `model`, each level's m, u and bits, and `fit`, λ and its bits at the file's size)
-- `nayose/em.py`: `fit` (the model from fit.sql's counts), `learn` (λ, u, then m), `session` (one EM session), `u_bound`, `sensible_m` (the two limits on m), `assemble` (u on the file)
-- `nayose/config.toml` `[fit]`: `prior_recall`, `em_sessions`, `fit_records`, `fit_u_max_pairs`, `u_max_pairs`, `seed`; `[lookup]`: `at_least` (the review floor, 4 points), `likely_from` (6 points)
+- `nayose/sql/fit.sql`: 1. The sample; 2. u (counted where it can be, the rest sampled, on the sample and on the file); 3. The model (`fit_model`, given as WITHs `levels`, each level's label and agreement, λ's `fit_prior`, the file's pairs equal on a name and a birth date or phone, and EM's `em_patterns`, a session a field; it makes `model`, each level's m, u and bits, and `fit`, λ and its bits at the file's size)
+- `nayose/em.py`: `fit` (the model from fit.sql's counts), `learn` (u, then m and λ in turn), `anchor_counts` and `prior_rate` (λ), `session` (one EM session), `share` (m, smoothed), `u_bound`, `sensible_m` (the two limits on m), `assemble` (u on the file)
+- `nayose/config.toml` `[fit]`: `em_sessions`, `fit_records`, `fit_u_max_pairs`, `u_max_pairs`, `seed`; `[lookup]`: `at_least` (the review floor, 4 points), `likely_from` (6 points)
 - `nayose/sql/score.sql`: 3. The model's bits (`level_bits`: the prior's bits, rescaled where the run's size differs from the build's, as in every update and a lookup by values; `points_of`; `bound_of`); 6. The scores (`scored`: each pair's levels, points and probability, and `named`, the name check)
 - `nayose/sql/match.sql`: a match run's table for people, at the threshold they set (each comparison's level and bits, `named`, `household`)
 - `nayose/sql/decide.sql`, 3. The entities: connected components over the pairs people said match (`entities_of`, `nayose/entities.py`)

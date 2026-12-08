@@ -247,8 +247,11 @@ def report_model(engine: Engine, c: dict, notes: dict) -> list[str]:
     fit_row = engine.frame("SELECT * FROM fit").iloc[0]
     levels = engine.frame("SELECT comparison, label, file_m, file_u, bits FROM model ORDER BY position, gamma DESC")
     prior = json.loads(fit_row["fitted"])["prior_bits"]
-    skipped = f"; learned nothing about {', '.join(notes['skipped'])}" if notes.get("skipped") else ""
-    head = (f"MODEL  (prior {prior:.2f} bits at the build's {number(fit_row['records'])} records; "
+    skipped = f"; no pair shares {', '.join(notes['skipped'])}" if notes.get("skipped") else ""
+    anchors = notes.get("prior") or {}
+    counted = (f" from {anchors['agree']:,} pairs equal on name and {anchors['anchor']} ({anchors['chance']:,.0f} by "
+               "chance)" if anchors else "")
+    head = (f"MODEL  (prior {prior:.2f} bits at the build's {number(fit_row['records'])} records{counted}; "
             f"fitted on {number(fit_row['fit_records'])} records{skipped})")
     grown = engine.value("SELECT COUNT(*) FROM records") / max(int(fit_row["records"]), 1) - 1
     if grown >= float(c["fit"]["rebuild_after"]):  # a pair drifts k·log2(1 + grown) bits: k exact levels

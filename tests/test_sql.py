@@ -87,7 +87,8 @@ def test_the_fingerprint_follows_every_stage_file_and_the_values(tmp_path):
     ("{ field = ", "{ key = ", r"\[fit\] em_sessions' key is named field"),
     ("[report.looks]", "[report.patterns]", r"\[report.patterns\] is named \[report.looks\]"),
     ("\nsample_records = ", "\n# sample_records = ", r"\[report\] lacks sample_records"),
-    ("\npatterns_shown = ", "\n# patterns_shown = ", r"\[report\] lacks patterns_shown")])
+    ("\npatterns_shown = ", "\n# patterns_shown = ", r"\[report\] lacks patterns_shown"),
+    ("\nfit_u_max_pairs = ", "\nprior_recall = 0.0217\nfit_u_max_pairs = ", r"\[fit\] prior_recall is read no more")])
 def test_a_config_written_with_an_older_key_is_refused_with_its_name_now(tmp_path, monkeypatch, now, was, said):
     text = (nayose.HERE / "config.toml").read_text(encoding="utf-8")
     assert now in text

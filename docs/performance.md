@@ -12,12 +12,12 @@ What a run costs, and how each figure is measured. BigQuery bills in one of two 
 |---|---|
 | N | the run's records |
 | Δ | the records in a batch (a build: Δ = N) |
-| n | the records the model is fitted on (`[fit] fit_records`, 100,000; fixed) |
+| n | the records the model is fitted on (`[fit] fit_records`, 125,000; fixed) |
 | S | the pairs u is sampled on (`u_max_pairs`, about 10⁷ on the file; `fit_u_max_pairs`, 10⁶ on the sample) |
 | L | the characters in a name or an address |
 | K | the comparisons in the model (6) |
 | b | the pairs one record's keys list: the records of its blocks, every key's together |
-| G | the keys a record has (one a generator, and L + 1 a deletion generator: 22 generators, 4 of them deletion ones) |
+| G | the keys a record has (one a generator, and L + 1 a deletion generator: 23 generators, 5 of them deletion ones) |
 | ΣP | the pairs inside every generator's blocks, before they are deduplicated |
 | C, C_Δ | the candidate pairs; those touching the batch |
 | P_em | the pairs in EM's blocks (equal phone, equal address) within the sample |
@@ -142,7 +142,8 @@ compared, or a rule's pair.
 - **SHAPES:** each input column's commonest shapes (`D3-D4`, `K4＿K3`), mapped or not, each held by 20 values or more.
 - **KEYS:** each generator's candidates, its matches, those only it finds, its index rows, its biggest block and its
   gated blocks (`oversized` records or more); then the generators that can go together losing no match. On 1M
-  generated records, 9 of the 22 can go together: 19% of `every_key`'s rows and 25% of the candidates.
+  generated records, 9 of an earlier version's 22 generators could go together: 19% of `every_key`'s rows and 25%
+  of the candidates.
 - **MISSED:** 10,000 records by hash (`[report] sample_records`), each paired with every record sharing its postal
   code, phone, address code or birth date, scored as score.sql scores. The matches among them the run didn't list:
   those a key holds whose block the gate skipped, and those no key holds, by their levels. On 1M generated records it
