@@ -248,10 +248,19 @@ WHERE share >= 1 OR MOD(er_hash(id || '_' || @seed), 1000000000) < GREATEST(1, R
 
 -- Each pattern of levels that the drawn pairs make is counted as the pairs are made, so no pair is stored. A
 -- comparison that u_plan doesn't sample is NULL.
+-- pairs groups the pairs' IDs before they are compared, so that the comparisons are spread over many workers. u_drawn
+-- holds a few thousand records, so BigQuery would otherwise make and compare all its ~10^7 pairs on one worker: on a
+-- sandbox, 146 s against 21 s, the same slot time and bytes.
 CREATE OR REPLACE TEMP TABLE u_patterns AS
-WITH paired AS (  -- a pair keeps its two records whole, and name_score runs once a pair for name_level
-  SELECT x.scope, x, y, name_score(x, y) AS s_name
+WITH pairs AS (
+  SELECT x.scope, x.id AS l, y.id AS r
   FROM u_drawn AS x JOIN u_drawn AS y ON x.scope = y.scope AND x.id < y.id
+  GROUP BY x.scope, x.id, y.id
+),
+paired AS (  -- a pair keeps its two records whole, and name_score runs once a pair for name_level
+  SELECT p.scope, x, y, name_score(x, y) AS s_name
+  FROM pairs AS p JOIN u_drawn AS x ON x.scope = p.scope AND x.id = p.l
+  JOIN u_drawn AS y ON y.scope = p.scope AND y.id = p.r
 )
 SELECT scope, name, company, address, phone, cif, birth, COUNT(*) AS pairs
 FROM (  -- a subquery, so that the GROUP BY's phone, cif and birth name the levels, not u_plan's columns of those names
