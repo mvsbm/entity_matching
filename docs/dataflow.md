@@ -9,7 +9,7 @@ The run's SQL files, its tables, its jobs and each job's data flow, all drawn fr
 | File | In short | In the code |
 |---|---|---|
 | `mapping.sql` | Turns the input's columns into the fields nayose works with. | Each column goes through `read_value`; a field takes its first fully filled source. Writes `input_rows` (each distinct row, with `nayose_id`) and `mapped`. The repository's maps the generated data; a deployment deploys its own (`deploy.py --mapping`; in prod, the secret `nayose-mapping`). |
-| `functions.sql` | The functions every job creates first. | The intake (`read_value`, `blank`, `trimmed`); the comparison levels (`name_level` with `name_score`, `gamma_company`, `gamma_address`, `gamma_phone`, `gamma_cif`, `gamma_birth`); the rules' fuzzy tests (`near_*`); shared steps (`pairs_of`, `padded`, `numbers_dashed`). |
+| `functions.sql` | The functions every job creates first. | The intake (`read_value`, `blank`, `trimmed`); the comparison levels (`name_level` with `name_score`, `gamma_company`, `gamma_address`, `gamma_phone`, `gamma_cif`, `gamma_birth`); the rules' fuzzy tests (`near_*`); a shared step (`pairs_of`). |
 | `records.sql` | Stage 1: adds a batch to the run's records, cleaned, each marked person or company. | (1) `set_aside`: no ID, an ID already in the run, or one ID with two contents. (2) Standardizes: `nfkc`, katakana, `strip_spaces`, `strip_separators`, `padded`, `strip_legal_form`, `kana_fold`. (3) `kind`: a written legal form; else the name model (logistic regression on character n-grams, `name_weights`) at `name_line`; else the file's flag. (4) Each name to its side's fields. (5) `placeholders` (`placeholder_min`, `spread`, `crowd`). (6) Writes `records` with each field's copies (`field__steps`); a run record holding a new placeholder is made again (`redone`). |
 | `fit.sql` | Stage 2, a build only: estimates how many points each comparison level is worth, without labelled pairs. | Fellegi–Sunter. The sample: `fit_records` records, whole postal areas by `er_hash`. λ from the near-certain rules' pairs; m by EM (`fit_model`, `nayose/em.py`) on pairs blocked on phone, then address; u counted exactly where equality allows and sampled elsewhere, on the sample and on the file. Writes `model` and `fit`. |
 | `score.sql` | Stage 3: finds the pairs worth comparing and gives each its points. Nothing merges here. | The rules' pairs (`rule_keys`); the 22 generators' keys (`every_key`: exact, deletion and reading keys); the gate on blocks of `oversized` records (kept only if a sample holds a pair at `search_floor`); `bound_of`, an upper bound from cheap tests, so the costly comparisons run only where needed; then each comparison's level and `points_of` (the prior plus each level's bits). Writes `cands` and `scored` (the pairs from `keep_from` points up, and every rule pair). |
@@ -252,7 +252,7 @@ erDiagram
 
 ## The jobs
 
-Each job's stages, in order; an arrow from one job to another names the tables the first writes that the second reads and doesn't write itself.
+Each job's stages, in order; an arrow from one job to another names the tables the first writes that the second reads and doesn't write itself. An update is the build's procedure called with `new_run` FALSE: the build's stages but fit, on the run's tables.
 
 ```mermaid
 flowchart LR
@@ -264,26 +264,15 @@ flowchart LR
     build_score[score] --> build_decide[decide]
     build_decide[decide] --> build_report[report]
   end
-  subgraph update_job[update]
-    update_functions[functions] --> update_mapping[mapping]
-    update_mapping[mapping] --> update_records[records]
-    update_records[records] --> update_score[score]
-    update_score[score] --> update_decide[decide]
-    update_decide[decide] --> update_report[report]
-  end
   subgraph decide_job[decide]
     decide_functions[functions] --> decide_decide[decide]
   end
   subgraph match_job[match]
     match_functions[functions] --> match_match[match]
   end
-  build_job -->|fit, model| update_job
   build_job -->|records| decide_job
   build_job -->|gold, model, records, scored| match_job
-  update_job -->|records| decide_job
-  update_job -->|gold, records, scored| match_job
   decide_job -->|decisions| build_job
-  decide_job -->|decisions| update_job
   decide_job -->|decisions, gold| match_job
 ```
 
@@ -333,52 +322,6 @@ flowchart LR
   records -->|fit| fit
   records -->|decide| gold
   records -->|fit| model
-  records -->|records| placeholders
-  records -->|score| rule_keys
-  records -->|score| scored
-  records -->|records| set_aside
-  rule_keys -->|score| scored
-```
-
-### update
-
-Stages: functions, mapping, records, score, decide, report.
-
-```mermaid
-flowchart LR
-  cands[(cands)]
-  decisions[(decisions)]
-  every_key[(every_key)]
-  fit[(fit)]
-  gold[(gold)]
-  input[/input/]
-  model[(model)]
-  name_weights[/name_weights/]
-  placeholders[(placeholders)]
-  records[(records)]
-  rule_keys[(rule_keys)]
-  scored[(scored)]
-  set_aside[(set_aside)]
-  cands -->|score| scored
-  decisions -->|decide| gold
-  every_key -->|score| cands
-  fit -->|score| cands
-  fit -->|score| scored
-  input -->|records| placeholders
-  input -->|records| records
-  input -->|records| set_aside
-  model -->|score| cands
-  model -->|score| scored
-  name_weights -->|records| placeholders
-  name_weights -->|records| records
-  placeholders -->|score| cands
-  placeholders -->|score| every_key
-  placeholders -->|records| records
-  placeholders -->|score| rule_keys
-  placeholders -->|score| scored
-  records -->|score| cands
-  records -->|score| every_key
-  records -->|decide| gold
   records -->|records| placeholders
   records -->|score| rule_keys
   records -->|score| scored

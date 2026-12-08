@@ -1,9 +1,4 @@
-CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.build()
-BEGIN
-SELECT ERROR('deploy: the last deploy did not finish; deploy again');
-END;
-
-CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.update()
+CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.build(v_new_run BOOL)
 BEGIN
 SELECT ERROR('deploy: the last deploy did not finish; deploy again');
 END;
@@ -86,73 +81,7 @@ if (typeof module !== "undefined") module.exports = {jaro, jaro_winkler, damerau
 
 return a === null || b === null ? null : jaro_winkler(a, b);""";
 
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.cl_jaro_winkler_cut(a STRING, b STRING, threshold FLOAT64) RETURNS FLOAT64 LANGUAGE js AS r"""// The character-level comparison functions as DuckDB's twins score them (nayose/engines.py: rapidfuzz 3), for
-// BigQuery's JavaScript UDFs: each takes two strings (code points, not UTF-16 units). Jaro and Jaro–Winkler are float32s,
-// as rapidfuzz's cpdist returns them, the rest as it does: so the last bit of the double, which rapidfuzz's builds round
-// differently (arm64 fuses Jaro–Winkler's boost into one multiply-add), never reaches a comparison.
-function chars(s) { return Array.from(s); }
-
-function jaro_double(a, b) {
-  const x = chars(a), y = chars(b);
-  if (!x.length && !y.length) return 1.0;
-  if (!x.length || !y.length) return 0.0;
-  const window = Math.max(0, Math.floor(Math.max(x.length, y.length) / 2) - 1);
-  const xm = new Array(x.length).fill(false), ym = new Array(y.length).fill(false);
-  let m = 0;
-  for (let i = 0; i < x.length; i++) {
-    const lo = Math.max(0, i - window), hi = Math.min(y.length - 1, i + window);
-    for (let j = lo; j <= hi; j++) {
-      if (!ym[j] && x[i] === y[j]) { xm[i] = ym[j] = true; m++; break; }
-    }
-  }
-  if (!m) return 0.0;
-  let t = 0, k = 0;
-  for (let i = 0; i < x.length; i++) {
-    if (!xm[i]) continue;
-    while (!ym[k]) k++;
-    if (x[i] !== y[k]) t++;
-    k++;
-  }
-  t = Math.floor(t / 2);
-  return (m / x.length + m / y.length + (m - t) / m) / 3.0;
-}
-
-function jaro_winkler(a, b) {  // the prefix boost on Jaro past 0.7, the first four characters at most
-  const sim = jaro_double(a, b), x = chars(a), y = chars(b);
-  if (sim <= 0.7) return Math.fround(sim);
-  let prefix = 0;
-  while (prefix < 4 && prefix < x.length && prefix < y.length && x[prefix] === y[prefix]) prefix++;
-  return Math.fround(sim + prefix * 0.1 * (1.0 - sim));
-}
-
-function damerau_levenshtein(a, b) {  // unrestricted (rapidfuzz's DamerauLevenshtein): adjacent swaps, any edits between
-  const x = chars(a), y = chars(b), last = new Map(), max = x.length + y.length;
-  const d = Array.from({length: x.length + 2}, () => new Array(y.length + 2).fill(0));
-  d[0][0] = max;
-  for (let i = 0; i <= x.length; i++) { d[i + 1][0] = max; d[i + 1][1] = i; }
-  for (let j = 0; j <= y.length; j++) { d[0][j + 1] = max; d[1][j + 1] = j; }
-  for (let i = 1; i <= x.length; i++) {
-    let db = 0;
-    for (let j = 1; j <= y.length; j++) {
-      const i1 = last.get(y[j - 1]) || 0, j1 = db, cost = x[i - 1] === y[j - 1] ? 0 : 1;
-      if (!cost) db = j;
-      d[i + 1][j + 1] = Math.min(d[i][j] + cost, d[i + 1][j] + 1, d[i][j + 1] + 1, d[i1][j1] + (i - i1 - 1) + 1 + (j - j1 - 1));
-    }
-    last.set(x[i - 1], i);
-  }
-  return d[x.length + 1][y.length + 1];
-}
-
-function hamming(a, b) {  // rapidfuzz pads the shorter at its end: each missing character one more
-  const x = chars(a), y = chars(b), n = Math.max(x.length, y.length);
-  let dist = 0;
-  for (let i = 0; i < n; i++) if (i >= x.length || i >= y.length || x[i] !== y[i]) dist++;
-  return dist;
-}
-
-if (typeof module !== "undefined") module.exports = {jaro, jaro_winkler, damerau_levenshtein, hamming};
-
-return a === null || b === null ? null : jaro_winkler(a, b);""";
+CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.cl_jaro_winkler_cut(a STRING, b STRING, threshold FLOAT64) AS (`YOUR_PROJECT.nayose`.cl_jaro_winkler(a, b));
 
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.cl_levenshtein(a STRING, b STRING) AS (CAST(EDIT_DISTANCE(a, b) AS FLOAT64));
 
@@ -226,73 +155,7 @@ if (typeof module !== "undefined") module.exports = {jaro, jaro_winkler, damerau
 
 return a === null || b === null ? null : damerau_levenshtein(a, b);""";
 
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.cl_damerau_levenshtein_cut(a STRING, b STRING, threshold FLOAT64) RETURNS FLOAT64 LANGUAGE js AS r"""// The character-level comparison functions as DuckDB's twins score them (nayose/engines.py: rapidfuzz 3), for
-// BigQuery's JavaScript UDFs: each takes two strings (code points, not UTF-16 units). Jaro and Jaro–Winkler are float32s,
-// as rapidfuzz's cpdist returns them, the rest as it does: so the last bit of the double, which rapidfuzz's builds round
-// differently (arm64 fuses Jaro–Winkler's boost into one multiply-add), never reaches a comparison.
-function chars(s) { return Array.from(s); }
-
-function jaro_double(a, b) {
-  const x = chars(a), y = chars(b);
-  if (!x.length && !y.length) return 1.0;
-  if (!x.length || !y.length) return 0.0;
-  const window = Math.max(0, Math.floor(Math.max(x.length, y.length) / 2) - 1);
-  const xm = new Array(x.length).fill(false), ym = new Array(y.length).fill(false);
-  let m = 0;
-  for (let i = 0; i < x.length; i++) {
-    const lo = Math.max(0, i - window), hi = Math.min(y.length - 1, i + window);
-    for (let j = lo; j <= hi; j++) {
-      if (!ym[j] && x[i] === y[j]) { xm[i] = ym[j] = true; m++; break; }
-    }
-  }
-  if (!m) return 0.0;
-  let t = 0, k = 0;
-  for (let i = 0; i < x.length; i++) {
-    if (!xm[i]) continue;
-    while (!ym[k]) k++;
-    if (x[i] !== y[k]) t++;
-    k++;
-  }
-  t = Math.floor(t / 2);
-  return (m / x.length + m / y.length + (m - t) / m) / 3.0;
-}
-
-function jaro_winkler(a, b) {  // the prefix boost on Jaro past 0.7, the first four characters at most
-  const sim = jaro_double(a, b), x = chars(a), y = chars(b);
-  if (sim <= 0.7) return Math.fround(sim);
-  let prefix = 0;
-  while (prefix < 4 && prefix < x.length && prefix < y.length && x[prefix] === y[prefix]) prefix++;
-  return Math.fround(sim + prefix * 0.1 * (1.0 - sim));
-}
-
-function damerau_levenshtein(a, b) {  // unrestricted (rapidfuzz's DamerauLevenshtein): adjacent swaps, any edits between
-  const x = chars(a), y = chars(b), last = new Map(), max = x.length + y.length;
-  const d = Array.from({length: x.length + 2}, () => new Array(y.length + 2).fill(0));
-  d[0][0] = max;
-  for (let i = 0; i <= x.length; i++) { d[i + 1][0] = max; d[i + 1][1] = i; }
-  for (let j = 0; j <= y.length; j++) { d[0][j + 1] = max; d[1][j + 1] = j; }
-  for (let i = 1; i <= x.length; i++) {
-    let db = 0;
-    for (let j = 1; j <= y.length; j++) {
-      const i1 = last.get(y[j - 1]) || 0, j1 = db, cost = x[i - 1] === y[j - 1] ? 0 : 1;
-      if (!cost) db = j;
-      d[i + 1][j + 1] = Math.min(d[i][j] + cost, d[i + 1][j] + 1, d[i][j + 1] + 1, d[i1][j1] + (i - i1 - 1) + 1 + (j - j1 - 1));
-    }
-    last.set(x[i - 1], i);
-  }
-  return d[x.length + 1][y.length + 1];
-}
-
-function hamming(a, b) {  // rapidfuzz pads the shorter at its end: each missing character one more
-  const x = chars(a), y = chars(b), n = Math.max(x.length, y.length);
-  let dist = 0;
-  for (let i = 0; i < n; i++) if (i >= x.length || i >= y.length || x[i] !== y[i]) dist++;
-  return dist;
-}
-
-if (typeof module !== "undefined") module.exports = {jaro, jaro_winkler, damerau_levenshtein, hamming};
-
-return a === null || b === null ? null : damerau_levenshtein(a, b);""";
+CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.cl_damerau_levenshtein_cut(a STRING, b STRING, threshold FLOAT64) AS (`YOUR_PROJECT.nayose`.cl_damerau_levenshtein(a, b));
 
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.cl_hamming(a STRING, b STRING) RETURNS FLOAT64 LANGUAGE js AS r"""// The character-level comparison functions as DuckDB's twins score them (nayose/engines.py: rapidfuzz 3), for
 // BigQuery's JavaScript UDFs: each takes two strings (code points, not UTF-16 units). Jaro and Jaro–Winkler are float32s,
@@ -362,73 +225,7 @@ if (typeof module !== "undefined") module.exports = {jaro, jaro_winkler, damerau
 
 return a === null || b === null ? null : hamming(a, b);""";
 
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.cl_hamming_cut(a STRING, b STRING, threshold FLOAT64) RETURNS FLOAT64 LANGUAGE js AS r"""// The character-level comparison functions as DuckDB's twins score them (nayose/engines.py: rapidfuzz 3), for
-// BigQuery's JavaScript UDFs: each takes two strings (code points, not UTF-16 units). Jaro and Jaro–Winkler are float32s,
-// as rapidfuzz's cpdist returns them, the rest as it does: so the last bit of the double, which rapidfuzz's builds round
-// differently (arm64 fuses Jaro–Winkler's boost into one multiply-add), never reaches a comparison.
-function chars(s) { return Array.from(s); }
-
-function jaro_double(a, b) {
-  const x = chars(a), y = chars(b);
-  if (!x.length && !y.length) return 1.0;
-  if (!x.length || !y.length) return 0.0;
-  const window = Math.max(0, Math.floor(Math.max(x.length, y.length) / 2) - 1);
-  const xm = new Array(x.length).fill(false), ym = new Array(y.length).fill(false);
-  let m = 0;
-  for (let i = 0; i < x.length; i++) {
-    const lo = Math.max(0, i - window), hi = Math.min(y.length - 1, i + window);
-    for (let j = lo; j <= hi; j++) {
-      if (!ym[j] && x[i] === y[j]) { xm[i] = ym[j] = true; m++; break; }
-    }
-  }
-  if (!m) return 0.0;
-  let t = 0, k = 0;
-  for (let i = 0; i < x.length; i++) {
-    if (!xm[i]) continue;
-    while (!ym[k]) k++;
-    if (x[i] !== y[k]) t++;
-    k++;
-  }
-  t = Math.floor(t / 2);
-  return (m / x.length + m / y.length + (m - t) / m) / 3.0;
-}
-
-function jaro_winkler(a, b) {  // the prefix boost on Jaro past 0.7, the first four characters at most
-  const sim = jaro_double(a, b), x = chars(a), y = chars(b);
-  if (sim <= 0.7) return Math.fround(sim);
-  let prefix = 0;
-  while (prefix < 4 && prefix < x.length && prefix < y.length && x[prefix] === y[prefix]) prefix++;
-  return Math.fround(sim + prefix * 0.1 * (1.0 - sim));
-}
-
-function damerau_levenshtein(a, b) {  // unrestricted (rapidfuzz's DamerauLevenshtein): adjacent swaps, any edits between
-  const x = chars(a), y = chars(b), last = new Map(), max = x.length + y.length;
-  const d = Array.from({length: x.length + 2}, () => new Array(y.length + 2).fill(0));
-  d[0][0] = max;
-  for (let i = 0; i <= x.length; i++) { d[i + 1][0] = max; d[i + 1][1] = i; }
-  for (let j = 0; j <= y.length; j++) { d[0][j + 1] = max; d[1][j + 1] = j; }
-  for (let i = 1; i <= x.length; i++) {
-    let db = 0;
-    for (let j = 1; j <= y.length; j++) {
-      const i1 = last.get(y[j - 1]) || 0, j1 = db, cost = x[i - 1] === y[j - 1] ? 0 : 1;
-      if (!cost) db = j;
-      d[i + 1][j + 1] = Math.min(d[i][j] + cost, d[i + 1][j] + 1, d[i][j + 1] + 1, d[i1][j1] + (i - i1 - 1) + 1 + (j - j1 - 1));
-    }
-    last.set(x[i - 1], i);
-  }
-  return d[x.length + 1][y.length + 1];
-}
-
-function hamming(a, b) {  // rapidfuzz pads the shorter at its end: each missing character one more
-  const x = chars(a), y = chars(b), n = Math.max(x.length, y.length);
-  let dist = 0;
-  for (let i = 0; i < n; i++) if (i >= x.length || i >= y.length || x[i] !== y[i]) dist++;
-  return dist;
-}
-
-if (typeof module !== "undefined") module.exports = {jaro, jaro_winkler, damerau_levenshtein, hamming};
-
-return a === null || b === null ? null : hamming(a, b);""";
+CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.cl_hamming_cut(a STRING, b STRING, threshold FLOAT64) AS (`YOUR_PROJECT.nayose`.cl_hamming(a, b));
 
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.er_hash(x ANY TYPE) AS (CAST(CONCAT('0x', SUBSTR(TO_HEX(MD5(COALESCE(CAST(x AS STRING), ''))), 1, 15)) AS INT64));
 
@@ -926,27 +723,10 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.blank(v STRING) AS (REGEXP_CONT
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.trimmed(v STRING) AS (REGEXP_REPLACE(v, r'^[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]+|[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]+$', ''));
 
 
--- The next four functions are read_value's steps after unlisted, in the order it applies them. Each reads its
--- argument once, because a function's argument is copied into every place its body reads it. Their parameters are
--- ANY TYPE because DuckDB binds a typed parameter's argument twice, so each step nested in the next would double the
--- time read_value takes to plan. A step that finds a value missing writes CHR(1) in its place, and read_value makes
--- CHR(1) missing at the end. No other value holds CHR(1) by then, because without_controls removes it.
--- without_controls removes control characters, zero-width characters and BOMs, and makes each run of tabs and line
--- breaks one space.
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.without_controls(v ANY TYPE) AS (
-  REGEXP_REPLACE(REGEXP_REPLACE(v, r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\x{200b}-\x{200d}\x{2060}\x{feff}]', ''),
-                 r'[\t\r\n]+', ' ')
-);
-
-
--- null_token_marked writes CHR(1) for a null token. null_regex is the regex that nayose.null_regex makes of
--- [input] nulls, and it also matches a value of spaces alone. The parameter isn't named nulls, a word BigQuery
--- reserves.
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.null_token_marked(v ANY TYPE, null_regex ANY TYPE) AS (
-  REGEXP_REPLACE(v, null_regex, CHR(1))
-);
-
-
+-- The two number steps are read_value's last steps. Each reads its argument once, because a function's argument is
+-- copied into every place its body reads it. Their parameters are ANY TYPE because DuckDB binds a typed parameter's
+-- argument twice, so each step nested in the next would double the time read_value takes to plan. A step that finds a
+-- value missing writes CHR(1) in its place, and read_value makes CHR(1) missing at the end.
 -- The two number steps change a value only if numeric is TRUE. cut_short_marked writes CHR(1) for a number cut short
 -- in E notation (1.23E+11), whose digits are gone, and whole_number writes a whole number written as a float
 -- (12345.0) as its digits. If numeric is FALSE, a step's regex is $^, which matches no value it is given (an empty
@@ -961,7 +741,7 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.whole_number(v ANY TYPE, numeri
 );
 
 
--- The next six functions read a value written as a list. unlisted, which read_value calls, returns a plain list's
+-- item_read and unlisted read a value written as a list. unlisted, which read_value calls, returns a plain list's
 -- first filled item. It returns any other value as it is, except that an empty or damaged value is missing.
 --   A list is plain if JSON reads it as a list of strings, numbers and nulls (["a", 1, null]), or if Python reads it
 --   as a list of strings (['a', "b",]). An item is filled if it holds more than spaces, and an escape counts as
@@ -975,16 +755,12 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.whole_number(v ANY TYPE, numeri
 --     code list     SP* [ SP* digits SP* ] SP*
 --     JSON list     SP* [ ws (item (ws , ws item)*)? ws ] SP*, each item a JSON string, a JSON number or null
 --     Python list   SP* [ ws (string (ws , ws string)* (ws ,)?)? ws ] SP*, each string a Python string
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.listed_item(v STRING) RETURNS STRING AS (
-  -- It returns the first filled item as written, quotes and all, or NULL if no item is filled.
-  REGEXP_EXTRACT(v, r'^[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\[[ \t\n\r\x{0c}]*(?:(?:"[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*"|\x{27}[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\x{27}|null)[ \t\n\r\x{0c}]*,[ \t\n\r\x{0c}]*)*("(?:[^"\\]|\\.)*(?:[^"\\\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]|\\.)(?:[^"\\]|\\.)*"|\x{27}[^\x{27}\\\r\n]*[^\x{27}\\\t-\r\x{1c}-\x{1f}\x{85}\p{Z}][^\x{27}\\\r\n]*\x{27}|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)')
-);
+--   A code with leading zeros, such as [0708612], isn't JSON.
 
-
--- item_read returns the value of an item that listed_item found. A string loses its quotes, and if it holds a
--- backslash, JSON_VALUE decodes its escapes (\u5927 becomes 大). A number goes through read_value's two number steps,
--- as in a column of numbers. So 12345.0 becomes 12345, a number cut short like 1.23E+11 is missing, and any other
--- stays as written.
+-- item_read returns the value of the first filled item that unlisted found, written with its quotes, or NULL if no
+-- item is filled. A string loses its quotes, and if it holds a backslash, JSON_VALUE decodes its escapes (\u5927
+-- becomes 大). A number goes through read_value's two number steps, as in a column of numbers. So 12345.0 becomes
+-- 12345, a number cut short like 1.23E+11 is missing, and any other stays as written.
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.item_read(item STRING) RETURNS STRING AS (
   CASE
     WHEN item IS NULL THEN NULL
@@ -996,34 +772,30 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.item_read(item STRING) RETURNS 
 );
 
 
--- is_code_list, is_json_list and is_python_list are TRUE if v is written as a code list, a JSON list or a Python
--- list, as the comment above listed_item spells them. A code with leading zeros, such as [0708612], isn't JSON.
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.is_code_list(v STRING) AS (REGEXP_CONTAINS(v, r'^[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\[[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\p{Nd}+[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\][\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*$'));
-
-
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.is_json_list(v STRING) AS (REGEXP_CONTAINS(v, r'^[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\[[ \t\n\r]*(?:(?:"(?:[^"\\]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*"|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|null)(?:[ \t\n\r]*,[ \t\n\r]*(?:"(?:[^"\\]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*"|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|null))*)?[ \t\n\r]*\][\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*$'));
-
-
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.is_python_list(v STRING) AS (REGEXP_CONTAINS(v, r'^[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\[[ \t\n\r\x{0c}]*(?:(?:\x{27}[^\x{27}\\\r\n]*\x{27}|"[^"\\\r\n]*")(?:[ \t\n\r\x{0c}]*,[ \t\n\r\x{0c}]*(?:\x{27}[^\x{27}\\\r\n]*\x{27}|"[^"\\\r\n]*"))*(?:[ \t\n\r\x{0c}]*,)?)?[ \t\n\r\x{0c}]*\][\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*$'));
-
-
 -- unlisted returns v, or its first filled item if v is a plain list. A code list keeps its digits as written.
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.unlisted(v STRING) RETURNS STRING AS (
   CASE
     WHEN v IS NULL OR v = '' OR REGEXP_CONTAINS(v, r'\x{fffd}') THEN NULL  -- an empty or damaged value is missing
     WHEN NOT REGEXP_CONTAINS(v, r'\[') THEN v                              -- most values hold no list
-    WHEN `YOUR_PROJECT.nayose`.is_code_list(v) THEN REGEXP_EXTRACT(v, r'(\p{Nd}+)')
-    WHEN `YOUR_PROJECT.nayose`.is_json_list(v) OR `YOUR_PROJECT.nayose`.is_python_list(v) THEN `YOUR_PROJECT.nayose`.item_read(`YOUR_PROJECT.nayose`.listed_item(v))
+    WHEN REGEXP_CONTAINS(v, r'^[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\[[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\p{Nd}+[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\][\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*$')  -- a code list
+      THEN REGEXP_EXTRACT(v, r'(\p{Nd}+)')
+    WHEN REGEXP_CONTAINS(v, r'^[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\[[ \t\n\r]*(?:(?:"(?:[^"\\]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*"|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|null)(?:[ \t\n\r]*,[ \t\n\r]*(?:"(?:[^"\\]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*"|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|null))*)?[ \t\n\r]*\][\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*$')  -- a JSON list
+      OR REGEXP_CONTAINS(v, r'^[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\[[ \t\n\r\x{0c}]*(?:(?:\x{27}[^\x{27}\\\r\n]*\x{27}|"[^"\\\r\n]*")(?:[ \t\n\r\x{0c}]*,[ \t\n\r\x{0c}]*(?:\x{27}[^\x{27}\\\r\n]*\x{27}|"[^"\\\r\n]*"))*(?:[ \t\n\r\x{0c}]*,)?)?[ \t\n\r\x{0c}]*\][\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*$')  -- a Python list
+      THEN `YOUR_PROJECT.nayose`.item_read(REGEXP_EXTRACT(v, r'^[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\[[ \t\n\r\x{0c}]*(?:(?:"[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*"|\x{27}[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\x{27}|null)[ \t\n\r\x{0c}]*,[ \t\n\r\x{0c}]*)*("(?:[^"\\]|\\.)*(?:[^"\\\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]|\\.)(?:[^"\\]|\\.)*"|\x{27}[^\x{27}\\\r\n]*[^\x{27}\\\t-\r\x{1c}-\x{1f}\x{85}\p{Z}][^\x{27}\\\r\n]*\x{27}|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)'))
     ELSE v
   END
 );
 
 
--- read_value returns a value as read, with section 1's fixes in order: unlisted, then the four steps above. Last,
--- NULLIF makes CHR(1) missing.
+-- read_value returns a value as read, with section 1's fixes in order: unlisted; then it removes control characters,
+-- zero-width characters and BOMs, and makes each run of tabs and line breaks one space; then it writes CHR(1) for a
+-- null token; then the two number steps. Last, NULLIF makes CHR(1) missing. No other value holds CHR(1) by then, as
+-- the controls are gone. null_regex is the regex that nayose.null_regex makes of [input] nulls, and it also matches a
+-- value of spaces alone. The parameter isn't named nulls, a word BigQuery reserves.
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.read_value(v STRING, numeric BOOL, null_regex STRING) RETURNS STRING AS (
-  NULLIF(`YOUR_PROJECT.nayose`.whole_number(`YOUR_PROJECT.nayose`.cut_short_marked(`YOUR_PROJECT.nayose`.null_token_marked(`YOUR_PROJECT.nayose`.without_controls(`YOUR_PROJECT.nayose`.unlisted(v)), null_regex), numeric), numeric),
-         CHR(1))
+  NULLIF(`YOUR_PROJECT.nayose`.whole_number(`YOUR_PROJECT.nayose`.cut_short_marked(REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(`YOUR_PROJECT.nayose`.unlisted(v),
+    r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\x{200b}-\x{200d}\x{2060}\x{feff}]', ''), r'[\t\r\n]+', ' '),
+    null_regex, CHR(1)), numeric), numeric), CHR(1))
 );
 
 
@@ -1062,13 +834,6 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.winkler(jaro ANY TYPE, start AN
 );
 
 
--- jaro_most returns the Jaro score of two strings of lengths a and b if `matches` of their characters match and none
--- is transposed: (matches/a + matches/b + 1)/3.
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.jaro_most(matches ANY TYPE, a ANY TYPE, b ANY TYPE) AS (
-  (matches * (1 / a + 1 / b) + 1) / 3
-);
-
-
 -- jaro_winkler_most returns an upper bound of two strings' Jaro–Winkler score, from their lengths and common start
 -- alone. Jaro is at most (2 + r)/3, with r the shorter length divided by the longer. Jaro reaches that bound if every
 -- character of the shorter string matches, in order.
@@ -1083,32 +848,23 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.letter_count(x ANY TYPE) AS (
 );
 
 
--- letters_shared returns how many distinct katakana both names hold: the 1s both names' letters masks share.
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.letters_shared(x ANY TYPE, y ANY TYPE) AS (
-  BIT_COUNT(x.person_name__kana_fold_letters_lo & y.person_name__kana_fold_letters_lo)
-  + BIT_COUNT(x.person_name__kana_fold_letters_hi & y.person_name__kana_fold_letters_hi)
-);
-
-
--- matches_most returns the most matches Jaro can find between two katakana names. Jaro's matches pair equal letters,
--- so a pair has no more matches than the letters both names hold, each counted as often as the name that holds it
--- fewer times. So the bound is the distinct letters both names hold, plus the smaller of the two names' repeats, and
--- no more than the shorter name's length. A name's repeats are its length less its distinct letters.
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.matches_most(x ANY TYPE, y ANY TYPE) AS (
-  LEAST(`YOUR_PROJECT.nayose`.letters_shared(x, y) + LEAST(LENGTH(x.person_name__kana_fold_one_byte) - `YOUR_PROJECT.nayose`.letter_count(x),
-                                     LENGTH(y.person_name__kana_fold_one_byte) - `YOUR_PROJECT.nayose`.letter_count(y)),
-        LENGTH(x.person_name__kana_fold_one_byte), LENGTH(y.person_name__kana_fold_one_byte))
-);
-
-
--- name_jw_most returns an upper bound of two names' Jaro–Winkler score. If both names are katakana (both have one-byte
--- copies), the bound is the Jaro of matches_most's matches, which is tighter than jaro_winkler_most's, raised by the
--- common start. If either name isn't katakana, the bound is jaro_winkler_most's, from the lengths alone.
+-- name_jw_most returns an upper bound of two names' Jaro–Winkler score. If either name isn't katakana (has no one-byte
+-- copy), the bound is jaro_winkler_most's, from the lengths alone. If both are, it is tighter: the Jaro of the most
+-- matches m Jaro can find, raised by the common start. Two strings of lengths a and b, m of their characters matched
+-- and none transposed, have Jaro (m/a + m/b + 1)/3. Jaro's matches pair equal letters, so a pair has no more matches
+-- than the letters both names hold, each counted as often as the name that holds it fewer times. So m is the distinct
+-- letters both names hold (the 1s both names' letters masks share), plus the smaller of the two names' repeats, and no
+-- more than the shorter name's length. A name's repeats are its length less its distinct letters.
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.name_jw_most(x ANY TYPE, y ANY TYPE) AS (
   IF(x.person_name__kana_fold_one_byte IS NULL OR y.person_name__kana_fold_one_byte IS NULL,
      `YOUR_PROJECT.nayose`.jaro_winkler_most(x.person_name__kana_fold, y.person_name__kana_fold),
-     `YOUR_PROJECT.nayose`.winkler(`YOUR_PROJECT.nayose`.jaro_most(`YOUR_PROJECT.nayose`.matches_most(x, y), LENGTH(x.person_name__kana_fold_one_byte),
-                       LENGTH(y.person_name__kana_fold_one_byte)),
+     `YOUR_PROJECT.nayose`.winkler((LEAST(BIT_COUNT(x.person_name__kana_fold_letters_lo & y.person_name__kana_fold_letters_lo)
+                    + BIT_COUNT(x.person_name__kana_fold_letters_hi & y.person_name__kana_fold_letters_hi)
+                    + LEAST(LENGTH(x.person_name__kana_fold_one_byte) - `YOUR_PROJECT.nayose`.letter_count(x),
+                            LENGTH(y.person_name__kana_fold_one_byte) - `YOUR_PROJECT.nayose`.letter_count(y)),
+                    LENGTH(x.person_name__kana_fold_one_byte), LENGTH(y.person_name__kana_fold_one_byte))
+              * (1 / LENGTH(x.person_name__kana_fold_one_byte) + 1 / LENGTH(y.person_name__kana_fold_one_byte))
+              + 1) / 3,
              `YOUR_PROJECT.nayose`.common_start(x.person_name__kana_fold, y.person_name__kana_fold)))
 );
 
@@ -1303,41 +1059,11 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.near_phone(x ANY TYPE, y ANY TY
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.pairs_of(n INT64) AS (DIV(n * (n - 1), 2));
 
 
--- padded writes each one-digit part of a value with a leading zero, where a separator or the end follows it:
--- 1990/1/2 becomes 1990/01/02. Twice, as one pass leaves a part whose separator before it the last match took.
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.padded(x STRING) AS (
-  REGEXP_REPLACE(REGEXP_REPLACE(x, r'([^0-9])([0-9])([^0-9]|$)', r'\10\2\3'), r'([^0-9])([0-9])([^0-9]|$)', r'\10\2\3')
-);
-
-
--- The address copy's steps (records.sql), on an address in NFKC form. numbers_dashed writes 丁目, 番 or 番地 after a
--- number as a dash, and drops 号 after a number. up_to_street_number keeps the address up to the first space after
--- the street number, which drops the building and room.
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.numbers_dashed(a STRING) AS (
-  REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(a, r'(\d+)丁目', r'\1-'), r'(\d+)番地?', r'\1-'), r'(\d+)号', r'\1')
-);
-
-
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.up_to_street_number(a STRING) AS (REGEXP_REPLACE(a, r'^(.*?[0-9][^ ]*) .*$', r'\1'));
-
-
 -- records_for_pairs returns how many records make about max_pairs pairs. k records make k(k−1)/2 pairs, so about
 -- max_pairs pairs take k = (√(8·max_pairs + 1) + 1) / 2 records.
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.records_for_pairs(max_pairs FLOAT64) AS (
   CAST(0.5 AS FLOAT64) * (SQRT(8 * max_pairs + 1) + 1)
 );
-
-
-
--- 3. The model's bits, as a score reads them. level_bits holds the prior and, for each comparison, an array of
---    its levels' bits. Level γ's bits are at OFFSET(γ + 1), so the missing level, -1, is at OFFSET(0) and weighs 0.
---    points_of gives a pair's points, the prior plus its levels' bits, added in the model's order. bound_of gives an
---    upper bound of a pair's points from cheap tests alone.
---    Each array lists the model's levels in order of gamma, so OFFSET(γ + 1) is level γ only if model holds every
---    gamma of the comparison from 0 up, without a gap. It does: fit.sql writes a row for each of functions.sql's
---    levels.
--- lambda_cap is the most the rescaled λ can be, a hair under 1, so that its log-odds stay finite (em.py's LAMBDA_CAP).
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.lambda_cap() AS (1 - CAST(0.000000001 AS FLOAT64));
 
 
 -- bits_at returns level gamma's bits from one of level_bits' arrays, as functions.sql numbers the levels. A missing
@@ -1432,12 +1158,9 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.bound_of(x ANY TYPE, y ANY TYPE
 
 -- could_reach is TRUE if a pair whose points are at most bound could reach floor. bound_of adds its bits in
 -- points_of's order, each at least the pair's own level's, so rounding never leaves a pair's bound under its points.
--- rounding_margin, under the floor, keeps the test safe should the two orders ever part.
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.rounding_margin() AS (CAST(0.000000001 AS FLOAT64));
-
-
+-- A margin under the floor keeps the test safe should the two orders ever part.
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.could_reach(bound ANY TYPE, floor ANY TYPE) AS (
-  bound >= floor - `YOUR_PROJECT.nayose`.rounding_margin()
+  bound >= floor - CAST(0.000000001 AS FLOAT64)
 );
 
 -- The match job. It makes one table of pairs for people to decide on, with the highest points first. The table holds
@@ -1475,7 +1198,7 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.household(x ANY TYPE, y ANY TYP
         AND `YOUR_PROJECT.nayose`.cl_damerau_levenshtein_cut(x.birth_date, y.birth_date, 1) > 1))
 );
 
-CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.build() OPTIONS (strict_mode = FALSE)
+CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.build(v_new_run BOOL) OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_nulls STRING DEFAULT '^[ \\x{3000}]*(?:NULL|null|Null|\\\\N|NaN|nan|None|none|N/A|n/a|\\#N/A|\\-|－)[ \\x{3000}]*$|^[\\t-\\r\\x{1c}-\\x{20}\\x{85}\\x{a0}\\x{1680}\\x{2000}-\\x{200a}\\x{2028}\\x{2029}\\x{202f}\\x{205f}\\x{3000}]*$';
 DECLARE v_hiragana STRING DEFAULT 'ぁあぃいぅうぇえぉおかがきぎくぐけげこごさざしじすずせぜそぞただちぢっつづてでとどなにぬねのはばぱひびぴふぶぷへべぺほぼぽまみむめもゃやゅゆょよらりるれろゎわゐゑをんゔゕゖ';
@@ -1517,6 +1240,7 @@ DECLARE v_patterns_shown INT64 DEFAULT 12;
 DECLARE v_condition_1 BOOL DEFAULT FALSE;
 DECLARE v_condition_2 BOOL DEFAULT FALSE;
 DECLARE v_condition_3 BOOL DEFAULT FALSE;
+IF v_new_run THEN
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.records;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.placeholders;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.set_aside;
@@ -1527,6 +1251,9 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.every_key;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.gold;
+ELSE
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '2bdb5b3691a66e4bd6affef793d9679e089831ef3daa716795e7e4750b659266', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+END IF;
 -- This file maps the input's columns to the fields that records.sql reads. It is the mapping of the generated data,
 -- whose columns design/generate.py writes. A deployment keeps its own mapping, in the same form, outside the
 -- repository (in Secret Manager).
@@ -1691,8 +1418,10 @@ SELECT
   NULLIF(city, '') AS city,
   NULLIF(REGEXP_REPLACE(`YOUR_PROJECT.nayose`.nfkc(phone), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS phone,
   NULLIF(REGEXP_REPLACE(`YOUR_PROJECT.nayose`.nfkc(customer_id), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS customer_id,
-  NULLIF(REGEXP_REPLACE(`YOUR_PROJECT.nayose`.padded(`YOUR_PROJECT.nayose`.nfkc(birth_date)), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '')
-    AS birth_date,
+  -- padded: twice, as one pass leaves a part whose separator before it the last match took
+  NULLIF(REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(`YOUR_PROJECT.nayose`.nfkc(birth_date), r'([^0-9])([0-9])([^0-9]|$)', r'\10\2\3'),
+                                       r'([^0-9])([0-9])([^0-9]|$)', r'\10\2\3'),
+                        r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS birth_date,
   NULLIF(kind_flag, '') AS kind_flag,
   any_name AS kind_name  -- Section 3 looks for a legal form in this name as written.
 FROM admitted;
@@ -1904,10 +1633,9 @@ IF v_condition_1 THEN
 --    written, and so is every run's record that holds a placeholder this batch found. That record is made again with
 --    the placeholder read as missing, and so are its copies.
 --    These are the steps section 2 doesn't list:
---    address applies NFKC, writes 丁目, 番 or 番地 after a number as a dash, and drops 号 after a number
---    (numbers_dashed, functions.sql). It then keeps the address up to the first space after the street number
---    (up_to_street_number), which drops the building and room. Last, it removes every space and cuts the address's
---    own prefecture off its start. So 東京都千代田区丸の内1丁目2番3号
+--    address applies NFKC, writes 丁目, 番 or 番地 after a number as a dash, and drops 号 after a number. It then
+--    keeps the address up to the first space after the street number, which drops the building and room. Last, it
+--    removes every space and cuts the address's own prefecture off its start. So 東京都千代田区丸の内1丁目2番3号
 --    ABCビル5F becomes 千代田区丸の内1-2-3.
 --    first3 and last3 keep a value's first or last three characters, and initial keeps its first character.
 --    long_vowel writes a long vowel one way, so サトウ, サトオ and サトー read alike (kana_fold has made ー into ウ).
@@ -1986,8 +1714,9 @@ copies AS (
     NULLIF(TRANSLATE(person_name, v_kana_fold_from, v_kana_fold_to), '') AS person_name__kana_fold,
     NULLIF(TRANSLATE(REGEXP_REPLACE(`YOUR_PROJECT.nayose`.nfkc(company_name), v_legal_regex, ''), v_kana_fold_from, v_kana_fold_to), '')
       AS company_name__nfkc_strip_legal_form_kana_fold,
-    NULLIF(REGEXP_REPLACE(REPLACE(`YOUR_PROJECT.nayose`.up_to_street_number(`YOUR_PROJECT.nayose`.trimmed(`YOUR_PROJECT.nayose`.numbers_dashed(`YOUR_PROJECT.nayose`.nfkc(address)))), ' ', ''),
-                          v_prefecture_regex, ''), '') AS address__address,
+    NULLIF(REGEXP_REPLACE(REPLACE(REGEXP_REPLACE(`YOUR_PROJECT.nayose`.trimmed(
+      REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(`YOUR_PROJECT.nayose`.nfkc(address), r'(\d+)丁目', r'\1-'), r'(\d+)番地?', r'\1-'), r'(\d+)号', r'\1')),
+      r'^(.*?[0-9][^ ]*) .*$', r'\1'), ' ', ''), v_prefecture_regex, ''), '') AS address__address,
     NULLIF(SUBSTR(postal_code, 1, 3), '') AS postal_code__first3,
     NULLIF(SUBSTR(any_name, 1, 1), '') AS any_name__initial,
     NULLIF(TRANSLATE(given_name, v_kana_fold_from, v_kana_fold_to), '') AS given_name__kana_fold
@@ -2035,6 +1764,7 @@ SELECT
   IF(person_name__kana_fold_one_byte IS NULL, NULL, letters.hi) AS person_name__kana_fold_letters_hi,
   customer, batch
 FROM lettered;
+IF v_new_run THEN
 -- Stage 2 (fit) learns the model that weighs a pair, Fellegi–Sunter as Splink 5.0 fits it. It learns from counts made
 -- on a sample of a fixed size, so its cost doesn't grow with the file. λ comes from the pairs the near-certain rules
 -- find, m from EM's pairs, and u from pairs counted exactly or sampled. u is counted again on the file to be scored,
@@ -2425,6 +2155,7 @@ SELECT CAST(JSON_VALUE(out, '$.probability') AS FLOAT64) AS probability,
        CAST(JSON_VALUE(out, '$.records') AS INT64) AS records,
        CAST(JSON_VALUE(out, '$.prior_bits') AS FLOAT64) AS prior_bits, JSON_QUERY(out, '$.notes') AS notes, out AS fitted
 FROM learned;
+END IF;
 -- Stage 3, score. This stage finds the pairs worth scoring and scores them. It pairs the records of the run's latest
 -- batch, and the run's records that records.sql made again, with all the run's records. In a build, every record is
 -- the batch's.
@@ -2668,11 +2399,21 @@ JOIN key_blocks AS b ON a.g = b.g AND a.key = b.key AND a.id <> b.id AND (NOT b.
 WHERE a.in_batch AND a.n < v_oversized
 GROUP BY l, r;
 
+
+-- 3. The model's bits, as a score reads them. level_bits holds the prior and, for each comparison, an array of
+--    its levels' bits. Level γ's bits are at OFFSET(γ + 1), so the missing level, -1, is at OFFSET(0) and weighs 0.
+--    points_of gives a pair's points, the prior plus its levels' bits, added in the model's order. bound_of gives an
+--    upper bound of a pair's points from cheap tests alone.
+--    Each array lists the model's levels in order of gamma, so OFFSET(γ + 1) is level γ only if model holds every
+--    gamma of the comparison from 0 up, without a gap. It does: fit.sql writes a row for each of functions.sql's
+--    levels.
 CREATE OR REPLACE TEMP TABLE level_bits AS
 -- run_records counts the run's records. v_outside counts those a lookup didn't read.
 WITH size AS (SELECT COUNT(*) + v_outside AS run_records FROM `YOUR_PROJECT.nayose`.records),
-rate AS (  -- λ is a per-pair rate, so it is rescaled to the run's size, as em.fitted rescales it
-  SELECT LEAST(f.probability * (f.fit_records - 1) / GREATEST(size.run_records - 1, 1), `YOUR_PROJECT.nayose`.lambda_cap()) AS rate
+rate AS (  -- λ is a per-pair rate, so it is rescaled to the run's size, as em.fitted rescales it, and held a hair
+           -- under 1, so that its log-odds stay finite (em.py's LAMBDA_CAP)
+  SELECT LEAST(f.probability * (f.fit_records - 1) / GREATEST(size.run_records - 1, 1),
+               1 - CAST(0.000000001 AS FLOAT64)) AS rate
   FROM `YOUR_PROJECT.nayose`.fit AS f, size
 ),
 prior AS (  -- the prior is fit's own if the run has as many records as when fit ran, else the rescaled λ's bits
@@ -3014,1149 +2755,15 @@ WHERE gen.used;
 -- report_entities counts the entities of each size.
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose`.gold GROUP BY entity) GROUP BY n;
-CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT '0f9172e385b6d8cb4565ed914a4f65a450055fae39642b1b363027685348f731' AS fingerprint;
-END;
-
-CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.update() OPTIONS (strict_mode = FALSE)
-BEGIN
-DECLARE v_nulls STRING DEFAULT '^[ \\x{3000}]*(?:NULL|null|Null|\\\\N|NaN|nan|None|none|N/A|n/a|\\#N/A|\\-|－)[ \\x{3000}]*$|^[\\t-\\r\\x{1c}-\\x{20}\\x{85}\\x{a0}\\x{1680}\\x{2000}-\\x{200a}\\x{2028}\\x{2029}\\x{202f}\\x{205f}\\x{3000}]*$';
-DECLARE v_hiragana STRING DEFAULT 'ぁあぃいぅうぇえぉおかがきぎくぐけげこごさざしじすずせぜそぞただちぢっつづてでとどなにぬねのはばぱひびぴふぶぷへべぺほぼぽまみむめもゃやゅゆょよらりるれろゎわゐゑをんゔゕゖ';
-DECLARE v_katakana STRING DEFAULT 'ァアィイゥウェエォオカガキギクグケゲコゴサザシジスズセゼソゾタダチヂッツヅテデトドナニヌネノハバパヒビピフブプヘベペホボポマミムメモャヤュユョヨラリルレロヮワヰヱヲンヴヵヶ';
-DECLARE v_katakana_block STRING DEFAULT '゠ァアィイゥウェエォオカガキギクグケゲコゴサザシジスズセゼソゾタダチヂッツヅテデトドナニヌネノハバパヒビピフブプヘベペホボポマミムメモャヤュユョヨラリルレロヮワヰヱヲンヴヵヶヷヸヹヺ・ーヽヾヿ';
-DECLARE v_one_byte STRING DEFAULT '\U00000001\U00000002\U00000003\U00000004\U00000005\U00000006\U00000007\U00000008\U00000009\U0000000a\U0000000b\U0000000c\U0000000d\U0000000e\U0000000f\U00000010\U00000011\U00000012\U00000013\U00000014\U00000015\U00000016\U00000017\U00000018\U00000019\U0000001a\U0000001b\U0000001c\U0000001d\U0000001e\U0000001f !"#$%&\'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`';
-DECLARE v_kana_fold_from STRING DEFAULT 'ガギグゲゴザジズゼゾダヂヅデドバビブベボパピプペポヴァィゥェォッャュョヮヵヶヲー';
-DECLARE v_kana_fold_to STRING DEFAULT 'カキクケコサシスセソタチツテトハヒフヘホハヒフヘホフアイウエオツヤユヨワカケオウ';
-DECLARE v_legal_regex STRING DEFAULT 'コクリツケンキュウカイハツホウジン|コクリツケンキユウカイハツホウジン|ユウゲンセキニンチュウカンホウジン|ユウゲンセキニンチユウカンホウジン|トクテイヒエイリカツドウホウジン|ムゲンセキニンチュウカンホウジン|ムゲンセキニンチユウカンホウジン|シャカイホケンロウムシホウジン|シヤカイホケンロウムシホウジン|ドクリツギョウセイホウジン|ドクリツギヨウセイホウジン|イッパンザイダンホウジン|イッパンシャダンホウジン|イツパンザイダンホウジン|イツパンシヤダンホウジン|イリョウホウジンザイダン|イリョウホウジンシャダン|イリヨウホウジンザイダン|イリヨウホウジンシヤダン|ギョウセイショシホウジン|ギヨウセイシヨシホウジン|コウエキザイダンホウジン|コウエキシャダンホウジン|コウエキシヤダンホウジン|コウリツダイガクホウジン|コクリツダイガクホウジン|カンリクミアイホウジン|シャカイフクシホウジン|シヤカイフクシホウジン|ノウジクミアイホウジン|コウセイホゴホウジン|シホウショシホウジン|シホウシヨシホウジン|シュウキョウホウジン|シユウキヨウホウジン|特定非営利活動法人|イリョウホウジン|イリヨウホウジン|カブシキガイシャ|カブシキガイシヤ|ガッコウホウジン|ガツコウホウジン|ゴウドウガイシャ|ゴウドウガイシヤ|ゴウメイガイシャ|ゴウメイガイシヤ|ゼイリシホウジン|ベンゴシホウジン|ユウゲンガイシャ|ユウゲンガイシヤ|ゴウシガイシャ|ゴウシガイシヤ|ソウゴガイシャ|ソウゴガイシヤ|一般社団法人|一般財団法人|公益社団法人|公益財団法人|医療法人社団|医療法人財団|社会福祉法人|\\(シホウ\\)|\\(ギヨ\\)|\\(ケン\\)|\\(ゼイ\\)|\\(ダイ\\)|\\(ノウ\\)|\\(ホゴ\\)|医療法人|合同会社|合名会社|合資会社|学校法人|宗教法人|有限会社|株式会社|相互会社|\\(カ\\)|\\(シ\\)|\\(ソ\\)|\\(ド\\)|\\(メ\\)|\\(ユ\\)|\\(同\\)|\\(名\\)|\\(有\\)|\\(株\\)|\\(資\\)|カ\\)|ユ\\)|^(?:シユウ|トクヒ|シホウ|チユウ|ザイ|シヤ|ガク|フク|ホゴ|ドク|ベン|ギヨ|ゼイ|ダイ|ノウ|ケン|カ|ユ|メ|シ|ド|ソ|イ)\\)|\\((?:シホウ|カンリ|ロウム|ギヨ|ゼイ|ダイ|ノウ|カ|ユ|メ|シ|ド|ソ|イ)$';
-DECLARE v_prefecture_regex STRING DEFAULT '^(?:北海道|青森県|岩手県|宮城県|秋田県|山形県|福島県|茨城県|栃木県|群馬県|埼玉県|千葉県|東京都|神奈川県|新潟県|富山県|石川県|福井県|山梨県|長野県|岐阜県|静岡県|愛知県|三重県|滋賀県|京都府|大阪府|兵庫県|奈良県|和歌山県|鳥取県|島根県|岡山県|広島県|山口県|徳島県|香川県|愛媛県|高知県|福岡県|佐賀県|長崎県|熊本県|大分県|宮崎県|鹿児島県|沖縄県)';
-DECLARE v_flag_company ARRAY<STRING> DEFAULT ARRAY<STRING>['2'];
-DECLARE v_name_line FLOAT64 DEFAULT CAST(0.99 AS FLOAT64);
-DECLARE v_trust_flag BOOL DEFAULT FALSE;
-DECLARE v_shared_name_column BOOL DEFAULT FALSE;
-DECLARE v_ngram INT64 DEFAULT 3;
-DECLARE v_intercept FLOAT64 DEFAULT CAST(3.2521136779937376 AS FLOAT64);
-DECLARE v_placeholder_min INT64 DEFAULT 64;
-DECLARE v_spread INT64 DEFAULT 10;
-DECLARE v_crowd INT64 DEFAULT 64;
-DECLARE v_lookup BOOL DEFAULT FALSE;
-DECLARE v_generators ARRAY<STRING> DEFAULT ARRAY<STRING>['customer_id', 'phone_prefecture', 'phone_postal_area', 'phone_name_initial', 'person_name', 'company_name', 'company_name_deletions', 'person_name_deletions_postal_area', 'given_name_postal', 'address_phone', 'address_code_phone', 'address_name_initial', 'address_code_name_initial', 'given_name_address_code', 'customer_id_deletions', 'birth_date', 'given_name_phone', 'birth_date_deletions_prefecture', 'name_reading', 'phone_name_tail', 'postal_name_tail', 'postal_area_name_tail'];
-DECLARE v_rules ARRAY<STRING> DEFAULT ARRAY<STRING>['X1_CIF_FULL_NAME', 'X2_CIF_COMPANY_NAME', 'X3_CIF_PHONE', 'X4_FULL_NAME_ADDRCD_PHONE', 'X5_COMPANY_NAME_ADDRCD_PHONE', 'F1_NAME~_ADDRCD_PHONE', 'F2_NAME~_ADDRESS~_PHONE', 'F3_NAME~_CIF', 'F4_NAME_ADDRCD_PHONE~', 'F5_COMPANY~_PHONE_POSTAL', 'F6_COMPANY~_ADDRCD_PHONE', 'X6_GIVEN_ADDRCD_PHONE'];
-DECLARE v_keep_from FLOAT64 DEFAULT CAST(0.0 AS FLOAT64);
-DECLARE v_search_floor FLOAT64 DEFAULT CAST(0.0 AS FLOAT64);
-DECLARE v_oversized INT64 DEFAULT 64;
-DECLARE v_outside INT64 DEFAULT 0;
-DECLARE v_given BOOL DEFAULT FALSE;
-DECLARE v_looks STRING DEFAULT '{"full_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000]+$", "person_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000]+$", "given_name": "^[ァ-ヴーｦ-ﾟ]{1,12}$", "any_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000()（）]+$", "address": "[都道府県市区町村].*[0-9０-９]", "address_code": "^[0-9]{5,}$", "postal_code": "^〒?[0-9０-９]{3}[-－]?[0-9０-９]{4}$", "prefecture": "^(北海道|東京都|京都府|大阪府|.{2,3}県)$", "town_code": "^[0-9]{11}$", "city": "[市区町村郡]$", "phone": "^[0-9]{4}$", "customer_id": "^[0-9]{8,}$", "birth_date": "^((19|20)?[0-9]{2})[-/.]?[01][0-9][-/.]?[0-3][0-9]$", "company_name": "コクリツケンキュウカイハツホウジン|コクリツケンキユウカイハツホウジン|ユウゲンセキニンチュウカンホウジン|ユウゲンセキニンチユウカンホウジン|トクテイヒエイリカツドウホウジン|ムゲンセキニンチュウカンホウジン|ムゲンセキニンチユウカンホウジン|シャカイホケンロウムシホウジン|シヤカイホケンロウムシホウジン|ドクリツギョウセイホウジン|ドクリツギヨウセイホウジン|イッパンザイダンホウジン|イッパンシャダンホウジン|イツパンザイダンホウジン|イツパンシヤダンホウジン|イリョウホウジンザイダン|イリョウホウジンシャダン|イリヨウホウジンザイダン|イリヨウホウジンシヤダン|ギョウセイショシホウジン|ギヨウセイシヨシホウジン|コウエキザイダンホウジン|コウエキシャダンホウジン|コウエキシヤダンホウジン|コウリツダイガクホウジン|コクリツダイガクホウジン|カンリクミアイホウジン|シャカイフクシホウジン|シヤカイフクシホウジン|ノウジクミアイホウジン|コウセイホゴホウジン|シホウショシホウジン|シホウシヨシホウジン|シュウキョウホウジン|シユウキヨウホウジン|特定非営利活動法人|イリョウホウジン|イリヨウホウジン|カブシキガイシャ|カブシキガイシヤ|ガッコウホウジン|ガツコウホウジン|ゴウドウガイシャ|ゴウドウガイシヤ|ゴウメイガイシャ|ゴウメイガイシヤ|ゼイリシホウジン|ベンゴシホウジン|ユウゲンガイシャ|ユウゲンガイシヤ|ゴウシガイシャ|ゴウシガイシヤ|ソウゴガイシャ|ソウゴガイシヤ|一般社団法人|一般財団法人|公益社団法人|公益財団法人|医療法人社団|医療法人財団|社会福祉法人|\\\\(シホウ\\\\)|\\\\(ギヨ\\\\)|\\\\(ケン\\\\)|\\\\(ゼイ\\\\)|\\\\(ダイ\\\\)|\\\\(ノウ\\\\)|\\\\(ホゴ\\\\)|医療法人|合同会社|合名会社|合資会社|学校法人|宗教法人|有限会社|株式会社|相互会社|\\\\(カ\\\\)|\\\\(シ\\\\)|\\\\(ソ\\\\)|\\\\(ド\\\\)|\\\\(メ\\\\)|\\\\(ユ\\\\)|\\\\(同\\\\)|\\\\(名\\\\)|\\\\(有\\\\)|\\\\(株\\\\)|\\\\(資\\\\)|カ\\\\)|ユ\\\\)|^(?:シユウ|トクヒ|シホウ|チユウ|ザイ|シヤ|ガク|フク|ホゴ|ドク|ベン|ギヨ|ゼイ|ダイ|ノウ|ケン|カ|ユ|メ|シ|ド|ソ|イ)\\\\)|\\\\((?:シホウ|カンリ|ロウム|ギヨ|ゼイ|ダイ|ノウ|カ|ユ|メ|シ|ド|ソ|イ)$"}';
-DECLARE v_edges ARRAY<FLOAT64> DEFAULT ARRAY<FLOAT64>[CAST(-20.0 AS FLOAT64), CAST(-10.0 AS FLOAT64), CAST(0.0 AS FLOAT64), CAST(4.0 AS FLOAT64), CAST(6.0 AS FLOAT64), CAST(8.0 AS FLOAT64), CAST(10.0 AS FLOAT64), CAST(14.0 AS FLOAT64), CAST(18.0 AS FLOAT64)];
-DECLARE v_floor FLOAT64 DEFAULT CAST(4.0 AS FLOAT64);
-DECLARE v_sample_records INT64 DEFAULT 10000;
-DECLARE v_patterns_shown INT64 DEFAULT 12;
-DECLARE v_condition_1 BOOL DEFAULT FALSE;
-DECLARE v_condition_2 BOOL DEFAULT FALSE;
-DECLARE v_condition_3 BOOL DEFAULT FALSE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '0f9172e385b6d8cb4565ed914a4f65a450055fae39642b1b363027685348f731', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
--- This file maps the input's columns to the fields that records.sql reads. It is the mapping of the generated data,
--- whose columns design/generate.py writes. A deployment keeps its own mapping, in the same form, outside the
--- repository (in Secret Manager).
---
--- Every column is read through `YOUR_PROJECT.nayose`.read_value(functions.sql). It reads damaged values and null tokens (v_nulls, from
--- config.toml's [input] nulls) as missing, takes a list's first filled item and removes control characters. If its
--- second argument is TRUE, for a column of numbers, it also reads 12345.0 as 12345 and a number cut short in E
--- notation as missing.
--- A column that isn't text is cast to text first. A float column of codes, for example, is cast as
--- CAST(CAST(x AS INT64) AS STRING).
--- Each field takes the first of its sources, in order, whose columns are all filled. A source of two columns joins
--- them, as LAST_NAME_KANA || GIVEN_NAME_KANA does.
--- config.toml's [input] columns lists every column read here. A column that the file lacks is read as missing.
-
--- input_rows holds each distinct input row as the file gave it, with its ID read as mapped reads it (nayose_id).
--- records.sql sets aside rows from it as they were given, and counts its rows per ID to find an ID given with
--- different content.
-CREATE OR REPLACE TEMP TABLE input_rows AS
-SELECT DISTINCT `YOUR_PROJECT.nayose`.read_value(CONT_ID, TRUE, v_nulls) AS nayose_id, * FROM `YOUR_PROJECT.nayose.synthetic_records`;
-
-CREATE OR REPLACE TEMP TABLE mapped AS
-WITH source AS (
-  SELECT
-    `YOUR_PROJECT.nayose`.read_value(CONT_ID, TRUE, v_nulls)              AS id,
-    `YOUR_PROJECT.nayose`.read_value(FULL_NAME_KANA, FALSE, v_nulls)      AS FULL_NAME_KANA,
-    `YOUR_PROJECT.nayose`.read_value(O_PERSON_NAME_KANA, FALSE, v_nulls)  AS O_PERSON_NAME_KANA,
-    `YOUR_PROJECT.nayose`.read_value(LAST_NAME_KANA, FALSE, v_nulls)      AS LAST_NAME_KANA,
-    `YOUR_PROJECT.nayose`.read_value(GIVEN_NAME_KANA, FALSE, v_nulls)     AS GIVEN_NAME_KANA,
-    `YOUR_PROJECT.nayose`.read_value(NYS_CNV_P_NAME_KANA, FALSE, v_nulls) AS NYS_CNV_P_NAME_KANA,
-    `YOUR_PROJECT.nayose`.read_value(STD_ADDRESS, FALSE, v_nulls)         AS STD_ADDRESS,
-    `YOUR_PROJECT.nayose`.read_value(ORIGINAL_ADDRESS, FALSE, v_nulls)    AS ORIGINAL_ADDRESS,
-    `YOUR_PROJECT.nayose`.read_value(SOURCE_ADDR_CD, TRUE, v_nulls)       AS SOURCE_ADDR_CD,
-    `YOUR_PROJECT.nayose`.read_value(POST_CD, TRUE, v_nulls)              AS POST_CD,
-    `YOUR_PROJECT.nayose`.read_value(POST_CD_KANA, TRUE, v_nulls)         AS POST_CD_KANA,
-    `YOUR_PROJECT.nayose`.read_value(ADDRESS_ONE, FALSE, v_nulls)         AS ADDRESS_ONE,
-    `YOUR_PROJECT.nayose`.read_value(ADDR_CD, TRUE, v_nulls)              AS ADDR_CD,
-    `YOUR_PROJECT.nayose`.read_value(ADDRESS_TWO, FALSE, v_nulls)         AS ADDRESS_TWO,
-    `YOUR_PROJECT.nayose`.read_value(PHONE_NUM_4, TRUE, v_nulls)          AS PHONE_NUM_4,
-    `YOUR_PROJECT.nayose`.read_value(CIF_ID, TRUE, v_nulls)               AS CIF_ID,
-    `YOUR_PROJECT.nayose`.read_value(BIRTH_DATE, TRUE, v_nulls)           AS BIRTH_DATE,
-    `YOUR_PROJECT.nayose`.read_value(PERSON_ORG_CODE, TRUE, v_nulls)      AS PERSON_ORG_CODE
-  FROM `YOUR_PROJECT.nayose.synthetic_records`
-)
-SELECT
-  id,
-  FULL_NAME_KANA AS full_name,
-  COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA) AS person_name,
-  GIVEN_NAME_KANA AS given_name,
-  NYS_CNV_P_NAME_KANA AS company_name,
-  COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA, NYS_CNV_P_NAME_KANA) AS any_name,
-  COALESCE(STD_ADDRESS, ORIGINAL_ADDRESS) AS address,
-  SOURCE_ADDR_CD AS address_code,
-  COALESCE(POST_CD, POST_CD_KANA) AS postal_code,
-  ADDRESS_ONE AS prefecture,
-  ADDR_CD AS town_code,
-  ADDRESS_TWO AS city,
-  PHONE_NUM_4 AS phone,
-  CIF_ID AS customer_id,
-  BIRTH_DATE AS birth_date,
-  PERSON_ORG_CODE AS kind_flag
-FROM source;
--- This is stage 1, records. It adds a batch of input records to the run's records. It sets aside the rows it can't
--- resolve, standardizes each field, decides each record's kind (person or company) and reads placeholders as
--- missing. Then it writes each record with the copies of its fields that the keys and comparisons read. A build is
--- a run's first batch.
--- It costs O(Δ·L) for a batch of Δ records whose values are L characters long, plus O(N) to count placeholders over
--- all N of the run's records.
--- Sections 3 and 4 are one statement, sided: section 3's CTEs decide each record's kind, and section 4's then keep
--- each name in the fields of the record's side.
---
--- A statement that follows a `-- when: <condition>` line runs only if the condition holds: run_file checks it locally,
--- and the deployed procedure wraps the statement in IF … END IF.
---
--- Reads:
---   input_rows and mapped, the batch as mapping.sql maps it;
---   name_weights, the name model (config/kind_names.npz);
---   the run's records and placeholders, which are empty before the run's first batch.
--- Values: config.toml's [records], and the regexes that nayose builds from its lists (legal_regex,
---   prefecture_regex). With v_lookup, the batch holds the records asked about (nayose.lookup). They are prepared
---   as the run's own records are, but none of their values becomes a placeholder, and every table is written as a
---   temporary table.
--- Writes:
---   set_aside, the batch's rows that are set aside, each with its reason;
---   placeholders, the run's placeholders and the new ones this batch brings;
---   records, one row per record with its fields, its kind, its copies, its customer and its batch.
-
-
--- 0. The run's records and placeholders start empty. This batch's number is one more than the last batch's, or 0 for
---    the run's first.
-CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.nayose`.records (
-  id STRING, given_name STRING, any_name STRING, address STRING, address_code STRING, postal_code STRING,
-  prefecture STRING, town_code STRING, city STRING, phone STRING, customer_id STRING, birth_date STRING,
-  kind INT64, kind_p FLOAT64, kind_by STRING, kind_flagged BOOL, full_name STRING, person_name STRING,
-  company_name STRING, person_name__kana_fold STRING, company_name__nfkc_strip_legal_form_kana_fold STRING,
-  address__address STRING, postal_code__first3 STRING, any_name__initial STRING, given_name__kana_fold STRING,
-  address__address_first3 STRING,
-  person_name__kana_fold_long_vowel STRING, person_name__kana_fold_one_byte STRING,
-  company_name__nfkc_strip_legal_form_kana_fold_one_byte STRING, address__address_one_byte_hash STRING,
-  person_name__kana_fold_long_vowel_last3 STRING, person_name__kana_fold_letters_lo INT64,
-  person_name__kana_fold_letters_hi INT64, customer STRING, batch INT64
-) CLUSTER BY id;  -- On BigQuery, a lookup by ID then reads only the blocks that hold those IDs.;
-
-CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.nayose`.placeholders (field STRING, value STRING, n INT64);
-
-CREATE OR REPLACE TEMP TABLE this_batch AS SELECT COALESCE(MAX(batch) + 1, 0) AS batch FROM `YOUR_PROJECT.nayose`.records;
-
-
--- 1. This section sets aside the rows that can't be resolved. Rows identical in every column count once (mapping.sql's
---    input_rows). A row is set aside if it has no ID, if its ID is already in the run, or if another row gives
---    its ID with different content. An ID that is empty or whitespace alone, as Python counts whitespace, is no ID.
---    Since an ID already in the run is set aside, a batch given twice adds no record the second time. Every row of
---    an ID with different content is set aside, because the run can't tell which row is right.
---    The list of IDs held twice leaves out a missing ID, because a NULL in a NOT IN list fails the test for every row.
-
-CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.set_aside AS
-SELECT * EXCEPT (nayose_id),
-  CASE WHEN nayose_id IS NULL OR `YOUR_PROJECT.nayose`.blank(nayose_id) THEN 'no ID'
-       WHEN nayose_id IN (SELECT id FROM `YOUR_PROJECT.nayose`.records) THEN 'already in the run'
-       ELSE 'the same ID with different content' END AS reason
-FROM input_rows
-WHERE nayose_id IS NULL
-   OR `YOUR_PROJECT.nayose`.blank(nayose_id)
-   OR nayose_id IN (SELECT id FROM `YOUR_PROJECT.nayose`.records)
-   OR nayose_id IN (SELECT nayose_id FROM input_rows WHERE nayose_id IS NOT NULL
-                    GROUP BY nayose_id HAVING COUNT(*) > 1);
-
-
--- 2. Each field is standardized by its chain of steps, in order. A value that its chain leaves empty is missing.
---    nfkc applies Unicode NFKC normalization.
---    katakana writes hiragana as katakana (v_hiragana to v_katakana).
---    strip_spaces removes every space, of any width.
---    strip_separators removes what people write between digits, as in 03-1234-5678 or (03) 1234-5678. These are
---    spaces, hyphens, dashes, minus signs, the long-vowel mark ー, slashes, dots, parentheses and 〒.
---    padded writes a one-digit part between separators with a leading zero, so 1990/1/2 reads as 1990/01/02, and
---    1990/1/12 and 1990/11/2 stay apart once the separators go (birth_date).
---    strip_legal_form removes a legal form (v_legal_regex).
---    kana_fold writes voiced kana as unvoiced, small kana as large, and ー as ウ (v_kana_fold_from to v_kana_fold_to).
-
-CREATE OR REPLACE TEMP TABLE standardized AS
-WITH admitted AS (  -- Each record that isn't set aside is admitted once.
-  SELECT DISTINCT m.*
-  FROM mapped AS m
-  WHERE m.id IS NOT NULL
-    AND NOT `YOUR_PROJECT.nayose`.blank(m.id)
-    AND m.id NOT IN (SELECT id FROM `YOUR_PROJECT.nayose`.records)
-    AND m.id NOT IN (SELECT nayose_id FROM input_rows WHERE nayose_id IS NOT NULL
-                     GROUP BY nayose_id HAVING COUNT(*) > 1)
-)
-SELECT
-  id,
-  NULLIF(REGEXP_REPLACE(TRANSLATE(`YOUR_PROJECT.nayose`.nfkc(full_name), v_hiragana, v_katakana), r'[\s\x{3000}]+', ''), '') AS full_name,
-  NULLIF(REGEXP_REPLACE(TRANSLATE(`YOUR_PROJECT.nayose`.nfkc(person_name), v_hiragana, v_katakana), r'[\s\x{3000}]+', ''), '') AS person_name,
-  NULLIF(REGEXP_REPLACE(TRANSLATE(`YOUR_PROJECT.nayose`.nfkc(given_name), v_hiragana, v_katakana), r'[\s\x{3000}]+', ''), '') AS given_name,
-  NULLIF(REGEXP_REPLACE(TRANSLATE(`YOUR_PROJECT.nayose`.nfkc(company_name), v_hiragana, v_katakana), r'[\s\x{3000}]+', ''), '') AS company_name,
-  NULLIF(TRANSLATE(REGEXP_REPLACE(TRANSLATE(REGEXP_REPLACE(`YOUR_PROJECT.nayose`.nfkc(any_name), r'[\s\x{3000}]+', ''), v_hiragana, v_katakana),
-                                  v_legal_regex, ''), v_kana_fold_from, v_kana_fold_to), '') AS any_name,
-  NULLIF(address, '') AS address,
-  NULLIF(address_code, '') AS address_code,
-  NULLIF(REGEXP_REPLACE(`YOUR_PROJECT.nayose`.nfkc(postal_code), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS postal_code,
-  NULLIF(prefecture, '') AS prefecture,
-  NULLIF(town_code, '') AS town_code,
-  NULLIF(city, '') AS city,
-  NULLIF(REGEXP_REPLACE(`YOUR_PROJECT.nayose`.nfkc(phone), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS phone,
-  NULLIF(REGEXP_REPLACE(`YOUR_PROJECT.nayose`.nfkc(customer_id), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS customer_id,
-  NULLIF(REGEXP_REPLACE(`YOUR_PROJECT.nayose`.padded(`YOUR_PROJECT.nayose`.nfkc(birth_date)), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '')
-    AS birth_date,
-  NULLIF(kind_flag, '') AS kind_flag,
-  any_name AS kind_name  -- Section 3 looks for a legal form in this name as written.
-FROM admitted;
-
-
--- sided holds each record once, with its kind (section 3) and its names in the fields of its side (section 4).
-CREATE OR REPLACE TEMP TABLE sided AS
--- 3. Each record's kind is 2 for a company, 1 for a person, or 0 if neither the engine nor the file's flag decides.
---    A legal form written in the name makes the record a company.
---    Otherwise the name model decides if it is at least name_line sure either way. The model is a logistic regression
---    on the character n-grams of the name as any_name holds it, in lower case. A name that reads as a person's never
---    overrides a flag that says company.
---    Otherwise the file's flag (kind_flag) decides. A flag in flag_company says company, and any other says person.
---    With trust_flag, the flag decides every record.
---    So, with p the name model's chance that the name is a company's (name_p) and line v_name_line:
---      the name                                    the flag           kind                kind_by
---      a written legal form, or p ≥ line           any                2                   engine
---      p ≤ 1 − line                                company            2                   flag
---      p ≤ 1 − line                                person, or none    1                   engine
---      between, or no name to read                 company or person  the flag's, 2 or 1  flag
---      between, or no name to read                 none               0                   engine
---      any, with trust_flag                        company or person  the flag's, 2 or 1  flag
---      any, with trust_flag                        none               0                   engine
---    A record's side is its kind, or, if its kind is 0, the kind it leans to (kind_p).
--- name_sums scores each distinct name once, since many records share a name: one row per distinct name that holds an
--- n-gram the model knows. As in the model's training, each n-gram counts once however often the name holds it, and an
--- n-gram the model doesn't know adds nothing, so a name with none has no row here, and judged reads its sum as 0.
-WITH name_sums AS (
-  SELECT grams.t, SUM(nw.coef) AS s
-  FROM (
-    SELECT DISTINCT t, SUBSTR(t, i, n) AS term
-    FROM (SELECT DISTINCT LOWER(any_name) AS t FROM standardized WHERE any_name IS NOT NULL),
-      UNNEST(GENERATE_ARRAY(1, v_ngram)) AS n,
-      UNNEST(GENERATE_ARRAY(1, LENGTH(t) - n + 1)) AS i
-  ) AS grams
-  JOIN `YOUR_PROJECT.nayose`.name_weights AS nw ON nw.term = grams.term
-  GROUP BY grams.t
-),
--- judged and each CTE after it hold one row per record. written is TRUE if the name as written holds a legal form.
--- logit is the name model's log-odds that the name is a company's. flag is the file's flag as a kind: 2 company,
--- 1 person, or NULL if the file gives none.
-judged AS (
-  SELECT
-    s.*,
-    COALESCE(REGEXP_CONTAINS(NULLIF(TRANSLATE(REGEXP_REPLACE(`YOUR_PROJECT.nayose`.nfkc(kind_name), r'[\s\x{3000}]+', ''), v_hiragana, v_katakana), ''),
-                             v_legal_regex), FALSE) AS written,
-    IF(s.any_name IS NULL, NULL, v_intercept + COALESCE(sums.s, CAST(0 AS FLOAT64))) AS logit,
-    CASE WHEN s.kind_flag IS NULL THEN NULL
-         WHEN `YOUR_PROJECT.nayose`.trimmed(`YOUR_PROJECT.nayose`.nfkc(s.kind_flag))
-              IN UNNEST(v_flag_company) THEN 2
-         ELSE 1 END AS flag
-  FROM standardized AS s
-  LEFT JOIN name_sums AS sums ON sums.t = LOWER(s.any_name)
-),
-name_chance AS (  -- name_p is the chance that the name is a company's, or NULL if the model can read no name.
-  -- The logistic is 1 / (1 + EXP(-logit)). EXP overflows past about 709.78, which BigQuery refuses, so for a logit
-  -- under -700 it takes the form EXP(logit) / (1 + EXP(logit)), equal but for rounding. Every other logit keeps the
-  -- first form, to the bit.
-  SELECT *, IF(written, CAST(1 AS FLOAT64),
-               IF(logit >= -700, 1 / (1 + EXP(-logit)), EXP(logit) / (1 + EXP(logit)))) AS name_p
-  FROM judged
-),
-sure AS (  -- sure_kind is the engine's kind if the engine is sure (2 company, 1 person), and 0 if it isn't.
-  SELECT *,
-    -- With v_trust_flag the engine is never sure, so the file's flag decides every record.
-    CASE WHEN kind_name IS NULL OR v_trust_flag THEN 0
-         WHEN (written OR name_p >= v_name_line) THEN 2
-         WHEN name_p <= 1 - v_name_line AND flag = 2 THEN 0  -- A person's name never overrides a company flag.
-         WHEN name_p <= 1 - v_name_line THEN 1
-         ELSE 0 END AS sure_kind
-  FROM name_chance
-),
--- The kind is the engine's if the engine is sure, and the file's flag if it isn't. kind_p is how far the record
--- leans to company, from 0 to 1: name_p, or with v_trust_flag the flag's 1 or 0. It is NULL if the record has no name
--- to judge, or, with v_trust_flag, no flag.
-decided AS (
-  SELECT *,
-    CAST(IF(sure_kind <> 0, sure_kind, COALESCE(flag, 0)) AS INT64) AS kind,
-    IF(kind_name IS NULL, NULL, IF(v_trust_flag, CAST(flag - 1 AS FLOAT64), name_p)) AS kind_p
-  FROM sure
-),
-told AS (  -- each record with its kind, kind_p, kind_by and kind_flagged, and its side
-  SELECT
-    * EXCEPT (kind_flag, kind_name, written, logit, flag, name_p, sure_kind),
-    IF(sure_kind = 0 AND flag IS NOT NULL, 'flag', 'engine') AS kind_by,
-    (sure_kind <> 0 AND flag IS NOT NULL AND sure_kind <> flag) AS kind_flagged,
-    -- The side tells section 4 which fields keep a name.
-    CASE WHEN kind = 2 THEN 'company'
-         WHEN kind = 1 THEN 'person'
-         WHEN kind_p >= CAST(0.5 AS FLOAT64) THEN 'company'
-         ELSE 'person' END AS side
-  FROM decided
-),
--- 4. A name counts once, even if it is in two fields. If a person field and the company field hold the same name
---    once kana_fold is applied, as they do when one column is mapped to both, the name is one piece of evidence. It is
---    kept only in the field on the record's side.
---    With shared_name_column, one column holds every name, a person's or a company's. Then a person field keeps its
---    name only if the record's side is person, and the company field only if the side is company.
-routed AS (
-  SELECT
-    * EXCEPT (full_name, person_name, company_name),
-    IF(v_shared_name_column AND side <> 'person', NULL, full_name) AS full_name,
-    IF(v_shared_name_column AND side <> 'person', NULL, person_name) AS person_name,
-    IF(v_shared_name_column AND side <> 'company', NULL, company_name) AS company_name
-  FROM told
-),
-same AS (
-  SELECT *,
-    COALESCE(NULLIF(TRANSLATE(full_name, v_kana_fold_from, v_kana_fold_to), '')
-             = NULLIF(TRANSLATE(company_name, v_kana_fold_from, v_kana_fold_to), ''), FALSE) AS same_full,
-    COALESCE(NULLIF(TRANSLATE(person_name, v_kana_fold_from, v_kana_fold_to), '')
-             = NULLIF(TRANSLATE(company_name, v_kana_fold_from, v_kana_fold_to), ''), FALSE) AS same_person
-  FROM routed
-)
-SELECT
-  * EXCEPT (full_name, person_name, company_name, same_full, same_person),
-  IF(same_full AND side = 'company', NULL, full_name) AS full_name,
-  IF(same_person AND side = 'company', NULL, person_name) AS person_name,
-  IF((same_full OR same_person) AND side = 'person', NULL, company_name) AS company_name
-FROM same;
-
-
--- 5. A placeholder is a value held by so many records that it can't be one entity's, so it is no evidence. Every
---    placeholder is read as missing.
---    For person_name, company_name, address_code, address, phone and birth_date, a value is crowded if it reaches
---    the field's bar and at least v_crowd customers hold it. The bar is v_placeholder_min records, or v_spread times the
---    field's records per value if that is more. A crowded value is a placeholder if its own pairs outnumber the pairs
---    that all the field's uncrowded values make together. With n a value's records, C(n, 2) = n(n − 1)/2 its pairs,
---    and records / values the field's filled records over its distinct values:
---      placeholder ⇔ n ≥ max(v_placeholder_min, ⌈v_spread · records / values⌉) ∧ customers ≥ v_crowd
---                    ∧ C(n, 2) > Σ C(m, 2) over the field's uncrowded values, m each one's records
---    A customer ID is a placeholder if it reaches its field's bar, n ≥ max(…) alone. Its customers and pairs aren't
---    tested.
---    Blanking one field's placeholder changes no other field's record counts. A person_name placeholder also blanks
---    full_name, given_name and any_name, but those fields aren't counted. A record's customer is its customer ID as
---    read, or its own ID if it has none, and records keeps it (customer), so a customer ID blanked later counts as it
---    did. Every field's placeholders are then found at once, and section 6 blanks them as it writes the records.
---    The run's placeholders stay, and each keeps n, the records that hold it, the batch's added. An update counts as a
---    build of the same records would: the run's records are stored with its placeholders blanked, so each run
---    placeholder counts by its n, in its field's records per value and pairs, and as crowded if it reaches the bar.
---    (Its customers only grow, so it holds as many as it did when found.) So a batch given twice changes nothing.
---    A run placeholder stays one even where a build of the run's records would no longer find it. With v_lookup, no
---    placeholder is found and no count changes.
--- known keeps the run's placeholders from before this batch, since placeholders is replaced below.
-CREATE OR REPLACE TEMP TABLE known AS SELECT * FROM `YOUR_PROJECT.nayose`.placeholders;
-
-CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.placeholders AS
--- counted holds the run's records and the batch's, each with its customer ('c' and 'r' keep a customer ID and a
--- record ID apart). The run's records were written with the run's placeholders already blanked; the batch's are as
--- read. Each step below names the one before it once or twice, as BigQuery computes a WITH again where it is named.
-WITH counted AS (
-  SELECT id, person_name, company_name, address_code, address, phone, birth_date, customer_id, customer
-  FROM `YOUR_PROJECT.nayose`.records WHERE NOT v_lookup
-  UNION ALL
-  SELECT id, person_name, company_name, address_code, address, phone, birth_date, customer_id,
-         COALESCE('c' || customer_id, 'r' || id)
-  FROM sided
-),
-field_values AS (  -- each record's value of each field, with its customer
-  SELECT 'person_name' AS field, person_name AS value, customer FROM counted
-  UNION ALL SELECT 'company_name', company_name, customer FROM counted
-  UNION ALL SELECT 'address_code', address_code, customer FROM counted
-  UNION ALL SELECT 'address', address, customer FROM counted
-  UNION ALL SELECT 'phone', phone, customer FROM counted
-  UNION ALL SELECT 'birth_date', birth_date, customer FROM counted
-  UNION ALL SELECT 'customer_id', customer_id, NULL FROM counted
-),
-value_counts AS (  -- Each value's records (n) and customers are counted.
-  SELECT field, value, COUNT(*) AS n, COUNT(DISTINCT customer) AS customers
-  FROM field_values WHERE value IS NOT NULL GROUP BY field, value
-),
--- valued holds every value and every run placeholder (held), n its records now: a run placeholder's before this
--- batch, and the batch's.
-valued AS (
-  SELECT COALESCE(v.field, k.field) AS field, COALESCE(v.value, k.value) AS value,
-         IF(k.field IS NULL, v.n, k.n + IF(v_lookup, 0, COALESCE(v.n, 0))) AS n, v.customers, k.field IS NOT NULL AS held
-  FROM value_counts AS v FULL JOIN known AS k ON k.field = v.field AND k.value = v.value
-),
--- Each field gets its bar (at_least), from its records per value, and the number of pairs that all its values make
--- together (all_pairs). A value held by n records makes n(n-1)/2 pairs.
-field_bars AS (
-  SELECT field, GREATEST(v_placeholder_min, CAST(CEIL(v_spread * SUM(n) / GREATEST(COUNT(*), 1)) AS INT64)) AS at_least,
-         SUM(`YOUR_PROJECT.nayose`.pairs_of(n)) AS all_pairs
-  FROM valued GROUP BY field
-),
--- A value is crowded if it reaches the bar and enough customers hold it; a customer ID, or a run placeholder, needs
--- only the bar.
-flagged AS (
-  SELECT v.field, v.value, v.n, v.held, b.all_pairs,
-         v.n >= b.at_least AND (v.field = 'customer_id' OR v.held OR v.customers >= v_crowd) AS crowded
-  FROM valued AS v JOIN field_bars AS b USING (field)
-),
-crowded_pairs AS (SELECT field, SUM(`YOUR_PROJECT.nayose`.pairs_of(n)) AS pairs FROM flagged WHERE crowded GROUP BY field)
--- Every run placeholder stays. A crowded value is a new placeholder if its own pairs outnumber those of all the
--- field's values that aren't crowded.
-SELECT f.field, f.value, f.n FROM flagged AS f LEFT JOIN crowded_pairs AS p USING (field)
-WHERE f.held
-   OR (NOT v_lookup AND f.crowded AND (f.field = 'customer_id' OR `YOUR_PROJECT.nayose`.pairs_of(f.n) > f.all_pairs - p.pairs));
-
--- new_placeholders holds the placeholders this batch found.
-CREATE OR REPLACE TEMP TABLE new_placeholders AS
-SELECT p.field, p.value, p.n FROM `YOUR_PROJECT.nayose`.placeholders AS p LEFT JOIN known AS k ON k.field = p.field AND k.value = p.value
-WHERE k.field IS NULL;
-SET v_condition_1 = (EXISTS(SELECT 1 FROM new_placeholders));
-IF v_condition_1 THEN
-
--- 6. The records are written with the copies of their fields that the keys and comparisons read. Each copy is a chain
---    of steps from a field, and is named field__steps, as person_name__kana_fold is. The batch's records are
---    written, and so is every run's record that holds a placeholder this batch found. That record is made again with
---    the placeholder read as missing, and so are its copies.
---    These are the steps section 2 doesn't list:
---    address applies NFKC, writes 丁目, 番 or 番地 after a number as a dash, and drops 号 after a number
---    (numbers_dashed, functions.sql). It then keeps the address up to the first space after the street number
---    (up_to_street_number), which drops the building and room. Last, it removes every space and cuts the address's
---    own prefecture off its start. So 東京都千代田区丸の内1丁目2番3号
---    ABCビル5F becomes 千代田区丸の内1-2-3.
---    first3 and last3 keep a value's first or last three characters, and initial keeps its first character.
---    long_vowel writes a long vowel one way, so サトウ, サトオ and サトー read alike (kana_fold has made ー into ウ).
-
--- redone holds the run's records that hold a placeholder this batch found: their fields, without their copies. The
--- INSERT below makes their copies again, with the batch's.
-CREATE OR REPLACE TEMP TABLE redone AS
-SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, customer_id,
-       birth_date, kind, kind_p, kind_by, kind_flagged, full_name, person_name,
-       company_name, customer, batch
-FROM `YOUR_PROJECT.nayose`.records
-WHERE person_name IN (SELECT value FROM new_placeholders WHERE field = 'person_name')
-   OR company_name IN (SELECT value FROM new_placeholders WHERE field = 'company_name')
-   OR address_code IN (SELECT value FROM new_placeholders WHERE field = 'address_code')
-   OR address IN (SELECT value FROM new_placeholders WHERE field = 'address')
-   OR phone IN (SELECT value FROM new_placeholders WHERE field = 'phone')
-   OR birth_date IN (SELECT value FROM new_placeholders WHERE field = 'birth_date')
-   OR customer_id IN (SELECT value FROM new_placeholders WHERE field = 'customer_id');
+IF v_new_run THEN
+CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT '2bdb5b3691a66e4bd6affef793d9679e089831ef3daa716795e7e4750b659266' AS fingerprint;
 END IF;
-IF NOT v_condition_1 THEN
-
--- If the batch found no placeholder, redone is empty, with the same columns, and no record is made again.
-CREATE OR REPLACE TEMP TABLE redone AS
-SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, customer_id,
-       birth_date, kind, kind_p, kind_by, kind_flagged, full_name, person_name,
-       company_name, customer, batch
-FROM `YOUR_PROJECT.nayose`.records WHERE FALSE;
-END IF;
-IF EXISTS (SELECT 1 FROM redone) THEN
-
--- The records made again leave the table here, and the INSERT below writes them anew.
-DELETE FROM `YOUR_PROJECT.nayose`.records WHERE id IN (SELECT id FROM redone);
-END IF;
-
-INSERT INTO `YOUR_PROJECT.nayose`.records
--- made holds the batch's records and the run's records made again, with their fields but not yet their copies.
-WITH made AS (
-  SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, customer_id,
-         birth_date, kind, kind_p, kind_by, kind_flagged, full_name, person_name,
-         company_name, COALESCE('c' || customer_id, 'r' || id) AS customer, (SELECT batch FROM this_batch) AS batch
-  FROM sided
-  UNION ALL
-  SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, customer_id,
-         birth_date, kind, kind_p, kind_by, kind_flagged, full_name, person_name,
-         company_name, customer, batch
-  FROM redone
-),
--- marked holds the records of made, person_placeholder TRUE if a record's person_name is a placeholder and
--- company_placeholder TRUE if its company_name is.
-marked AS (
-  SELECT *,
-    person_name IN (SELECT value FROM `YOUR_PROJECT.nayose`.placeholders WHERE field = 'person_name') AS person_placeholder,
-    company_name IN (SELECT value FROM `YOUR_PROJECT.nayose`.placeholders WHERE field = 'company_name') AS company_placeholder
-  FROM made
-),
--- Every placeholder is read as missing. A person_name placeholder also blanks full_name, given_name and any_name,
--- since those fields come from the same columns. A company_name placeholder blanks any_name only where the record
--- has no person_name, as any_name is the person's name where there is one (mapping.sql).
-blanked AS (
-  SELECT * EXCEPT (person_placeholder, company_placeholder) REPLACE (
-    IF(person_placeholder, NULL, full_name) AS full_name,
-    IF(person_placeholder, NULL, given_name) AS given_name,
-    IF(person_placeholder OR (company_placeholder AND person_name IS NULL), NULL, any_name) AS any_name,
-    IF(person_placeholder, NULL, person_name) AS person_name,
-    IF(company_placeholder, NULL, company_name) AS company_name,
-    IF(address_code IN (SELECT value FROM `YOUR_PROJECT.nayose`.placeholders WHERE field = 'address_code'), NULL, address_code) AS address_code,
-    IF(address IN (SELECT value FROM `YOUR_PROJECT.nayose`.placeholders WHERE field = 'address'), NULL, address) AS address,
-    IF(phone IN (SELECT value FROM `YOUR_PROJECT.nayose`.placeholders WHERE field = 'phone'), NULL, phone) AS phone,
-    IF(birth_date IN (SELECT value FROM `YOUR_PROJECT.nayose`.placeholders WHERE field = 'birth_date'), NULL, birth_date) AS birth_date,
-    IF(customer_id IN (SELECT value FROM `YOUR_PROJECT.nayose`.placeholders WHERE field = 'customer_id'), NULL, customer_id) AS customer_id)
-  FROM marked
-),
-copies AS (
-  SELECT
-    *,
-    NULLIF(TRANSLATE(person_name, v_kana_fold_from, v_kana_fold_to), '') AS person_name__kana_fold,
-    NULLIF(TRANSLATE(REGEXP_REPLACE(`YOUR_PROJECT.nayose`.nfkc(company_name), v_legal_regex, ''), v_kana_fold_from, v_kana_fold_to), '')
-      AS company_name__nfkc_strip_legal_form_kana_fold,
-    NULLIF(REGEXP_REPLACE(REPLACE(`YOUR_PROJECT.nayose`.up_to_street_number(`YOUR_PROJECT.nayose`.trimmed(`YOUR_PROJECT.nayose`.numbers_dashed(`YOUR_PROJECT.nayose`.nfkc(address)))), ' ', ''),
-                          v_prefecture_regex, ''), '') AS address__address,
-    NULLIF(SUBSTR(postal_code, 1, 3), '') AS postal_code__first3,
-    NULLIF(SUBSTR(any_name, 1, 1), '') AS any_name__initial,
-    NULLIF(TRANSLATE(given_name, v_kana_fold_from, v_kana_fold_to), '') AS given_name__kana_fold
-  FROM blanked
-),
-readings AS (
-  SELECT
-    *,
-    NULLIF(SUBSTR(address__address, 1, 3), '') AS address__address_first3,
-    NULLIF(REGEXP_REPLACE(REGEXP_REPLACE(person_name__kana_fold, r'([オコソトノホモヨロ])[ウオ]', r'\1ウ'),
-                          r'([エケセテネヘメレ])[イエ]', r'\1イ'), '') AS person_name__kana_fold_long_vowel,
-    -- one_byte is the copy that a similarity reads. It is NULL unless the value is katakana alone. Each katakana
-    -- becomes a one-byte character of its own (v_one_byte), so DuckDB's own similarity functions, which count bytes,
-    -- compare it character by character. BigQuery's JavaScript functions give the copy the same scores.
-    IF(REGEXP_CONTAINS(person_name__kana_fold, r'^[\x{30a0}-\x{30ff}]+$'), TRANSLATE(person_name__kana_fold, v_katakana_block, v_one_byte), NULL)
-      AS person_name__kana_fold_one_byte,
-    IF(REGEXP_CONTAINS(company_name__nfkc_strip_legal_form_kana_fold, r'^[\x{30a0}-\x{30ff}]+$'),
-       TRANSLATE(company_name__nfkc_strip_legal_form_kana_fold, v_katakana_block, v_one_byte), NULL)
-      AS company_name__nfkc_strip_legal_form_kana_fold_one_byte,
-    -- one_byte_hash is the copy that an edit distance reads. It is NULL if the value is ASCII alone, which needs no
-    -- copy. Each character becomes one byte, chosen by its code point, and two characters may share a byte. So the
-    -- copies are never farther apart than the values, and their distance, which DuckDB computes natively, is a cheap
-    -- lower bound on the values' distance (functions.sql).
-    IF(REGEXP_CONTAINS(address__address, r'[^\x00-\x7f]'), `YOUR_PROJECT.nayose`.one_byte_hash(address__address), NULL) AS address__address_one_byte_hash
-  FROM copies
-),
-lettered AS (
-  -- letters is the set of katakana a name holds, as two bit masks over its one-byte copy's codes. lo covers codes
-  -- 1–63, and hi covers codes 64–96. One pass over the name makes both. `YOUR_PROJECT.nayose`.name_jw_most(functions.sql) bounds the
-  -- Jaro–Winkler of two names with them.
-  SELECT *, (SELECT STRUCT(COALESCE(BIT_OR(IF(UNICODE(c) < 64, CAST(1 AS INT64) << (UNICODE(c) - 1), 0)), 0) AS lo,
-                           COALESCE(BIT_OR(IF(UNICODE(c) >= 64, CAST(1 AS INT64) << (UNICODE(c) - 64), 0)), 0) AS hi)
-             FROM UNNEST(SPLIT(person_name__kana_fold_one_byte, '')) AS c) AS letters
-  FROM readings
-)
-SELECT
-  id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, customer_id,
-  birth_date, kind, kind_p, kind_by, kind_flagged, full_name, person_name, company_name,
-  person_name__kana_fold, company_name__nfkc_strip_legal_form_kana_fold, address__address, postal_code__first3,
-  any_name__initial, given_name__kana_fold, address__address_first3, person_name__kana_fold_long_vowel,
-  person_name__kana_fold_one_byte, company_name__nfkc_strip_legal_form_kana_fold_one_byte,
-  address__address_one_byte_hash,
-  NULLIF(SUBSTR(person_name__kana_fold_long_vowel, -3), '') AS person_name__kana_fold_long_vowel_last3,
-  IF(person_name__kana_fold_one_byte IS NULL, NULL, letters.lo) AS person_name__kana_fold_letters_lo,
-  IF(person_name__kana_fold_one_byte IS NULL, NULL, letters.hi) AS person_name__kana_fold_letters_hi,
-  customer, batch
-FROM lettered;
--- Stage 3, score. This stage finds the pairs worth scoring and scores them. It pairs the records of the run's latest
--- batch, and the run's records that records.sql made again, with all the run's records. In a build, every record is
--- the batch's.
--- The pairs come from the rules and from the keys. Every pair that a key lists is a candidate. If a key's block holds
--- v_oversized records or more, the stage first scores a sample of the block's pairs, and lists the block's pairs only if
--- the sample holds a pair at v_search_floor points or more. Each pair gets its level of each comparison (functions.sql)
--- and its points from the model. The points are the prior plus each level's bits, added in the model's order, so
--- that the sum is Splink's to the last bit. The stage keeps every pair with v_keep_from points or more, and every
--- rule pair. These are the pairs a match run can offer people. Nothing merges here.
--- A pair's two records are x and y. l and r are the pair's IDs, and they can't name its records too, because a
--- WHERE clause reads a name l differently on the two engines: DuckDB as the SELECT's column l, BigQuery as the table l.
--- It costs O(Δ·b) for the batch's pairs, with Δ the batch's records and b the pairs one record's keys list, plus
--- O(Δ·L) to make the changed records' keys, L a value's length (Δ counts the records made again too), and a scan of
--- the index for the blocks the batch's keys name. The scores cost O(C·K·L²) for C candidates and K comparisons (6).
--- An update that makes records again also deletes their keys and their pairs, and on BigQuery a DELETE bills its
--- table whole: the index and scored.
---
--- A statement that follows a `-- when: <condition>` line runs only if the condition holds: run_file checks it locally,
--- and the deployed procedure wraps the statement in IF … END IF.
---
--- Reads: records, this_batch and redone (records.sql), compared (fit.sql), model (each level's bits) and fit (the
--- prior's bits at the file's size); block_size, a lookup's blocks read in part (nayose.lookup).
--- Values:
---   v_generators, v_rules   the names of the generators and the rules this run uses (config.toml [score])
---   v_keep_from            a scored pair with this many points or more is kept
---   v_search_floor         a sampled pair with this many points or more keeps its block
---   v_oversized            a block of this many records or more is checked first on a sample of as many of its records
---   v_lookup               true if the batch is a record asked about. Each of its keys is then kept, even in a block
---                         of one, so that lookup.sql can report it.
---   v_outside              how many of the run's records the records table doesn't hold. A lookup's records table
---                         holds only its record's blocks (nayose.lookup). In any other job, it is 0.
--- Writes:
---   rule_keys and every_key   each record's keys, which are the index a lookup reads by key
---   cands                     the pairs the batch's keys list, each with the generators that listed it
---   scored                    every pair kept
--- scored holds every batch's pairs. Each batch adds the pairs that touch its records, a rule's pair with its rule.
--- The pairs of a record made again leave it, and are scored again with the record's values as they are now.
-
--- 0. The records this job pairs, the generators and the rules.
--- changed holds the records whose keys this job makes: the batch's, and the run's records that records.sql made again
--- (redone), with redone TRUE. Every other record's keys are as the last job left them, since a record's keys change
--- only when the record does.
-CREATE OR REPLACE TEMP TABLE changed AS
-SELECT id, FALSE AS redone FROM `YOUR_PROJECT.nayose`.records WHERE batch = (SELECT batch FROM this_batch)
-UNION ALL SELECT id, TRUE FROM redone;
-
--- batch_records holds the records this job pairs with all the run's records, which the statements below call the
--- batch's (in_batch). They are the batch's own records and the records made again, whose pairs are scored again
--- with their values as they are now: in an update or a build, changed whole.
-CREATE OR REPLACE TEMP TABLE batch_records AS SELECT id FROM changed;
-
--- The generators and the rules are listed by name, in order. The statements below name each one, and read its
--- position from these lists. A generator's position (g) is its bit in a pair's mask, which cands turns into its
--- generators' names. A rule's position (i) is its rank: if several rules find a pair, the first one names it.
--- config.toml says which ones this run uses, and a name it gives that isn't listed here is refused.
--- The rules, in rank order. An X rule is exact: its key alone finds its pairs. An F rule is fuzzy: its key finds the
--- pairs, and its test then keeps those whose ~ fields are close. In a rule's name, ~ marks a field tested fuzzily,
--- outside the key (section 6's tests, functions.sql's near_*).
---   rule                           its key's fields                          its test
---   X1_CIF_FULL_NAME               customer_id, full_name                    none
---   X2_CIF_COMPANY_NAME            customer_id, company_name                 none
---   X3_CIF_PHONE                   customer_id, phone                        none
---   X4_FULL_NAME_ADDRCD_PHONE      full_name, address_code, phone            none
---   X5_COMPANY_NAME_ADDRCD_PHONE   company_name, address_code, phone         none
---   F1_NAME~_ADDRCD_PHONE          address_code, phone                       near_name
---   F2_NAME~_ADDRESS~_PHONE        phone, address__address_first3            near_name and near_address
---   F3_NAME~_CIF                   customer_id                               near_name
---   F4_NAME_ADDRCD_PHONE~          person_name, address_code                 near_phone
---   F5_COMPANY~_PHONE_POSTAL       phone, postal_code                        near_company
---   F6_COMPANY~_ADDRCD_PHONE       address_code, phone                       near_company
---   X6_GIVEN_ADDRCD_PHONE          given_name, address_code, phone           none
-CREATE OR REPLACE TEMP TABLE generators AS
-SELECT g, name, name IN UNNEST(v_generators) AS used FROM UNNEST([
-  'customer_id', 'phone_prefecture', 'phone_postal_area', 'phone_name_initial', 'person_name', 'company_name', 'company_name_deletions',
-  'person_name_deletions_postal_area', 'given_name_postal', 'address_phone', 'address_code_phone', 'address_name_initial',
-  'address_code_name_initial', 'given_name_address_code', 'customer_id_deletions', 'birth_date', 'given_name_phone',
-  'birth_date_deletions_prefecture', 'name_reading', 'phone_name_tail', 'postal_name_tail', 'postal_area_name_tail'
-]) AS name WITH OFFSET AS g;
-
-CREATE OR REPLACE TEMP TABLE rules AS
-SELECT i, rule, rule IN UNNEST(v_rules) AS used FROM UNNEST([
-  'X1_CIF_FULL_NAME', 'X2_CIF_COMPANY_NAME', 'X3_CIF_PHONE', 'X4_FULL_NAME_ADDRCD_PHONE',
-  'X5_COMPANY_NAME_ADDRCD_PHONE', 'F1_NAME~_ADDRCD_PHONE', 'F2_NAME~_ADDRESS~_PHONE', 'F3_NAME~_CIF',
-  'F4_NAME_ADDRCD_PHONE~', 'F5_COMPANY~_PHONE_POSTAL', 'F6_COMPANY~_ADDRCD_PHONE', 'X6_GIVEN_ADDRCD_PHONE'
-]) AS rule WITH OFFSET AS i;
-
-SELECT IF(COUNT(*) > 0, ERROR(CONCAT('config.toml [score]: no generator or rule is named ', STRING_AGG(x, ', '),
-                                     '; name those score.sql lists')), 0)
-FROM (SELECT x FROM UNNEST(v_generators) AS x WHERE x NOT IN (SELECT name FROM generators)
-      UNION ALL SELECT x FROM UNNEST(v_rules) AS x WHERE x NOT IN (SELECT rule FROM rules));
-
-
--- 1. The rules. Each rule joins the records on its key, then applies its fuzzy tests to the pairs that join. If a key
---    value is held by v_oversized records or more, it can't be one entity's, so the rule leaves it out. The model
---    can still match those records. The batch's records are paired with all the run's records, each pair once, with
---    the lower ID first.
---    A key of several fields joins them with CHR(31), the unit separator. read_value removes every control character
---    (functions.sql), so no field holds it, and two different lists of values never make the same key.
-CREATE OR REPLACE TEMP TABLE made_rule_keys AS  -- the rule keys of the records in changed
-WITH changed_records AS (SELECT * FROM `YOUR_PROJECT.nayose`.records WHERE id IN (SELECT id FROM changed))
-SELECT rules.i, key, id FROM (
-  SELECT 'X1_CIF_FULL_NAME' AS rule, customer_id || CHR(31) || full_name AS key, id FROM changed_records
-  UNION ALL SELECT 'X2_CIF_COMPANY_NAME', customer_id || CHR(31) || company_name, id FROM changed_records
-  UNION ALL SELECT 'X3_CIF_PHONE', customer_id || CHR(31) || phone, id FROM changed_records
-  UNION ALL SELECT 'X4_FULL_NAME_ADDRCD_PHONE', full_name || CHR(31) || address_code || CHR(31) || phone, id
-    FROM changed_records
-  UNION ALL SELECT 'X5_COMPANY_NAME_ADDRCD_PHONE', company_name || CHR(31) || address_code || CHR(31) || phone, id
-    FROM changed_records
-  UNION ALL SELECT 'F1_NAME~_ADDRCD_PHONE', address_code || CHR(31) || phone, id FROM changed_records
-  UNION ALL SELECT 'F2_NAME~_ADDRESS~_PHONE', phone || CHR(31) || address__address_first3, id FROM changed_records
-  UNION ALL SELECT 'F3_NAME~_CIF', customer_id, id FROM changed_records
-  UNION ALL SELECT 'F4_NAME_ADDRCD_PHONE~', person_name || CHR(31) || address_code, id FROM changed_records
-  UNION ALL SELECT 'F5_COMPANY~_PHONE_POSTAL', phone || CHR(31) || postal_code, id FROM changed_records
-  UNION ALL SELECT 'F6_COMPANY~_ADDRCD_PHONE', address_code || CHR(31) || phone, id FROM changed_records
-  UNION ALL SELECT 'X6_GIVEN_ADDRCD_PHONE', given_name || CHR(31) || address_code || CHR(31) || phone, id FROM changed_records
-) JOIN rules USING (rule)
-WHERE key IS NOT NULL AND rules.used;
-
--- rule_keys holds every record's rule keys. The records made again leave it, and the changed records' keys join it.
-CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.nayose`.rule_keys CLUSTER BY key AS SELECT i, key, id FROM made_rule_keys WHERE FALSE;
-SET v_condition_2 = (EXISTS(SELECT 1 FROM changed WHERE redone));
-IF v_condition_2 THEN
-
-DELETE FROM `YOUR_PROJECT.nayose`.rule_keys WHERE id IN (SELECT id FROM changed WHERE redone);
-END IF;
-
-INSERT INTO `YOUR_PROJECT.nayose`.rule_keys SELECT i, key, id FROM made_rule_keys;
-SET v_condition_3 = (EXISTS(SELECT 1 FROM this_batch WHERE batch = 0));
-IF v_condition_3 THEN
-
--- rule_blocks holds every record of each rule key the batch holds. in_batch is TRUE for the batch's records, and n is
--- the number of records that hold the key.
--- In the run's first batch (batch 0) every record is the batch's, so every rule key is. A lookup takes the second
--- form whatever its batch, so that only the record it looks up is in_batch.
-CREATE OR REPLACE TEMP TABLE rule_blocks AS
-SELECT i, key, id, TRUE AS in_batch, COUNT(*) OVER (PARTITION BY i, key) AS n FROM `YOUR_PROJECT.nayose`.rule_keys;
-END IF;
-IF NOT v_condition_3 THEN
-
-CREATE OR REPLACE TEMP TABLE rule_blocks AS
-SELECT i, key, id, id IN (SELECT id FROM batch_records) AS in_batch, COUNT(*) OVER (PARTITION BY i, key) AS n
-FROM `YOUR_PROJECT.nayose`.rule_keys
-JOIN (SELECT DISTINCT i, key FROM made_rule_keys WHERE id IN (SELECT id FROM batch_records)) USING (i, key);
-END IF;
-
-
--- 2. The keys. Each generator makes a key for each record from one or more of its fields, joined by CHR(31) as a
---    rule's are. The records with the same key form a block. A deletion generator makes several keys for a record.
---    They are its value with each character deleted in turn, and the value whole, each joined to the generator's other
---    fields. Deleting any character of a run of equal characters gives the same value, so a run gives its key once.
-CREATE OR REPLACE TEMP TABLE made_keys AS  -- the keys of the records in changed
-WITH changed_records AS (SELECT * FROM `YOUR_PROJECT.nayose`.records WHERE id IN (SELECT id FROM changed))
-SELECT generators.g, key, id FROM (
-  SELECT 'customer_id' AS name, customer_id AS key, id FROM changed_records
-  UNION ALL SELECT 'phone_prefecture', phone || CHR(31) || prefecture, id FROM changed_records
-  UNION ALL SELECT 'phone_postal_area', phone || CHR(31) || postal_code__first3, id FROM changed_records
-  UNION ALL SELECT 'phone_name_initial', phone || CHR(31) || any_name__initial, id FROM changed_records
-  UNION ALL SELECT 'person_name', person_name__kana_fold, id FROM changed_records
-  UNION ALL SELECT 'company_name', company_name__nfkc_strip_legal_form_kana_fold, id FROM changed_records
-  UNION ALL SELECT 'company_name_deletions', SUBSTR(x, 1, i - 1) || SUBSTR(x, i + 1), id
-    FROM (SELECT company_name__nfkc_strip_legal_form_kana_fold AS x, id FROM changed_records
-          WHERE company_name__nfkc_strip_legal_form_kana_fold IS NOT NULL),
-      UNNEST(GENERATE_ARRAY(1, LENGTH(x) + 1)) AS i
-    WHERE i = 1 OR i > LENGTH(x) OR SUBSTR(x, i - 1, 1) <> SUBSTR(x, i, 1)
-  UNION ALL SELECT 'person_name_deletions_postal_area', rest || CHR(31) || SUBSTR(x, 1, i - 1) || SUBSTR(x, i + 1), id
-    FROM (SELECT person_name__kana_fold AS x, postal_code__first3 AS rest, id FROM changed_records
-          WHERE person_name__kana_fold IS NOT NULL),
-      UNNEST(GENERATE_ARRAY(1, LENGTH(x) + 1)) AS i
-    WHERE i = 1 OR i > LENGTH(x) OR SUBSTR(x, i - 1, 1) <> SUBSTR(x, i, 1)
-  UNION ALL SELECT 'given_name_postal', given_name__kana_fold || CHR(31) || postal_code, id FROM changed_records
-  UNION ALL SELECT 'address_phone', address__address || CHR(31) || phone, id FROM changed_records
-  UNION ALL SELECT 'address_code_phone', address_code || CHR(31) || phone, id FROM changed_records
-  UNION ALL SELECT 'address_name_initial', address__address || CHR(31) || any_name__initial, id FROM changed_records
-  UNION ALL SELECT 'address_code_name_initial', address_code || CHR(31) || any_name__initial, id FROM changed_records
-  UNION ALL SELECT 'given_name_address_code', given_name__kana_fold || CHR(31) || address_code, id FROM changed_records
-  UNION ALL SELECT 'customer_id_deletions', SUBSTR(x, 1, i - 1) || SUBSTR(x, i + 1), id
-    FROM (SELECT customer_id AS x, id FROM changed_records WHERE customer_id IS NOT NULL),
-      UNNEST(GENERATE_ARRAY(1, LENGTH(x) + 1)) AS i
-    WHERE i = 1 OR i > LENGTH(x) OR SUBSTR(x, i - 1, 1) <> SUBSTR(x, i, 1)
-  UNION ALL SELECT 'birth_date', birth_date, id FROM changed_records
-  UNION ALL SELECT 'given_name_phone', given_name__kana_fold || CHR(31) || phone, id FROM changed_records
-  UNION ALL SELECT 'birth_date_deletions_prefecture', rest || CHR(31) || SUBSTR(x, 1, i - 1) || SUBSTR(x, i + 1), id
-    FROM (SELECT birth_date AS x, prefecture AS rest, id FROM changed_records WHERE birth_date IS NOT NULL),
-      UNNEST(GENERATE_ARRAY(1, LENGTH(x) + 1)) AS i
-    WHERE i = 1 OR i > LENGTH(x) OR SUBSTR(x, i - 1, 1) <> SUBSTR(x, i, 1)
-  UNION ALL SELECT 'name_reading', person_name__kana_fold_long_vowel, id FROM changed_records
-  UNION ALL SELECT 'phone_name_tail', phone || CHR(31) || person_name__kana_fold_long_vowel_last3, id FROM changed_records
-  UNION ALL SELECT 'postal_name_tail', postal_code || CHR(31) || person_name__kana_fold_long_vowel_last3, id FROM changed_records
-  UNION ALL SELECT 'postal_area_name_tail', postal_code__first3 || CHR(31) || person_name__kana_fold_long_vowel_last3, id
-    FROM changed_records
-) JOIN generators USING (name)
-WHERE key IS NOT NULL AND generators.used;
-
--- every_key holds every record's keys, which are the index a lookup reads by key. The records made again leave it,
--- and the changed records' keys join it.
-CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.nayose`.every_key CLUSTER BY key AS SELECT g, key, id FROM made_keys WHERE FALSE;
-IF v_condition_2 THEN
-
-DELETE FROM `YOUR_PROJECT.nayose`.every_key WHERE id IN (SELECT id FROM changed WHERE redone);
-END IF;
-
-INSERT INTO `YOUR_PROJECT.nayose`.every_key SELECT g, key, id FROM made_keys;
-
--- block_size gives a block's whole size if records holds only part of it. A lookup makes the table first, with the
--- blocks it read in part. In any other job, this statement makes it empty.
-CREATE TEMP TABLE IF NOT EXISTS block_size (g INT64, key STRING, n INT64);
-IF v_condition_3 THEN
-
--- key_blocks gives each key its block's size n among all the run's records. It keeps only the blocks that touch the
--- batch and hold two records or more, since only those can make a pair. A lookup also keeps its record's blocks of
--- one, so that lookup.sql can report every key.
--- In the run's first batch every record is the batch's, so every block is.
-CREATE OR REPLACE TEMP TABLE key_blocks AS
-SELECT g, key, id, TRUE AS in_batch, n FROM (SELECT g, key, id, COUNT(*) OVER (PARTITION BY g, key) AS n FROM `YOUR_PROJECT.nayose`.every_key)
-WHERE n > 1;
-END IF;
-IF NOT v_condition_3 THEN
-
-CREATE OR REPLACE TEMP TABLE key_blocks AS
--- touched holds every record of each block that a key of the batch names. held is the number of records the run
--- holds in the block.
-WITH touched AS (
-  SELECT e.g, e.key, e.id, COUNT(*) OVER (PARTITION BY e.g, e.key) AS held
-  FROM `YOUR_PROJECT.nayose`.every_key AS e
-  JOIN (SELECT DISTINCT g, key FROM made_keys WHERE id IN (SELECT id FROM batch_records)) USING (g, key)
-)
-SELECT t.g, t.key, t.id, t.id IN (SELECT id FROM batch_records) AS in_batch, COALESCE(u.n, t.held) AS n
-FROM touched AS t LEFT JOIN block_size AS u USING (g, key)
-WHERE (t.held > 1 OR v_lookup)  -- records holds two of the block's records or more, or the job is a lookup
-  -- and the block at its whole size (block_size) holds two records or more, or the record is the batch's. So a lookup
-  -- keeps a block of one only for the record it looks up.
-  AND (COALESCE(u.n, t.held) > 1 OR t.id IN (SELECT id FROM batch_records));
-END IF;
-
--- listed holds every pair that touches the batch and shares a block of fewer than v_oversized records. mask has one
--- bit set for each generator whose keys list the pair.
-CREATE OR REPLACE TEMP TABLE listed AS
-SELECT LEAST(a.id, b.id) AS l, GREATEST(a.id, b.id) AS r, BIT_OR(1 << a.g) AS mask
-FROM key_blocks AS a
-JOIN key_blocks AS b ON a.g = b.g AND a.key = b.key AND a.id <> b.id AND (NOT b.in_batch OR a.id < b.id)
-WHERE a.in_batch AND a.n < v_oversized
-GROUP BY l, r;
-
-CREATE OR REPLACE TEMP TABLE level_bits AS
--- run_records counts the run's records. v_outside counts those a lookup didn't read.
-WITH size AS (SELECT COUNT(*) + v_outside AS run_records FROM `YOUR_PROJECT.nayose`.records),
-rate AS (  -- λ is a per-pair rate, so it is rescaled to the run's size, as em.fitted rescales it
-  SELECT LEAST(f.probability * (f.fit_records - 1) / GREATEST(size.run_records - 1, 1), `YOUR_PROJECT.nayose`.lambda_cap()) AS rate
-  FROM `YOUR_PROJECT.nayose`.fit AS f, size
-),
-prior AS (  -- the prior is fit's own if the run has as many records as when fit ran, else the rescaled λ's bits
-  SELECT IF(f.records = size.run_records, f.prior_bits, LOG(rate.rate / (1 - rate.rate), 2)) AS prior_bits
-  FROM `YOUR_PROJECT.nayose`.fit AS f, size, rate
-)
-SELECT
-  (SELECT prior_bits FROM prior) AS prior_bits,
-  ARRAY_CONCAT([CAST(0 AS FLOAT64)], ARRAY(SELECT bits FROM `YOUR_PROJECT.nayose`.model WHERE comparison = 'name' ORDER BY gamma)) AS name,
-  ARRAY_CONCAT([CAST(0 AS FLOAT64)], ARRAY(SELECT bits FROM `YOUR_PROJECT.nayose`.model WHERE comparison = 'company' ORDER BY gamma)) AS company,
-  ARRAY_CONCAT([CAST(0 AS FLOAT64)], ARRAY(SELECT bits FROM `YOUR_PROJECT.nayose`.model WHERE comparison = 'address' ORDER BY gamma)) AS address,
-  ARRAY_CONCAT([CAST(0 AS FLOAT64)], ARRAY(SELECT bits FROM `YOUR_PROJECT.nayose`.model WHERE comparison = 'phone' ORDER BY gamma)) AS phone,
-  ARRAY_CONCAT([CAST(0 AS FLOAT64)], ARRAY(SELECT bits FROM `YOUR_PROJECT.nayose`.model WHERE comparison = 'cif' ORDER BY gamma)) AS cif,
-  ARRAY_CONCAT([CAST(0 AS FLOAT64)], ARRAY(SELECT bits FROM `YOUR_PROJECT.nayose`.model WHERE comparison = 'birth' ORDER BY gamma)) AS birth,
-  -- Each *_after is the most bits a fuzzy comparison can still earn once its leading equalities fail.
-  (SELECT MAX(bits) FROM `YOUR_PROJECT.nayose`.model WHERE comparison = 'name' AND gamma <= 3) AS name_after,
-  (SELECT MAX(bits) FROM `YOUR_PROJECT.nayose`.model WHERE comparison = 'company' AND gamma <= 1) AS company_after;
-
-
--- 4. The gate. A block of v_oversized records or more is listed only if a sample of its pairs holds a pair with
---    v_search_floor points or more. The sample pairs the block's first v_oversized batch records, by hash, with its
---    first v_oversized records. It leaves out the pairs another block already listed, and it is scored as the run
---    scores. So a block of 200 records whose batch holds 10 gives at most 10 × 64 sampled pairs, where its pairs
---    touching the batch number about 10 × 200.
---    A big block holds few true matches. A placeholder makes no key, as records.sql blanks it first, so a big block
---    is a crowded value that records.sql's test let through: a dummy phone held by too few customers, say.
-CREATE OR REPLACE TEMP TABLE gate_pairs AS
-WITH ranked AS (  -- nth_in_block is a record's place in its block by hash, and nth_in_batch its place among the batch's
-  SELECT g, key, id, in_batch,
-         ROW_NUMBER() OVER (PARTITION BY g, key ORDER BY `YOUR_PROJECT.nayose`.er_hash(id)) AS nth_in_block,
-         IF(in_batch, ROW_NUMBER() OVER (PARTITION BY g, key, in_batch ORDER BY `YOUR_PROJECT.nayose`.er_hash(id)), NULL) AS nth_in_batch
-  FROM key_blocks WHERE n >= v_oversized
-)
-SELECT DISTINCT a.g, a.key, LEAST(a.id, b.id) AS l, GREATEST(a.id, b.id) AS r
-FROM ranked AS a JOIN ranked AS b ON a.g = b.g AND a.key = b.key AND a.id <> b.id
-WHERE a.nth_in_batch <= v_oversized AND b.nth_in_block <= v_oversized
-  AND NOT EXISTS (SELECT 1 FROM listed AS seen WHERE seen.l = LEAST(a.id, b.id) AND seen.r = GREATEST(a.id, b.id));
-
-CREATE OR REPLACE TEMP TABLE gated AS
--- gate_scored holds each sampled pair that the bound keeps, with its points. name_score is name_level's argument.
--- BigQuery has been seen to compute a SQL function's arguments once, before its body, so name_score runs once a pair
--- here; this is observed behaviour, not documented.
-WITH gate_scored AS (
-  SELECT p.l, p.r,
-         `YOUR_PROJECT.nayose`.points_of(`YOUR_PROJECT.nayose`.name_level(x, y, `YOUR_PROJECT.nayose`.name_score(x, y)), `YOUR_PROJECT.nayose`.gamma_company(x, y), `YOUR_PROJECT.nayose`.gamma_address(x, y), `YOUR_PROJECT.nayose`.gamma_phone(x, y),
-                   `YOUR_PROJECT.nayose`.gamma_cif(x, y), `YOUR_PROJECT.nayose`.gamma_birth(x, y), w) AS points
-  FROM (SELECT DISTINCT l, r FROM gate_pairs) AS p JOIN `YOUR_PROJECT.nayose`.compared AS x ON x.id = p.l JOIN `YOUR_PROJECT.nayose`.compared AS y ON y.id = p.r
-  CROSS JOIN level_bits AS w
-  WHERE `YOUR_PROJECT.nayose`.could_reach(`YOUR_PROJECT.nayose`.bound_of(x, y, w), v_search_floor)
-),
--- sampled counts every sampled pair of a block, those the bound dropped among them. best and hits read only the pairs
--- scored.
-stats AS (
-  SELECT p.g, p.key, COUNT(*) AS sampled, MAX(s.points) AS best,
-         COUNT(CASE WHEN s.points >= v_search_floor THEN 1 END) AS hits
-  FROM gate_pairs AS p LEFT JOIN gate_scored AS s USING (l, r) GROUP BY p.g, p.key
-)
-SELECT z.g, z.key, z.n AS records, `YOUR_PROJECT.nayose`.pairs_of(z.n) AS pairs,
-       COALESCE(s.sampled, 0) AS sampled, s.best, COALESCE(s.hits, 0) AS hits,
-       CASE WHEN COALESCE(s.hits, 0) > 0 THEN 'listed' WHEN COALESCE(s.sampled, 0) = 0 THEN 'skipped: other keys list its sampled pairs'
-            ELSE 'skipped: no sampled pair reaches the floor' END AS verdict
-FROM (SELECT DISTINCT g, key, n FROM key_blocks WHERE n >= v_oversized) AS z
-LEFT JOIN stats AS s ON s.g = z.g AND s.key = z.key;
-
-
--- 5. The candidates. They are the pairs in listed, and every pair of a listed oversized block that touches the batch.
---    Each comes with the generators whose keys listed it.
-CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.cands AS
-WITH listed_or_gated AS (
-  SELECT l, r, mask FROM listed
-  UNION ALL
-  SELECT LEAST(a.id, b.id), GREATEST(a.id, b.id), 1 << a.g
-  FROM key_blocks AS a
-  JOIN key_blocks AS b ON a.g = b.g AND a.key = b.key AND a.id <> b.id AND (NOT b.in_batch OR a.id < b.id)
-  JOIN gated AS z ON z.g = a.g AND z.key = a.key
-  WHERE a.in_batch AND z.verdict = 'listed'
-),
-pairs AS (SELECT l, r, BIT_OR(mask) AS mask FROM listed_or_gated GROUP BY l, r),
-generator_names AS (  -- each mask becomes the generators' names, in their order, joined by +
-  -- A join, not a subquery: BigQuery runs no subquery that reads a table by its outer row's mask (no equality).
-  SELECT m.mask, STRING_AGG(gen.name, '+' ORDER BY gen.g) AS generators
-  FROM (SELECT DISTINCT mask FROM pairs) AS m
-  JOIN generators AS gen ON (m.mask >> gen.g) & 1 = 1
-  GROUP BY m.mask
-)
-SELECT pairs.l, pairs.r, generator_names.generators FROM pairs JOIN generator_names USING (mask);
-
-
--- 6. The scores. Each candidate that the bound keeps, and every rule pair, gets its levels and its points. The pairs
---    with v_keep_from points or more are kept, and so is every rule pair. named is true if a name was compared, the
---    person's or the company's. The batch's pairs are added to the run's scored. Each pair is scored once, in the
---    batch that brings its later record, and again in each job that makes one of its records again.
-CREATE OR REPLACE TEMP TABLE batch_pairs AS  -- each of the batch's candidates and rule pairs appears once
-WITH rule_hits AS (
-  SELECT a.i AS rule_rank, rules.rule, LEAST(a.id, b.id) AS l, GREATEST(a.id, b.id) AS r
-  FROM rule_blocks AS a
-  JOIN rule_blocks AS b ON a.i = b.i AND a.key = b.key AND a.id <> b.id AND (NOT b.in_batch OR a.id < b.id)
-  -- A function given a row reads all of its columns, so x and y are rows of compared, which holds only the columns
-  -- the comparisons read.
-  JOIN `YOUR_PROJECT.nayose`.compared AS x ON x.id = a.id JOIN `YOUR_PROJECT.nayose`.compared AS y ON y.id = b.id
-  JOIN rules ON rules.i = a.i
-  WHERE a.in_batch AND a.n < v_oversized
-    AND CASE rules.rule  -- These are the fuzzy rules' tests. The exact rules (X1-X6) test their keys alone.
-          WHEN 'F1_NAME~_ADDRCD_PHONE' THEN `YOUR_PROJECT.nayose`.near_name(x, y)
-          WHEN 'F2_NAME~_ADDRESS~_PHONE' THEN `YOUR_PROJECT.nayose`.near_name(x, y) AND `YOUR_PROJECT.nayose`.near_address(x, y)
-          WHEN 'F3_NAME~_CIF' THEN `YOUR_PROJECT.nayose`.near_name(x, y)
-          WHEN 'F4_NAME_ADDRCD_PHONE~' THEN `YOUR_PROJECT.nayose`.near_phone(x, y)
-          WHEN 'F5_COMPANY~_PHONE_POSTAL' THEN `YOUR_PROJECT.nayose`.near_company(x, y)
-          WHEN 'F6_COMPANY~_ADDRCD_PHONE' THEN `YOUR_PROJECT.nayose`.near_company(x, y)
-          ELSE TRUE END
-),
-rule_pairs AS (  -- each pair a rule finds, with the first rule in order that finds it (the least rule_rank)
-  SELECT l, r, MIN_BY(rule, rule_rank) AS rule FROM rule_hits GROUP BY l, r
-)
-SELECT l, r, c.generators, p.rule FROM `YOUR_PROJECT.nayose`.cands AS c FULL JOIN rule_pairs AS p USING (l, r);
-
-CREATE OR REPLACE TEMP TABLE batch_scored AS
-WITH in_bound AS (  -- in_bound computes the names' Jaro–Winkler (s_name) once for each pair the bound keeps
-  SELECT p.l, p.r, p.generators, p.rule, x, y, `YOUR_PROJECT.nayose`.name_score(x, y) AS s_name
-  FROM batch_pairs AS p JOIN `YOUR_PROJECT.nayose`.compared AS x ON x.id = p.l JOIN `YOUR_PROJECT.nayose`.compared AS y ON y.id = p.r CROSS JOIN level_bits AS w
-  WHERE p.rule IS NOT NULL OR `YOUR_PROJECT.nayose`.could_reach(`YOUR_PROJECT.nayose`.bound_of(x, y, w), v_keep_from)
-),
-levelled AS (
-  SELECT l, r, generators, rule, `YOUR_PROJECT.nayose`.name_level(x, y, s_name) AS gamma_name, `YOUR_PROJECT.nayose`.gamma_company(x, y) AS gamma_company,
-         `YOUR_PROJECT.nayose`.gamma_address(x, y) AS gamma_address, `YOUR_PROJECT.nayose`.gamma_phone(x, y) AS gamma_phone, `YOUR_PROJECT.nayose`.gamma_cif(x, y) AS gamma_cif,
-         `YOUR_PROJECT.nayose`.gamma_birth(x, y) AS gamma_birth
-  FROM in_bound
-),
-weighed AS (
-  SELECT lv.*,
-         `YOUR_PROJECT.nayose`.points_of(gamma_name, gamma_company, gamma_address, gamma_phone, gamma_cif, gamma_birth, w) AS points
-  FROM levelled AS lv CROSS JOIN level_bits AS w
-)
-SELECT
-  l AS id_l, r AS id_r, points,
-  `YOUR_PROJECT.nayose`.probability_of(points) AS match_probability,
-  generators, rule, (gamma_name >= 0 OR gamma_company >= 0) AS named,
-  gamma_name, gamma_company, gamma_address, gamma_phone, gamma_cif, gamma_birth
-FROM weighed
-WHERE points >= v_keep_from OR rule IS NOT NULL;
-
-CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.nayose`.scored AS SELECT * FROM batch_scored WHERE FALSE;
-IF v_condition_2 THEN
-
--- The pairs a record made again had leave scored, as batch_scored holds them scored again. A pair that its keys or
--- rules no longer find, or that now scores under v_keep_from, is not kept. On BigQuery this DELETE bills scored whole,
--- so only an update that finds a new placeholder runs it.
-DELETE FROM `YOUR_PROJECT.nayose`.scored
-WHERE id_l IN (SELECT id FROM changed WHERE redone) OR id_r IN (SELECT id FROM changed WHERE redone);
-END IF;
-
-INSERT INTO `YOUR_PROJECT.nayose`.scored SELECT * FROM batch_scored;
--- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
--- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
--- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
--- (entities_of, nayose/entities.py), and each is named by its smallest ID. So a later no_match on a pair parts what
--- only that pair joined. Nothing merges by itself, so a record that no decision joins is an entity alone. A build and
--- an update run this file without v_given, to make their entities from the decisions the run holds: they skip
--- sections 1 and 2, which read given. O(D + N) for D decisions.
---
--- Reads: given, the job's table of id_l, id_r, decision and why (with v_given alone), records, and decisions if the
--- run has any.
--- Values: given, TRUE if the job was given decisions. A blank value is one that `YOUR_PROJECT.nayose`.blank() finds (functions.sql): spaces
--- alone, of any width.
--- Writes: decisions (each decision that changed its pair's standing, with its round, and each pair's latest flagged)
--- and gold (each record's entity, what joined it, its kind and its entity's kind). A round is one call of this job.
-
-CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.nayose`.decisions (id_l STRING, id_r STRING, decision STRING, why STRING, round INT64, latest BOOL);
-
-
--- 3. Each record is its own entity until the pairs whose latest decision is match join it to others. Only pairs of
---    this run's records join, because a decision kept from an earlier run may name records the run no longer holds.
---    resolved_by is review if people's decisions put the record with another record. entity_kind, the entity's
---    kind, is 2 (company) if any of its records is a company. It is 1 (person) if none of its records leans company
---    (kind_p under 0.5) and one is a person, and 0 (not sure) otherwise.
--- shortcut: entities_of takes every match decision in one call, a few MB for each 100,000 decisions. Past millions of
--- decisions, compute the components by label propagation in SQL.
-
--- joined is a table, not a WITH in gold: gold reads placed twice, and BigQuery runs a WITH once each time it is read.
-CREATE OR REPLACE TEMP TABLE joined AS  -- each record that a match decision joins, with its entity
--- asked holds what entities_of is asked, as one JSON text: the pairs whose latest decision is match, both of whose
--- records the run holds.
-WITH asked AS (
-  SELECT TO_JSON_STRING(STRUCT(ARRAY_AGG(STRUCT(d.id_l AS l, d.id_r AS r)) AS pairs)) AS pairs FROM `YOUR_PROJECT.nayose`.decisions AS d
-  WHERE d.latest AND d.decision = 'match' AND d.id_l IN (SELECT id FROM `YOUR_PROJECT.nayose`.records) AND d.id_r IN (SELECT id FROM `YOUR_PROJECT.nayose`.records)
-)
-SELECT JSON_VALUE(e, '$.id') AS id, JSON_VALUE(e, '$.entity') AS entity
-FROM asked, UNNEST(JSON_QUERY_ARRAY(`YOUR_PROJECT.nayose`.entities_of(asked.pairs))) AS e;
-
-CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.gold CLUSTER BY id AS  -- a lookup reads gold by its records' IDs
-WITH placed AS (
-  SELECT rec.id, COALESCE(j.entity, rec.id) AS entity, rec.kind, rec.kind_p, rec.kind_by, rec.kind_flagged
-  FROM `YOUR_PROJECT.nayose`.records AS rec LEFT JOIN joined AS j USING (id)
-),
-entities AS (
-  SELECT entity, COUNT(*) AS n,
-         CASE WHEN LOGICAL_OR(kind = 2) THEN 2
-              WHEN COALESCE(MAX(kind_p), 0) < CAST(0.5 AS FLOAT64) AND LOGICAL_OR(kind = 1) THEN 1
-              ELSE 0 END AS entity_kind
-  FROM placed GROUP BY entity
-)
-SELECT p.id, p.entity, IF(e.n > 1, 'review', NULL) AS resolved_by,
-       p.kind, p.kind_p, p.kind_by, p.kind_flagged, e.entity_kind
-FROM placed AS p JOIN entities AS e USING (entity);
--- This file computes report.txt's numbers, which tell what the run holds and how its latest batch went. No number
--- holds a record's value. nayose.report sets them out as report.txt. O(N·F) for the fields' fill, and O(C) over the
--- batch's pairs.
---
--- Reads: records, this_batch, set_aside, gold, decisions, cands, batch_pairs and batch_scored (score.sql), key_blocks,
--- gated and generators. nayose.report_text reads placeholders, model and fit itself.
--- Values:
---   v_looks      as JSON, the regular expression that each field's values look like (config.toml [report.looks],
---               and for company_name the legal forms)
---   v_edges      the points at which each score band starts
---   v_floor      the review floor, in points
---   v_oversized  how many records make a block oversized
---   v_sample_records, v_patterns_shown   the records FIELDS samples, and the patterns each band shows (config.toml
---               [report])
--- Writes (read by nayose.report_text, here or after a BigQuery procedure): report_counts, report_fields,
--- report_scores, report_patterns, report_generators, report_entities.
-
-
--- report_counts holds one row of counts about the run, its latest batch, its entities and kinds, its oversized
--- blocks, and each field's filled records.
-CREATE OR REPLACE TEMP TABLE report_counts AS
-SELECT
-  (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.records) AS records,
-  (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.records WHERE batch = (SELECT batch FROM this_batch)) AS added,
-  (SELECT batch FROM this_batch) AS batch,
-  (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.set_aside) AS set_aside,
-  (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.cands) AS candidates,
-  (SELECT COUNT(*) FROM batch_scored) AS scored,
-  (SELECT COUNT(*) FROM batch_scored WHERE rule IS NOT NULL) AS ruled,
-  (SELECT COUNT(DISTINCT entity) FROM `YOUR_PROJECT.nayose`.gold) AS entities,
-  (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.gold WHERE resolved_by = 'review') AS by_people,
-  (SELECT MAX(n) FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose`.gold GROUP BY entity)) AS largest,
-  (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.decisions WHERE latest) AS decided,
-  (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.gold WHERE kind = 2) AS companies, (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.gold WHERE kind = 1) AS persons,
-  (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.gold WHERE kind = 0) AS unsure,
-  (SELECT COUNT(DISTINCT entity) FROM `YOUR_PROJECT.nayose`.gold WHERE entity_kind = 2) AS company_entities,
-  (SELECT COUNT(DISTINCT entity) FROM `YOUR_PROJECT.nayose`.gold WHERE entity_kind = 1) AS person_entities,
-  (SELECT COUNT(DISTINCT entity) FROM `YOUR_PROJECT.nayose`.gold WHERE entity_kind = 0) AS unsure_entities,
-  (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.gold WHERE kind_flagged) AS flagged,
-  (SELECT COUNT(*) FROM gated WHERE verdict = 'listed') AS oversized_listed,
-  (SELECT COUNT(*) FROM gated WHERE verdict <> 'listed') AS oversized_skipped,
-  COUNT(full_name) AS full_name, COUNT(person_name) AS person_name, COUNT(given_name) AS given_name,
-  COUNT(company_name) AS company_name, COUNT(any_name) AS any_name, COUNT(address) AS address,
-  COUNT(address_code) AS address_code, COUNT(postal_code) AS postal_code, COUNT(prefecture) AS prefecture,
-  COUNT(town_code) AS town_code, COUNT(city) AS city, COUNT(phone) AS phone, COUNT(customer_id) AS customer_id,
-  COUNT(birth_date) AS birth_date
-FROM `YOUR_PROJECT.nayose`.records;
-
--- report_fields describes each field on a sample of v_sample_records records, chosen by hash so that the sample is the
--- same whatever the rows' order. It gives the share of a field's filled values that match its look, a regex
--- (looks_right), the share that its most common value holds (top_value), the share with no letter or digit
--- (no_letters), and the values' mean and longest length.
-CREATE OR REPLACE TEMP TABLE report_fields AS
-WITH sample AS (SELECT * FROM `YOUR_PROJECT.nayose`.records ORDER BY `YOUR_PROJECT.nayose`.er_hash(id) LIMIT 10000),
-sampled_values AS (
-  SELECT 'full_name' AS field, full_name AS v FROM sample UNION ALL SELECT 'person_name', person_name FROM sample
-  UNION ALL SELECT 'given_name', given_name FROM sample UNION ALL SELECT 'company_name', company_name FROM sample
-  UNION ALL SELECT 'any_name', any_name FROM sample UNION ALL SELECT 'address', address FROM sample
-  UNION ALL SELECT 'address_code', address_code FROM sample UNION ALL SELECT 'postal_code', postal_code FROM sample
-  UNION ALL SELECT 'prefecture', prefecture FROM sample UNION ALL SELECT 'town_code', town_code FROM sample
-  UNION ALL SELECT 'city', city FROM sample UNION ALL SELECT 'phone', phone FROM sample
-  UNION ALL SELECT 'customer_id', customer_id FROM sample UNION ALL SELECT 'birth_date', birth_date FROM sample
-),
-top AS (
-  SELECT field, MAX(n) / SUM(n) AS top_value
-  FROM (SELECT field, v, COUNT(*) AS n FROM sampled_values WHERE v IS NOT NULL GROUP BY field, v)
-  GROUP BY field
-),
--- looks holds each field's look from v_looks, one path a field: BigQuery reads a JSON path only as written out.
-looks AS (
-  SELECT 'full_name' AS field, JSON_VALUE(v_looks, '$.full_name') AS look
-  UNION ALL SELECT 'person_name', JSON_VALUE(v_looks, '$.person_name')
-  UNION ALL SELECT 'given_name', JSON_VALUE(v_looks, '$.given_name')
-  UNION ALL SELECT 'company_name', JSON_VALUE(v_looks, '$.company_name')
-  UNION ALL SELECT 'any_name', JSON_VALUE(v_looks, '$.any_name')
-  UNION ALL SELECT 'address', JSON_VALUE(v_looks, '$.address')
-  UNION ALL SELECT 'address_code', JSON_VALUE(v_looks, '$.address_code')
-  UNION ALL SELECT 'postal_code', JSON_VALUE(v_looks, '$.postal_code')
-  UNION ALL SELECT 'prefecture', JSON_VALUE(v_looks, '$.prefecture')
-  UNION ALL SELECT 'town_code', JSON_VALUE(v_looks, '$.town_code')
-  UNION ALL SELECT 'city', JSON_VALUE(v_looks, '$.city')
-  UNION ALL SELECT 'phone', JSON_VALUE(v_looks, '$.phone')
-  UNION ALL SELECT 'customer_id', JSON_VALUE(v_looks, '$.customer_id')
-  UNION ALL SELECT 'birth_date', JSON_VALUE(v_looks, '$.birth_date')
-)
-SELECT
-  field, AVG(CAST(REGEXP_CONTAINS(v, look) AS INT64)) AS looks_right,
-  ANY_VALUE(top.top_value) AS top_value, AVG(CAST(NOT REGEXP_CONTAINS(v, r'[\pL\pN]') AS INT64)) AS no_letters,
-  AVG(LENGTH(v)) AS length, MAX(LENGTH(v)) AS longest
-FROM sampled_values LEFT JOIN top USING (field) LEFT JOIN looks USING (field)
-GROUP BY field;
-
--- report_scores counts the batch's pairs by band. A pair scored at 0 points or more is in band k if k of v_edges are
--- at or below its points. Band -1 counts the rest of the batch's pairs (batch_pairs). With [score] keep_from at 0,
--- those are the pairs that scored below 0 points, and the pairs that the bound kept from being scored.
-CREATE OR REPLACE TEMP TABLE report_scores AS
-SELECT band, COUNT(*) AS pairs
-FROM (SELECT ARRAY_LENGTH(ARRAY(SELECT e FROM UNNEST(v_edges) AS e WHERE e <= points)) AS band
-      FROM batch_scored WHERE points >= 0)
-GROUP BY band
-UNION ALL
-SELECT -1, (SELECT COUNT(*) FROM batch_pairs) - (SELECT COUNT(*) FROM batch_scored WHERE points >= 0);
-
--- report_patterns splits the batch's pairs at 0 points or more into two bands, below the review floor (v_floor) and
--- from it up. For each band it keeps the v_patterns_shown most common patterns of levels, each with its pairs and their
--- mean points. It also gives the band's total pairs and how many patterns the band holds (patterns).
-CREATE OR REPLACE TEMP TABLE report_patterns AS
-WITH p AS (
-  SELECT points >= v_floor AS up, gamma_name, gamma_company, gamma_address, gamma_phone, gamma_cif, gamma_birth,
-         COUNT(*) AS n, AVG(points) AS mean_points
-  FROM batch_scored WHERE points >= 0
-  GROUP BY up, gamma_name, gamma_company, gamma_address, gamma_phone, gamma_cif, gamma_birth
-)
-SELECT * FROM (
-  SELECT *, SUM(n) OVER (PARTITION BY up) AS total, COUNT(*) OVER (PARTITION BY up) AS patterns,
-         ROW_NUMBER() OVER (PARTITION BY up ORDER BY n DESC, mean_points DESC, gamma_name, gamma_company,
-                                                     gamma_address, gamma_phone, gamma_cif, gamma_birth) AS nth
-  FROM p
-) WHERE nth <= v_patterns_shown;
-
--- report_generators describes each generator that the run uses. pairs counts the candidates its keys listed, each
--- pair once, even if a deletion generator listed the pair through several of its deletions. largest is the size of
--- its largest block that holds a batch record, and oversized counts its blocks of v_oversized records or more.
-CREATE OR REPLACE TEMP TABLE report_generators AS
-WITH listing AS (SELECT name, COUNT(*) AS pairs FROM `YOUR_PROJECT.nayose`.cands, UNNEST(SPLIT(generators, '+')) AS name GROUP BY name),
-blocks AS (
-  SELECT g, MAX(n) AS largest, COUNT(DISTINCT CASE WHEN n >= v_oversized THEN key END) AS oversized
-  FROM key_blocks GROUP BY g
-)
-SELECT gen.g, gen.name, COALESCE(ls.pairs, 0) AS pairs, COALESCE(b.largest, 0) AS largest,
-       COALESCE(b.oversized, 0) AS oversized
-FROM generators AS gen LEFT JOIN listing AS ls USING (name) LEFT JOIN blocks AS b USING (g)
-WHERE gen.used;
-
--- report_entities counts the entities of each size.
-CREATE OR REPLACE TEMP TABLE report_entities AS
-SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose`.gold GROUP BY entity) GROUP BY n;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '0f9172e385b6d8cb4565ed914a4f65a450055fae39642b1b363027685348f731', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '2bdb5b3691a66e4bd6affef793d9679e089831ef3daa716795e7e4750b659266', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -4265,7 +2872,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '0f9172e385b6d8cb4565ed914a4f65a450055fae39642b1b363027685348f731', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '2bdb5b3691a66e4bd6affef793d9679e089831ef3daa716795e7e4750b659266', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

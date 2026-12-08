@@ -76,7 +76,7 @@ FILES = {  # each SQL file: in short, and in the code
     "functions.sql": ("The functions every job creates first.",
                       "The intake (`read_value`, `blank`, `trimmed`); the comparison levels (`name_level` with "
                       "`name_score`, `gamma_company`, `gamma_address`, `gamma_phone`, `gamma_cif`, `gamma_birth`); "
-                      "the rules' fuzzy tests (`near_*`); shared steps (`pairs_of`, `padded`, `numbers_dashed`)."),
+                      "the rules' fuzzy tests (`near_*`); a shared step (`pairs_of`)."),
     "records.sql": ("Stage 1: adds a batch to the run's records, cleaned, each marked person or company.",
                     "(1) `set_aside`: no ID, an ID already in the run, or one ID with two contents. (2) Standardizes: "
                     "`nfkc`, katakana, `strip_spaces`, `strip_separators`, `padded`, `strip_legal_form`, `kana_fold`. "
@@ -222,7 +222,8 @@ def page() -> str:
               "whose row it names.", "", erd(tables), "",
               "## The jobs", "",
               "Each job's stages, in order; an arrow from one job to another names the tables the first writes "
-              "that the second reads and doesn't write itself.", "", jobs(), "",
+              "that the second reads and doesn't write itself. An update is the build's procedure called with "
+              "`new_run` FALSE: the build's stages but fit, on the run's tables.", "", jobs(), "",
               "## Each job's data flow", "",
               "A cylinder is one of the run's tables; a slanted box, a table loaded into the dataset (a file, or the "
               "deploy's name model). An arrow says that the stage it names writes its end from its start: a "

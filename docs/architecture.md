@@ -408,10 +408,11 @@ In prod, the run is one dataset in each project, Terraform's `dataset` (`nayose`
   (`procedures.stubs`), which refuses ("deploy: the last deploy did not finish; deploy again"). Then it makes the
   dataset's functions (`procedures.functions`) and loads `name_weights`. Last, in the stubs' place, it makes the
   method's own SQL functions (each file's `CREATE TEMP FUNCTION`, made persistent) and one procedure per job
-  (`procedures.procedures`): `build`, `update`, `decide` and `match`. A procedure holds its stages' statements in
+  (`procedures.procedures`): `build`, `decide` and `match`. A procedure holds its stages' statements in
   order, with the deployment's mapping. Each value they read is `DECLARE`d at its top from `config.toml`, so a change
-  of values reaches prod only by a deploy. `build` drops the run's tables first and keeps `decisions`. `match` takes
-  its threshold as an argument. Every statement is `CREATE OR REPLACE`, so a deploy can be run again, and one stopped
+  of values reaches prod only by a deploy. `build(TRUE)` drops the run's tables first and keeps `decisions`;
+  `build(FALSE)` is the update: no table dropped and no fit, the fingerprint checked. `match` takes its threshold
+  as an argument. Every statement is `CREATE OR REPLACE`, so a deploy can be run again, and one stopped
   partway leaves every job refusing. `--sql DIR` sends nothing: it writes `deploy.sql` and `name_weights.csv` to DIR,
   for the console ([console](console.md)).
 - **`deploy/run.py PROJECT.DATASET JOB ARGS`** loads the job's input from Cloud Storage into `input` or `given` and

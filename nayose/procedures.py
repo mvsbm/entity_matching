@@ -42,24 +42,25 @@ def stubs(dataset: str) -> list[str]:
 def functions(dataset: str) -> list[str]:
     """Return the statements that make the method's non-SQL functions in `dataset` (project.dataset), run once a deploy.
 
-    They are: each comparison of FUNCTIONS, as cl_<name> and cl_<name>_cut (the same score; the threshold isn't read),
-    in JavaScript or over BigQuery's own function (BUILT_IN); the portable hash er_hash; nfkc; one_byte_hash; and the
-    Python UDFs, EM's fit_model (nayose/em.py) and decide's entities_of (nayose/entities.py).
+    They are: each comparison of FUNCTIONS, as cl_<name>, in JavaScript or over BigQuery's own function (BUILT_IN),
+    and cl_<name>_cut over it (a JavaScript one's the same score, the threshold unread: its library is deployed once);
+    the portable hash er_hash; nfkc; one_byte_hash; and the Python UDFs, EM's fit_model (nayose/em.py) and decide's
+    entities_of (nayose/entities.py).
     """
     library = STRINGS.read_text(encoding="utf-8")
     out = []
     for name in FUNCTIONS:
+        made = f"CREATE OR REPLACE FUNCTION `{dataset}`.cl_{name}"
         if name in BUILT_IN:  # BigQuery's own, counting characters as the twin does: no JavaScript
-            own, made = BUILT_IN[name], f"CREATE OR REPLACE FUNCTION `{dataset}`.cl_{name}"
+            own = BUILT_IN[name]
             out.append(f"{made}(a STRING, b STRING) AS (CAST({own}(a, b) AS FLOAT64))")
             # past the threshold, threshold + 1, as the cut twin gives
             out.append(f"{made}_cut(a STRING, b STRING, threshold FLOAT64) AS "
                        f"(CAST(LEAST({own}(a, b), FLOOR(threshold) + 1) AS FLOAT64))")
             continue
         body = f"{library}\nreturn a === null || b === null ? null : {name}(a, b);"
-        for suffix, extra in (("", ""), ("_cut", ", threshold FLOAT64")):
-            out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.cl_{name}{suffix}(a STRING, b STRING{extra}) "
-                       f"RETURNS FLOAT64 LANGUAGE js AS r\"\"\"{body}\"\"\"")
+        out.append(f"{made}(a STRING, b STRING) RETURNS FLOAT64 LANGUAGE js AS r\"\"\"{body}\"\"\"")
+        out.append(f"{made}_cut(a STRING, b STRING, threshold FLOAT64) AS (`{dataset}`.cl_{name}(a, b))")
     out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.er_hash(x ANY TYPE) AS "
                "(CAST(CONCAT('0x', SUBSTR(TO_HEX(MD5(COALESCE(CAST(x AS STRING), ''))), 1, 15)) AS INT64))")
     out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.nfkc(x STRING) AS (NORMALIZE(x, NFKC))")
@@ -77,8 +78,9 @@ def functions(dataset: str) -> list[str]:
 
 
 # Each job BigQuery runs as a procedure of the run's dataset: its stages in order, each with what values_of() is told.
-# There is no lookup procedure: nayose.lookup runs its own statements, each step in a session of its own
-# (BigQuery.scratch), writing temporary tables alone.
+# An update is the build's procedure called with new_run FALSE: the same statements, but NEW_RUN's stages, on the
+# run's tables as the last job left them. There is no lookup procedure: nayose.lookup runs its own statements, each
+# step in a session of its own (BigQuery.scratch), writing temporary tables alone.
 # To add a job, change, besides JOBS:
 #   nayose/sql/<stage>.sql   a new stage's file
 #   values_of                what a new stage reads (nayose/__init__.py); the fingerprint hashes each stage named here
@@ -89,12 +91,12 @@ def functions(dataset: str) -> list[str]:
 JOBS = {
     "build": [("functions", {}), ("mapping", {}), ("records", {}), ("fit", {"refit": True}), ("score", {}),
               ("decide", {"given": False}), ("report", {})],
-    "update": [("functions", {}), ("mapping", {}), ("records", {}), ("score", {}),
-               ("decide", {"given": False}), ("report", {})],
     "decide": [("functions", {}), ("decide", {"given": True})],
     "match": [("functions", {}), ("match", {})],
 }
-ARGUMENTS = {"match": {"threshold": "FLOAT64"}}  # a procedure's own values: given when it is called, not declared
+# a procedure's own values: given when it is called, not declared
+ARGUMENTS = {"build": {"new_run": "BOOL"}, "match": {"threshold": "FLOAT64"}}
+NEW_RUN = ("fit",)  # the build's stages only a new run runs (IF v_new_run): an update scores with the build's model
 UNFINISHED = "deploy: the last deploy did not finish; deploy again"  # what a job's stub says (stubs)
 KEPT = ("decisions",)  # people's decisions: a build keeps them, as the CLI's build does
 
@@ -153,25 +155,27 @@ def job_statements(job: str, stages: list, dataset: str, mapping: Path | None) -
     """Return one job's statements for its procedure, the values they read, and the run's tables they write.
 
     Each statement is as the procedure runs it (in_procedure), or left out where its `-- when:` condition is false
-    whatever the run holds. A CREATE TEMP FUNCTION is left out: sql_functions makes it a function of the dataset. The
-    tables written are the run's (run_table_written), in the order first written.
+    whatever the run holds. A CREATE TEMP FUNCTION is left out: sql_functions makes it a function of the dataset. A
+    NEW_RUN stage's statements are one IF v_new_run block. The tables written are the run's (run_table_written), in
+    the order first written.
     """
-    declared, written = {}, {}
-    plain = []
+    declared, own = {}, {}
     for stage, told in stages:
         declared |= nayose.values_of(stage, **told)
-        plain += [sql for sql in stage_statements(stage, mapping) if not TEMP_FUNCTION.match(sql)]
+        own[stage] = [sql for sql in stage_statements(stage, mapping) if not TEMP_FUNCTION.match(sql)]
+    plain = sum(own.values(), [])
     temp = {t for sql in plain for t in TEMP_TABLE.findall(nayose.NOT_CODE.sub(" ", sql))}
     known = {f"v_{k}": v for k, v in declared.items() if isinstance(v, bool) and k not in ARGUMENTS.get(job, {})}
-    body = [x for x in (in_procedure(sql, dataset, temp, known) for sql in plain) if x is not None]
+    body = []
+    for stage, statements in own.items():
+        made = list(filter(None, (in_procedure(sql, dataset, temp, known) for sql in statements)))
+        body += [f"IF v_new_run THEN\n{';\n'.join(made)};\nEND IF"] if stage in NEW_RUN else made
     body, conditions = queried_once(body)
-    declared |= {name: False for name in conditions}
-    for sql in plain:
-        if table := run_table_written(sql):
-            written.setdefault(table)
+    declared |= dict.fromkeys(conditions, False)
+    written = list(dict.fromkeys(filter(None, map(run_table_written, plain))))
     assert not temp & set(written), f"{job}: tables both temporary and the run's: {temp & set(written)}"
     arguments = ARGUMENTS.get(job, {})
-    return body, {k: v for k, v in declared.items() if k not in arguments}, list(written)
+    return body, {k: v for k, v in declared.items() if k not in arguments}, written
 
 
 def in_procedure(sql: str, dataset: str, temp: set, known: dict | None = None) -> str | None:
@@ -292,29 +296,33 @@ LIMIT_VALUE = re.compile(r"\bLIMIT v_(\w+)")  # a LIMIT of a value, as in_proced
 def procedure(job: str, body: list[str], declared: dict, written: list[str], dataset: str, fingerprint: str) -> str:
     """Return the CREATE PROCEDURE statement of one job, from its statements (job_statements).
 
-    The procedure declares its values. A build first drops every table it writes, so it starts as an empty run, and
-    last stores the method's fingerprint; every other job first refuses a run whose fingerprint differs. Each of the
-    run's tables is named with its dataset. strict_mode is off: BigQuery would otherwise refuse, when the deploy makes
-    it, a procedure that reads a table no build has made yet; each statement is checked when it runs instead. A LIMIT
-    takes its value as a number, as BigQuery takes a literal or a query parameter there, never a variable. So a
-    procedure reads:
+    The procedure declares its values. A build of a new run first drops every table it writes, so it starts as an
+    empty run, and last stores the method's fingerprint; every other job, an update too, first refuses a run whose
+    fingerprint differs. Each of the run's tables is named with its dataset. strict_mode is off: BigQuery would
+    otherwise refuse, when the deploy makes it, a procedure that reads a table no build has made yet; each statement is
+    checked when it runs instead. A LIMIT takes its value as a number, as BigQuery takes a literal or a query parameter
+    there, never a variable. So a procedure reads:
 
         CREATE OR REPLACE PROCEDURE `project.dataset`.job(its arguments) OPTIONS (strict_mode = FALSE)
         BEGIN
-        DECLARE v_name TYPE DEFAULT value;            each value its stages read
-        DROP TABLE IF EXISTS table; ...               a build: each run's table it writes
-          or SELECT IF(... UNCHANGED ...);            every other job: the fingerprint checked
+        DECLARE v_name TYPE DEFAULT value;                   each value its stages read
+        IF v_new_run THEN DROP TABLE IF EXISTS table; ...    a build: each run's table it writes,
+        ELSE SELECT IF(... UNCHANGED ...); END IF;           else (an update) the fingerprint checked
+          or SELECT IF(... UNCHANGED ...);                   every other job: the fingerprint checked
         the stages' statements, each as in_procedure gives it;
-        CREATE OR REPLACE TABLE method AS ...;        a build: the fingerprint stored (METHOD)
+        IF v_new_run THEN CREATE OR REPLACE TABLE method AS ...; END IF;   the fingerprint stored (METHOD)
         END
     """
     arguments = ", ".join(f"v_{k} {kind}" for k, kind in ARGUMENTS.get(job, {}).items())
     head = [f"DECLARE v_{k} {bigquery_type(v)} DEFAULT {bigquery_literal(v)}" for k, v in declared.items()]
+    unchanged = in_dataset(nayose.UNCHANGED.replace("@fingerprint", fingerprint), dataset)
     if job == "build":
-        head += [f"DROP TABLE IF EXISTS `{dataset}`.{x}" for x in written]
-        body = [*body, in_dataset(nayose.METHOD.replace("@fingerprint", fingerprint), dataset)]
+        dropped = ";\n".join(f"DROP TABLE IF EXISTS `{dataset}`.{x}" for x in written)
+        head.append(f"IF v_new_run THEN\n{dropped};\nELSE\n{unchanged};\nEND IF")
+        stored = in_dataset(nayose.METHOD.replace("@fingerprint", fingerprint), dataset)
+        body = [*body, f"IF v_new_run THEN\n{stored};\nEND IF"]
     else:
-        head.append(in_dataset(nayose.UNCHANGED.replace("@fingerprint", fingerprint), dataset))
+        head.append(unchanged)
     body = [LIMIT_VALUE.sub(lambda m: f"LIMIT {int(declared[m[1]])}", qualified(sql, dataset)) for sql in body]
     statements = ";\n".join([*head, *body])
     return (f"CREATE OR REPLACE PROCEDURE `{dataset}`.{job}({arguments}) OPTIONS (strict_mode = FALSE)\n"

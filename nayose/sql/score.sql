@@ -252,14 +252,13 @@ GROUP BY l, r;
 --    Each array lists the model's levels in order of gamma, so OFFSET(γ + 1) is level γ only if model holds every
 --    gamma of the comparison from 0 up, without a gap. It does: fit.sql writes a row for each of functions.sql's
 --    levels.
--- lambda_cap is the most the rescaled λ can be, a hair under 1, so that its log-odds stay finite (em.py's LAMBDA_CAP).
-CREATE OR REPLACE TEMP FUNCTION lambda_cap() AS (1 - CAST(0.000000001 AS FLOAT64));
-
 CREATE OR REPLACE TEMP TABLE level_bits AS
 -- run_records counts the run's records. @outside counts those a lookup didn't read.
 WITH size AS (SELECT COUNT(*) + @outside AS run_records FROM records),
-rate AS (  -- λ is a per-pair rate, so it is rescaled to the run's size, as em.fitted rescales it
-  SELECT LEAST(f.probability * (f.fit_records - 1) / GREATEST(size.run_records - 1, 1), lambda_cap()) AS rate
+rate AS (  -- λ is a per-pair rate, so it is rescaled to the run's size, as em.fitted rescales it, and held a hair
+           -- under 1, so that its log-odds stay finite (em.py's LAMBDA_CAP)
+  SELECT LEAST(f.probability * (f.fit_records - 1) / GREATEST(size.run_records - 1, 1),
+               1 - CAST(0.000000001 AS FLOAT64)) AS rate
   FROM fit AS f, size
 ),
 prior AS (  -- the prior is fit's own if the run has as many records as when fit ran, else the rescaled λ's bits
@@ -363,11 +362,9 @@ CREATE OR REPLACE TEMP FUNCTION bound_of(x ANY TYPE, y ANY TYPE, w ANY TYPE) AS 
 
 -- could_reach is TRUE if a pair whose points are at most bound could reach floor. bound_of adds its bits in
 -- points_of's order, each at least the pair's own level's, so rounding never leaves a pair's bound under its points.
--- rounding_margin, under the floor, keeps the test safe should the two orders ever part.
-CREATE OR REPLACE TEMP FUNCTION rounding_margin() AS (CAST(0.000000001 AS FLOAT64));
-
+-- A margin under the floor keeps the test safe should the two orders ever part.
 CREATE OR REPLACE TEMP FUNCTION could_reach(bound ANY TYPE, floor ANY TYPE) AS (
-  bound >= floor - rounding_margin()
+  bound >= floor - CAST(0.000000001 AS FLOAT64)
 );
 
 

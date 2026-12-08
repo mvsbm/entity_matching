@@ -44,25 +44,10 @@ CREATE OR REPLACE TEMP FUNCTION blank(v STRING) AS (REGEXP_CONTAINS(v, r'^[\t-\r
 -- trimmed(v) returns v without its leading and trailing spaces (SP), as Python's str.strip removes them.
 CREATE OR REPLACE TEMP FUNCTION trimmed(v STRING) AS (REGEXP_REPLACE(v, r'^[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]+|[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]+$', ''));
 
--- The next four functions are read_value's steps after unlisted, in the order it applies them. Each reads its
--- argument once, because a function's argument is copied into every place its body reads it. Their parameters are
--- ANY TYPE because DuckDB binds a typed parameter's argument twice, so each step nested in the next would double the
--- time read_value takes to plan. A step that finds a value missing writes CHR(1) in its place, and read_value makes
--- CHR(1) missing at the end. No other value holds CHR(1) by then, because without_controls removes it.
--- without_controls removes control characters, zero-width characters and BOMs, and makes each run of tabs and line
--- breaks one space.
-CREATE OR REPLACE TEMP FUNCTION without_controls(v ANY TYPE) AS (
-  REGEXP_REPLACE(REGEXP_REPLACE(v, r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\x{200b}-\x{200d}\x{2060}\x{feff}]', ''),
-                 r'[\t\r\n]+', ' ')
-);
-
--- null_token_marked writes CHR(1) for a null token. null_regex is the regex that nayose.null_regex makes of
--- [input] nulls, and it also matches a value of spaces alone. The parameter isn't named nulls, a word BigQuery
--- reserves.
-CREATE OR REPLACE TEMP FUNCTION null_token_marked(v ANY TYPE, null_regex ANY TYPE) AS (
-  REGEXP_REPLACE(v, null_regex, CHR(1))
-);
-
+-- The two number steps are read_value's last steps. Each reads its argument once, because a function's argument is
+-- copied into every place its body reads it. Their parameters are ANY TYPE because DuckDB binds a typed parameter's
+-- argument twice, so each step nested in the next would double the time read_value takes to plan. A step that finds a
+-- value missing writes CHR(1) in its place, and read_value makes CHR(1) missing at the end.
 -- The two number steps change a value only if numeric is TRUE. cut_short_marked writes CHR(1) for a number cut short
 -- in E notation (1.23E+11), whose digits are gone, and whole_number writes a whole number written as a float
 -- (12345.0) as its digits. If numeric is FALSE, a step's regex is $^, which matches no value it is given (an empty
@@ -75,7 +60,7 @@ CREATE OR REPLACE TEMP FUNCTION whole_number(v ANY TYPE, numeric ANY TYPE) AS (
   REGEXP_REPLACE(v, IF(numeric, r'^[ \x{3000}]*(-?\p{Nd}+)\.0+[ \x{3000}]*$', r'($^)'), r'\1')
 );
 
--- The next six functions read a value written as a list. unlisted, which read_value calls, returns a plain list's
+-- item_read and unlisted read a value written as a list. unlisted, which read_value calls, returns a plain list's
 -- first filled item. It returns any other value as it is, except that an empty or damaged value is missing.
 --   A list is plain if JSON reads it as a list of strings, numbers and nulls (["a", 1, null]), or if Python reads it
 --   as a list of strings (['a', "b",]). An item is filled if it holds more than spaces, and an escape counts as
@@ -89,15 +74,12 @@ CREATE OR REPLACE TEMP FUNCTION whole_number(v ANY TYPE, numeric ANY TYPE) AS (
 --     code list     SP* [ SP* digits SP* ] SP*
 --     JSON list     SP* [ ws (item (ws , ws item)*)? ws ] SP*, each item a JSON string, a JSON number or null
 --     Python list   SP* [ ws (string (ws , ws string)* (ws ,)?)? ws ] SP*, each string a Python string
-CREATE OR REPLACE TEMP FUNCTION listed_item(v STRING) RETURNS STRING AS (
-  -- It returns the first filled item as written, quotes and all, or NULL if no item is filled.
-  REGEXP_EXTRACT(v, r'^[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\[[ \t\n\r\x{0c}]*(?:(?:"[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*"|\x{27}[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\x{27}|null)[ \t\n\r\x{0c}]*,[ \t\n\r\x{0c}]*)*("(?:[^"\\]|\\.)*(?:[^"\\\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]|\\.)(?:[^"\\]|\\.)*"|\x{27}[^\x{27}\\\r\n]*[^\x{27}\\\t-\r\x{1c}-\x{1f}\x{85}\p{Z}][^\x{27}\\\r\n]*\x{27}|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)')
-);
+--   A code with leading zeros, such as [0708612], isn't JSON.
 
--- item_read returns the value of an item that listed_item found. A string loses its quotes, and if it holds a
--- backslash, JSON_VALUE decodes its escapes (\u5927 becomes 大). A number goes through read_value's two number steps,
--- as in a column of numbers. So 12345.0 becomes 12345, a number cut short like 1.23E+11 is missing, and any other
--- stays as written.
+-- item_read returns the value of the first filled item that unlisted found, written with its quotes, or NULL if no
+-- item is filled. A string loses its quotes, and if it holds a backslash, JSON_VALUE decodes its escapes (\u5927
+-- becomes 大). A number goes through read_value's two number steps, as in a column of numbers. So 12345.0 becomes
+-- 12345, a number cut short like 1.23E+11 is missing, and any other stays as written.
 CREATE OR REPLACE TEMP FUNCTION item_read(item STRING) RETURNS STRING AS (
   CASE
     WHEN item IS NULL THEN NULL
@@ -108,30 +90,29 @@ CREATE OR REPLACE TEMP FUNCTION item_read(item STRING) RETURNS STRING AS (
   END
 );
 
--- is_code_list, is_json_list and is_python_list are TRUE if v is written as a code list, a JSON list or a Python
--- list, as the comment above listed_item spells them. A code with leading zeros, such as [0708612], isn't JSON.
-CREATE OR REPLACE TEMP FUNCTION is_code_list(v STRING) AS (REGEXP_CONTAINS(v, r'^[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\[[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\p{Nd}+[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\][\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*$'));
-
-CREATE OR REPLACE TEMP FUNCTION is_json_list(v STRING) AS (REGEXP_CONTAINS(v, r'^[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\[[ \t\n\r]*(?:(?:"(?:[^"\\]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*"|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|null)(?:[ \t\n\r]*,[ \t\n\r]*(?:"(?:[^"\\]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*"|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|null))*)?[ \t\n\r]*\][\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*$'));
-
-CREATE OR REPLACE TEMP FUNCTION is_python_list(v STRING) AS (REGEXP_CONTAINS(v, r'^[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\[[ \t\n\r\x{0c}]*(?:(?:\x{27}[^\x{27}\\\r\n]*\x{27}|"[^"\\\r\n]*")(?:[ \t\n\r\x{0c}]*,[ \t\n\r\x{0c}]*(?:\x{27}[^\x{27}\\\r\n]*\x{27}|"[^"\\\r\n]*"))*(?:[ \t\n\r\x{0c}]*,)?)?[ \t\n\r\x{0c}]*\][\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*$'));
-
 -- unlisted returns v, or its first filled item if v is a plain list. A code list keeps its digits as written.
 CREATE OR REPLACE TEMP FUNCTION unlisted(v STRING) RETURNS STRING AS (
   CASE
     WHEN v IS NULL OR v = '' OR REGEXP_CONTAINS(v, r'\x{fffd}') THEN NULL  -- an empty or damaged value is missing
     WHEN NOT REGEXP_CONTAINS(v, r'\[') THEN v                              -- most values hold no list
-    WHEN is_code_list(v) THEN REGEXP_EXTRACT(v, r'(\p{Nd}+)')
-    WHEN is_json_list(v) OR is_python_list(v) THEN item_read(listed_item(v))
+    WHEN REGEXP_CONTAINS(v, r'^[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\[[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\p{Nd}+[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\][\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*$')  -- a code list
+      THEN REGEXP_EXTRACT(v, r'(\p{Nd}+)')
+    WHEN REGEXP_CONTAINS(v, r'^[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\[[ \t\n\r]*(?:(?:"(?:[^"\\]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*"|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|null)(?:[ \t\n\r]*,[ \t\n\r]*(?:"(?:[^"\\]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*"|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|null))*)?[ \t\n\r]*\][\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*$')  -- a JSON list
+      OR REGEXP_CONTAINS(v, r'^[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\[[ \t\n\r\x{0c}]*(?:(?:\x{27}[^\x{27}\\\r\n]*\x{27}|"[^"\\\r\n]*")(?:[ \t\n\r\x{0c}]*,[ \t\n\r\x{0c}]*(?:\x{27}[^\x{27}\\\r\n]*\x{27}|"[^"\\\r\n]*"))*(?:[ \t\n\r\x{0c}]*,)?)?[ \t\n\r\x{0c}]*\][\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*$')  -- a Python list
+      THEN item_read(REGEXP_EXTRACT(v, r'^[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\[[ \t\n\r\x{0c}]*(?:(?:"[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*"|\x{27}[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*\x{27}|null)[ \t\n\r\x{0c}]*,[ \t\n\r\x{0c}]*)*("(?:[^"\\]|\\.)*(?:[^"\\\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]|\\.)(?:[^"\\]|\\.)*"|\x{27}[^\x{27}\\\r\n]*[^\x{27}\\\t-\r\x{1c}-\x{1f}\x{85}\p{Z}][^\x{27}\\\r\n]*\x{27}|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)'))
     ELSE v
   END
 );
 
--- read_value returns a value as read, with section 1's fixes in order: unlisted, then the four steps above. Last,
--- NULLIF makes CHR(1) missing.
+-- read_value returns a value as read, with section 1's fixes in order: unlisted; then it removes control characters,
+-- zero-width characters and BOMs, and makes each run of tabs and line breaks one space; then it writes CHR(1) for a
+-- null token; then the two number steps. Last, NULLIF makes CHR(1) missing. No other value holds CHR(1) by then, as
+-- the controls are gone. null_regex is the regex that nayose.null_regex makes of [input] nulls, and it also matches a
+-- value of spaces alone. The parameter isn't named nulls, a word BigQuery reserves.
 CREATE OR REPLACE TEMP FUNCTION read_value(v STRING, numeric BOOL, null_regex STRING) RETURNS STRING AS (
-  NULLIF(whole_number(cut_short_marked(null_token_marked(without_controls(unlisted(v)), null_regex), numeric), numeric),
-         CHR(1))
+  NULLIF(whole_number(cut_short_marked(REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(unlisted(v),
+    r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\x{200b}-\x{200d}\x{2060}\x{feff}]', ''), r'[\t\r\n]+', ' '),
+    null_regex, CHR(1)), numeric), numeric), CHR(1))
 );
 
 
@@ -165,12 +146,6 @@ CREATE OR REPLACE TEMP FUNCTION winkler(jaro ANY TYPE, start ANY TYPE) AS (
   1 - (1 - jaro) * (1 - CAST(0.1 AS FLOAT64) * start)
 );
 
--- jaro_most returns the Jaro score of two strings of lengths a and b if `matches` of their characters match and none
--- is transposed: (matches/a + matches/b + 1)/3.
-CREATE OR REPLACE TEMP FUNCTION jaro_most(matches ANY TYPE, a ANY TYPE, b ANY TYPE) AS (
-  (matches * (1 / a + 1 / b) + 1) / 3
-);
-
 -- jaro_winkler_most returns an upper bound of two strings' Jaro–Winkler score, from their lengths and common start
 -- alone. Jaro is at most (2 + r)/3, with r the shorter length divided by the longer. Jaro reaches that bound if every
 -- character of the shorter string matches, in order.
@@ -183,30 +158,23 @@ CREATE OR REPLACE TEMP FUNCTION letter_count(x ANY TYPE) AS (
   BIT_COUNT(x.person_name__kana_fold_letters_lo) + BIT_COUNT(x.person_name__kana_fold_letters_hi)
 );
 
--- letters_shared returns how many distinct katakana both names hold: the 1s both names' letters masks share.
-CREATE OR REPLACE TEMP FUNCTION letters_shared(x ANY TYPE, y ANY TYPE) AS (
-  BIT_COUNT(x.person_name__kana_fold_letters_lo & y.person_name__kana_fold_letters_lo)
-  + BIT_COUNT(x.person_name__kana_fold_letters_hi & y.person_name__kana_fold_letters_hi)
-);
-
--- matches_most returns the most matches Jaro can find between two katakana names. Jaro's matches pair equal letters,
--- so a pair has no more matches than the letters both names hold, each counted as often as the name that holds it
--- fewer times. So the bound is the distinct letters both names hold, plus the smaller of the two names' repeats, and
--- no more than the shorter name's length. A name's repeats are its length less its distinct letters.
-CREATE OR REPLACE TEMP FUNCTION matches_most(x ANY TYPE, y ANY TYPE) AS (
-  LEAST(letters_shared(x, y) + LEAST(LENGTH(x.person_name__kana_fold_one_byte) - letter_count(x),
-                                     LENGTH(y.person_name__kana_fold_one_byte) - letter_count(y)),
-        LENGTH(x.person_name__kana_fold_one_byte), LENGTH(y.person_name__kana_fold_one_byte))
-);
-
--- name_jw_most returns an upper bound of two names' Jaro–Winkler score. If both names are katakana (both have one-byte
--- copies), the bound is the Jaro of matches_most's matches, which is tighter than jaro_winkler_most's, raised by the
--- common start. If either name isn't katakana, the bound is jaro_winkler_most's, from the lengths alone.
+-- name_jw_most returns an upper bound of two names' Jaro–Winkler score. If either name isn't katakana (has no one-byte
+-- copy), the bound is jaro_winkler_most's, from the lengths alone. If both are, it is tighter: the Jaro of the most
+-- matches m Jaro can find, raised by the common start. Two strings of lengths a and b, m of their characters matched
+-- and none transposed, have Jaro (m/a + m/b + 1)/3. Jaro's matches pair equal letters, so a pair has no more matches
+-- than the letters both names hold, each counted as often as the name that holds it fewer times. So m is the distinct
+-- letters both names hold (the 1s both names' letters masks share), plus the smaller of the two names' repeats, and no
+-- more than the shorter name's length. A name's repeats are its length less its distinct letters.
 CREATE OR REPLACE TEMP FUNCTION name_jw_most(x ANY TYPE, y ANY TYPE) AS (
   IF(x.person_name__kana_fold_one_byte IS NULL OR y.person_name__kana_fold_one_byte IS NULL,
      jaro_winkler_most(x.person_name__kana_fold, y.person_name__kana_fold),
-     winkler(jaro_most(matches_most(x, y), LENGTH(x.person_name__kana_fold_one_byte),
-                       LENGTH(y.person_name__kana_fold_one_byte)),
+     winkler((LEAST(BIT_COUNT(x.person_name__kana_fold_letters_lo & y.person_name__kana_fold_letters_lo)
+                    + BIT_COUNT(x.person_name__kana_fold_letters_hi & y.person_name__kana_fold_letters_hi)
+                    + LEAST(LENGTH(x.person_name__kana_fold_one_byte) - letter_count(x),
+                            LENGTH(y.person_name__kana_fold_one_byte) - letter_count(y)),
+                    LENGTH(x.person_name__kana_fold_one_byte), LENGTH(y.person_name__kana_fold_one_byte))
+              * (1 / LENGTH(x.person_name__kana_fold_one_byte) + 1 / LENGTH(y.person_name__kana_fold_one_byte))
+              + 1) / 3,
              common_start(x.person_name__kana_fold, y.person_name__kana_fold)))
 );
 
@@ -385,18 +353,3 @@ CREATE OR REPLACE TEMP FUNCTION near_phone(x ANY TYPE, y ANY TYPE) AS (
 
 -- pairs_of(n) returns the number of pairs that n records make, n(n − 1)/2.
 CREATE OR REPLACE TEMP FUNCTION pairs_of(n INT64) AS (DIV(n * (n - 1), 2));
-
--- padded writes each one-digit part of a value with a leading zero, where a separator or the end follows it:
--- 1990/1/2 becomes 1990/01/02. Twice, as one pass leaves a part whose separator before it the last match took.
-CREATE OR REPLACE TEMP FUNCTION padded(x STRING) AS (
-  REGEXP_REPLACE(REGEXP_REPLACE(x, r'([^0-9])([0-9])([^0-9]|$)', r'\10\2\3'), r'([^0-9])([0-9])([^0-9]|$)', r'\10\2\3')
-);
-
--- The address copy's steps (records.sql), on an address in NFKC form. numbers_dashed writes 丁目, 番 or 番地 after a
--- number as a dash, and drops 号 after a number. up_to_street_number keeps the address up to the first space after
--- the street number, which drops the building and room.
-CREATE OR REPLACE TEMP FUNCTION numbers_dashed(a STRING) AS (
-  REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(a, r'(\d+)丁目', r'\1-'), r'(\d+)番地?', r'\1-'), r'(\d+)号', r'\1')
-);
-
-CREATE OR REPLACE TEMP FUNCTION up_to_street_number(a STRING) AS (REGEXP_REPLACE(a, r'^(.*?[0-9][^ ]*) .*$', r'\1'));

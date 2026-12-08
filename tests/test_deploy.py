@@ -16,7 +16,7 @@ import sqlglot
 import nayose
 
 from nayose.engines import bigquery_literal
-from nayose.procedures import functions, in_dataset, procedures, stubs
+from nayose.procedures import ARGUMENTS, functions, in_dataset, procedures, stubs
 from test_sql import reserved
 
 DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
@@ -44,11 +44,11 @@ def test_each_job_is_a_procedure_of_its_stages_with_every_value_it_reads_declare
     out = procedures("p.run")
     made = {re.search(r"FUNCTION `p\.run`\.(\w+)\(", s)[1]: s for s in out if "CREATE OR REPLACE FUNCTION" in s}
     jobs = {re.search(r"PROCEDURE `p\.run`\.(\w+)\(", s)[1]: s for s in out if "CREATE OR REPLACE PROCEDURE" in s}
-    assert set(jobs) == {"build", "update", "decide", "match"} and {"read_value", "name_level", "points_of", "bound_of", "household"} <= set(made)
+    assert set(jobs) == {"build", "decide", "match"} and {"read_value", "name_level", "points_of", "bound_of", "household"} <= set(made)
     for job, sql in jobs.items():
         body = sql.split("BEGIN\n", 1)[1].rsplit(";\nEND", 1)[0]
         code = CODE.sub("", body)
-        declared = set(re.findall(r"DECLARE (v_\w+)", body)) | ({"v_threshold"} if job == "match" else set())
+        declared = set(re.findall(r"DECLARE (v_\w+)", body)) | {f"v_{k}" for k in ARGUMENTS.get(job, {})}
         assert set(re.findall(r"\bv_\w+", code)) <= declared, job  # every value a statement reads, declared
         assert not re.findall(r"(?<!@)@\w+", code) and "TEMP FUNCTION" not in code, job  # no query parameter, no function of its own
         for declare in (s for s in body.split(";\n") if s.startswith("DECLARE ")):
@@ -63,14 +63,15 @@ def test_each_job_is_a_procedure_of_its_stages_with_every_value_it_reads_declare
     assert {"records", "placeholders", "fit", "model", "scored", "gold", "set_aside"} <= dropped and "decisions" not in dropped
     views = re.findall(r"CREATE OR REPLACE VIEW [^;]*", jobs["build"])  # a view's tables named with their dataset: BigQuery reads no default there
     assert len(views) == 1 and all(re.search(r"\bFROM `p\.run`\.\w+", v) and not re.search(r"\bFROM (?!`p\.run`\.)\w+\b", v) for v in views), views
-    assert "DROP TABLE" not in jobs["update"] and "fit_model(" not in jobs["update"]  # an update scores with the build's model
+    update = re.sub(r"IF v_new_run THEN\n[\s\S]*?;\nEND IF", "", jobs["build"])  # build(FALSE): an update, the build's model
+    assert "DROP TABLE" not in update and "fit_model(" not in update and "TABLE `p.run`.method" not in update
     unchanged = in_dataset(nayose.UNCHANGED, "p.run").split("@fingerprint")[0]  # every job after a build refuses a run another method built
-    assert unchanged not in jobs["build"] and all(unchanged in jobs[j] for j in ("update", "decide", "match"))
+    assert f"ELSE\n{unchanged}" in jobs["build"] and all(unchanged in jobs[j] for j in ("decide", "match"))
     assert all(") OPTIONS (strict_mode = FALSE)\nBEGIN" in sql for sql in jobs.values())  # made before any table it reads
     assert not [j for j, sql in jobs.items() if re.search(r"\bLIMIT (?!\d)", CODE.sub("", sql))]  # a number: no variable there
     assert f"LIMIT {nayose.config()['fit']['fit_records']})" in jobs["build"]
-    for job in ("build", "update"):  # given no decisions: decide.sql's statements that read given aren't there at all
-        assert "given" not in re.findall(r"\bFROM\s+(?:`p\.run`\.)?(\w+)", CODE.sub("", jobs[job])) and "given_text" not in jobs[job]
+    # given no decisions: decide.sql's statements that read given aren't there at all
+    assert "given" not in re.findall(r"\bFROM\s+(?:`p\.run`\.)?(\w+)", CODE.sub("", jobs["build"])) and "given_text" not in jobs["build"]
     assert "FROM `p.run`.given)" in jobs["decide"] and "IF v_given" not in jobs["decide"]  # the decide job: always
     assert not [j for j, sql in jobs.items() if re.search(r"^IF [^\n]*\bv_(lookup|given)\b", sql, re.M)]  # known: folded
 
@@ -81,7 +82,7 @@ def test_a_procedure_names_every_table_with_its_dataset_but_the_job_s_temporary_
     for job, stages in JOBS.items():
         body = job_statements(job, stages, "p.run", None)[0]
         temp = {t for sql in body for t in made.findall(" ".join(CODE.sub(" ", sql).split()))}
-        assert "block_size" in temp or job not in ("build", "update"), job  # made by CREATE TEMP TABLE IF NOT EXISTS
+        assert "block_size" in temp or job != "build", job  # made by CREATE TEMP TABLE IF NOT EXISTS
         asked = [f"SELECT {c}" for x in body for c in re.findall(r"^SET v_\w+ = \((.*)\);\n", x)]  # queried_once's
         body = [re.sub(r"^SET v_\w+ = \(.*\);\n", "", x) for x in body]
         for sql in body + asked + [f"SELECT {guard}" for guard in re.findall(r"^IF ([\s\S]*?) THEN\n", "\n".join(body), re.M)]:
@@ -217,10 +218,10 @@ def test_the_deploy_makes_stubs_then_the_functions_and_the_name_model_then_the_p
     client = Recorded()
     assert script("deploy").main(["p.run"], client=client, bigquery=MODULE) == 0
     made = [s for s in client.sent if s.startswith("CREATE OR REPLACE")]
-    assert made[:4] == stubs("p.run") and all("ERROR('deploy: " in s for s in made[:4])  # a deploy stopped: jobs refuse
-    assert made[4].startswith("CREATE OR REPLACE FUNCTION `p.run`.cl_") and made[-1].startswith("CREATE OR REPLACE PROCEDURE `p.run`.match(")
+    assert made[:3] == stubs("p.run") and all("ERROR('deploy: " in s for s in made[:3])  # a deploy stopped: jobs refuse
+    assert made[3].startswith("CREATE OR REPLACE FUNCTION `p.run`.cl_") and made[-1].startswith("CREATE OR REPLACE PROCEDURE `p.run`.match(")
     table, rows, before = client.loaded[0]
-    first_procedure = next(i for i, s in enumerate(client.sent) if s.startswith("CREATE OR REPLACE PROCEDURE `p.run`.build() OPTIONS"))
+    first_procedure = next(i for i, s in enumerate(client.sent) if s.startswith("CREATE OR REPLACE PROCEDURE `p.run`.build(v_new_run BOOL) OPTIONS"))
     assert table == "p.run.name_weights" and rows > 1000  # after the stubs and the functions, before any job's procedure
     assert len(stubs("p.run")) + len(functions("p.run")) <= before <= first_procedure
     for stub, real in zip(stubs("p.run"), [s for s in made if s.startswith("CREATE OR REPLACE PROCEDURE") and " OPTIONS" in s]):
@@ -232,7 +233,9 @@ def test_a_job_loads_its_input_into_the_dataset_and_calls_its_procedure(monkeypa
     monkeypatch.setattr(run.nayose, "report_text", lambda engine, steps, job: f"report of a {job}")
     client = Recorded()
     assert run.main(["p.run", "build", "gs://b/in/records.parquet"], client=client, bigquery=MODULE) == 0
-    assert client.loaded == [("p.run.input", ["gs://b/in/records.parquet"])] and "CALL `p.run`.build()" in client.sent
+    assert client.loaded == [("p.run.input", ["gs://b/in/records.parquet"])] and "CALL `p.run`.build(TRUE)" in client.sent
+    assert run.main(["p.run", "update", "gs://b/in/batch.parquet"], client=client, bigquery=MODULE) == 0
+    assert "CALL `p.run`.build(FALSE)" in client.sent  # an update: the build's procedure, no new run
     client = Recorded()
     assert run.main(["p.run", "match", "8"], client=client, bigquery=MODULE) == 0 and "CALL `p.run`.match(8.0)" in client.sent
     client = Recorded()
@@ -382,14 +385,14 @@ def test_a_job_on_bigquery_is_all_or_nothing_and_says_how_each_way_it_ends(monke
     assert ends(matching, ["p.run", "match", "8"])[0] == 0 and matching.tables["matched"] == 2
     assert set(re.findall(r"CLONE `p\.run`\.(\w+)", "\n".join(matching.sent))) == {"matched"}  # its one table
     older = Tables({"records": 1, "rule_pairs": 1}, {"rule_pairs": 2}, fail=["procedure"],  # prod's procedure, deployed
-                   deployed={"update": "\nBEGIN\nINSERT INTO `p.run`.rule_pairs SELECT 1;\nEND"})  # before this code
+                   deployed={"build": "\nBEGIN\nINSERT INTO `p.run`.rule_pairs SELECT 1;\nEND"})  # before this code
     assert ends(older, ["p.run", "update", "gs://b/y.parquet"])[0] == 1 and older.tables["rule_pairs"] == 1  # put back
     assert ends(done)[0] == 0 and done.tables == after  # and the next job runs as well
     from_table = Tables({**before, "input": "an earlier job's"}, made)  # no file: the mapping reads the team's table
     code, said = ends(from_table, ["p.run", "build"])
     assert code == 0 and not from_table.loaded and from_table.tables["records"] == 2
     dropped, called = (next(i for i, s in enumerate(from_table.sent) if s.startswith(x))
-                       for x in ("DROP TABLE IF EXISTS `p.run`.input", "CALL `p.run`.build()"))
+                       for x in ("DROP TABLE IF EXISTS `p.run`.input", "CALL `p.run`.build(TRUE)"))
     assert dropped < called  # an old batch is never read as this one
     no_input = Tables(before, made, fail=["no input"])  # no file, and a mapping that reads input
     code, said = ends(no_input, ["p.run", "update"])
@@ -486,7 +489,7 @@ def test_a_job_on_bigquery_is_all_or_nothing_and_says_how_each_way_it_ends(monke
 
     died = Tables(before, made)  # a job whose process died, its procedure run: the next job refuses; undo waits for it, then undoes
     assert run.begin(run.BigQuery("p.run", client=died, bigquery=MODULE), "p.run", "build") is not None
-    died.query("CALL `p.run`.build()", job_retry=None)
+    died.query("CALL `p.run`.build(TRUE)", job_retry=None)
     died.running, died.tables["name_weights"] = {"s1"}, 2  # its procedure still running; a deploy since, with a new name model
     assert ends(died, ["p.run", "match", "8"])[0] == 75 and not [s for s in died.sent if s.startswith("CALL `p.run`.match")]
     assert ends(died, ["p.run", "undo"])[0] == 75 and died.tables["records"] == 2

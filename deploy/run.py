@@ -66,7 +66,8 @@ import nayose
 from nayose.engines import BigQuery, bigquery_literal
 from nayose.procedures import JOBS as PROCEDURES, UNFINISHED
 
-JOBS = tuple(PROCEDURES)  # the jobs with a procedure: build, update, decide, match
+JOBS = (*PROCEDURES, "update")  # the jobs that call a procedure: build, decide, match, and update
+PROCEDURE = {"update": "build"}  # an update calls the build's procedure, with new_run FALSE
 MARK, BEFORE = "job_running", "before__"  # the running job's table, and the prefix of its clones
 DEPLOYED = ("name_weights",)  # the deploy's tables, no job's: an undo never brings back one a deploy has since replaced
 # One of the SQL's own refusals (ERROR), as BigQuery says it: each names what it refuses first, given or config.toml,
@@ -155,7 +156,7 @@ def written(engine: BigQuery, dataset: str, job: str) -> set[str] | None:
     """Return the run's tables the job's procedure writes, as the dataset holds it; None where it holds none, or
     only a stub (a deploy under way, which may make the real procedure before this job calls it)."""
     found = engine.rows(f"SELECT routine_definition FROM `{dataset}`.INFORMATION_SCHEMA.ROUTINES "
-                        "WHERE routine_name = @job", {"job": job})
+                        "WHERE routine_name = @job", {"job": PROCEDURE.get(job, job)})
     if not found or UNFINISHED in found[0][0]:
         return None
     return set(re.findall(WRITES.format(dataset=re.escape(dataset)), found[0][0], re.I))
@@ -373,7 +374,8 @@ def call_procedure(engine: BigQuery, dataset: str, job: str, given: list[str]) -
         engine.run(f"DROP TABLE IF EXISTS `{dataset}`.input")
     if job == "decide":
         engine.read_parquet("given", given, ["id_l", "id_r", "decision", "why"])  # one a file lacks: refused, exit 2
-    engine.run(f"CALL `{dataset}`.{job}({float(given[0])!r})" if job == "match" else f"CALL `{dataset}`.{job}()")
+    argument = f"{float(given[0])!r}" if job == "match" else {"build": "TRUE", "update": "FALSE"}.get(job, "")
+    engine.run(f"CALL `{dataset}`.{PROCEDURE.get(job, job)}({argument})")
 
 
 if __name__ == "__main__":
