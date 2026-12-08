@@ -336,8 +336,9 @@ KINDS = ("same", "same once folded", "missing, one", "missing, both", "1 replace
          "1 replaced, end", "1 added or dropped, start", "1 added or dropped, middle", "1 added or dropped, end",
          "2 neighbours swapped", "same letters, reordered", "one inside the other", "2 edits", "3 or more edits")
 WIDE = ("postal_code", "phone", "address_code", "birth_date")  # MISSED's probe: each field alone, wider than any key
-READ = 20_000  # DIFFERENCES reads this many matches, by hash: enough for each kind's share
-AT_LEAST = 20  # a shape or a confusion is shown only if this many values have it, so none can point to a record
+READ = 20_000  # shortcut: DIFFERENCES reads this many matches, by hash; raise it if a kind's share is too rough
+AT_LEAST = 20  # shortcut: a shape or a confusion shown needs this many values, so none points to a record; never lower
+SHOWN = 12  # shortcut: the most sets, patterns and confusions a section lists; raise it if the rest matter
 CHARACTER_KINDS = (("0", "9", "D"), ("０", "９", "Ｄ"), ("ァ", "ヺ", "K"), ("ｦ", "ﾝ", "ｋ"), ("ぁ", "ゖ", "H"),
                    ("一", "鿿", "C"), ("㐀", "䶿", "C"), ("々", "々", "C"), ("A", "Z", "A"), ("a", "z", "A"),
                    ("Ａ", "Ｚ", "Ａ"), ("ａ", "ｚ", "Ａ"), (" ", " ", "_"), ("　", "　", "＿"))
@@ -361,7 +362,7 @@ def report_filled(engine: Engine) -> list[str]:
     fill every field it reads."""
     flags = ", ".join(f"{column} IS NOT NULL AS {k}" for k, (column, _) in KEYED.items())
     sets = engine.con.execute(f"SELECT {flags}, COUNT(*) AS n FROM records GROUP BY ALL ORDER BY n DESC").df()
-    shown, total = sets.head(12), max(int(sets["n"].sum()), 1)
+    shown, total = sets.head(SHOWN), max(int(sets["n"].sum()), 1)
     rows = [dict(records=number(r["n"]), share=percent(r["n"] / total), **{k: "x" if r[k] else "" for k in KEYED})
             for _, r in shown.iterrows()]
     rest = len(sets) - len(shown)
@@ -370,7 +371,7 @@ def report_filled(engine: Engine) -> list[str]:
             *more, ""]
 
 
-@functools.cache
+@functools.cache  # bounded: one entry a distinct character read
 def character_kind(ch: str) -> str:
     """Return a character's kind: D a digit, K katakana, H hiragana, C kanji, A a Latin letter, _ a space (in full
     width: Ｄ, Ａ, ＿; ｋ half-width katakana); any other character itself."""
@@ -390,7 +391,7 @@ def report_shapes(engine: Engine, sample: int) -> list[str]:
     for column in frame.columns:
         values = [v for v in frame[column].dropna() if v.strip(BLANK)]
         shapes = collections.Counter(map(shape, values))
-        top = [f"{s} {n / len(values):.0%}" for s, n in shapes.most_common(4) if n >= AT_LEAST]
+        top = [f"{s} {n / len(values):.0%}" for s, n in shapes.most_common(4) if n >= AT_LEAST]  # shortcut: 4 a column
         rows.append(dict(column=column, filled=percent(len(values) / max(len(frame), 1)), shapes=number(len(shapes)),
                          commonest=" · ".join(top)))
     return [f"SHAPES  (each input column's commonest shapes, on its first {sample:,} rows: D a digit, K katakana, "
@@ -471,13 +472,13 @@ def report_missed(engine: Engine, sample: int, points: float) -> list[str]:
                          "GROUP BY wide ORDER BY pairs DESC, wide").df()
     engine.run(nayose.statement_making("report", "report_patterns").replace("report_patterns", "missed_patterns")
                .replace("batch_scored", "(SELECT * FROM missed_pairs WHERE NOT keyed)"),
-               {"floor": points, "patterns_shown": 20})
+               {"floor": points, "patterns_shown": SHOWN})
     return [f"MISSED  ({sample:,} records by hash, each paired with every record sharing its {', '.join(WIDE)}: "
             f"the matches among them)",
             f"  {found:,} matches; the run listed {found - keyed - lost:,}; a key holds {keyed:,} but its block was "
             f"gated; no key or rule: {lost:,}",
             "  no key or rule, by the probe's key that found them:", *text_table(by_key),
-            "  no key or rule, by their levels:", *report_patterns(engine, points, 20, "missed_patterns")[1:]]
+            "  no key or rule, by their levels:", *report_patterns(engine, points, SHOWN, "missed_patterns")[1:]]
 
 
 def difference(a, b, x, y) -> tuple[str, tuple[str, str] | None]:
@@ -529,7 +530,7 @@ def report_differences(engine: Engine) -> list[list[str]]:
                                    for k in KEYED}) for kind in KINDS if any(kinds[among, k, kind] for k in KEYED)]
         lines += [f"  {among} ({n:,} pairs)", *text_table(pd.DataFrame(rows))]
     top = [dict(field=k, one=one, other=other, times=number(n))
-           for (k, one, other), n in confused.most_common(20) if n >= AT_LEAST]
+           for (k, one, other), n in confused.most_common(SHOWN) if n >= AT_LEAST]
     return [[*lines, ""], [f"CONFUSED  (the characters that replace each other in a one-character difference above, "
                            f"as the keys read them: {AT_LEAST}+ times)", *text_table(pd.DataFrame(top)), ""]]
 
