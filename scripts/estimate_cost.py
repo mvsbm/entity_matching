@@ -5,7 +5,8 @@ decide (its entities); and a match run at keep_from.
 
 On-demand bills bytes: of every column a statement reads, the whole table (a WHERE or LIMIT cuts nothing), at least
 10 MB a table, and an UPDATE all of its table's columns too. DuckDB's plan names each scan's table and columns; their
-BigQuery sizes (a string 2 bytes + its UTF-8, a number 8, a boolean 1, NULL nothing) are summed here.
+BigQuery sizes (a string 2 bytes + its UTF-8, a list its items', a number 8, a boolean 1, NULL nothing) are summed
+here. The input, read in place on DuckDB (a view over its files), is billed as the table BigQuery reads.
 Capacity bills slot time: the work, here the rows every step of the plan produced, and the cl_* comparison calls
 (JavaScript in BigQuery, the costliest per row), counted exactly.
 With two or more files, each statement's cost ≈ a·N^b (b from the two largest files), summed at 1B records.
@@ -22,7 +23,8 @@ from nayose.engines import BUILT_IN, FUNCTIONS, DuckDB, compare
 
 MB, TIB = 1e6, 2 ** 40
 PRICE_PER_TIB = 6.25  # on-demand list price, US multi-region (cloud.google.com/bigquery/pricing): check the region's
-SIZE = {"VARCHAR": "COALESCE(SUM(strlen({c}) + 2), 0)", "BOOLEAN": "COUNT({c})"}  # strlen: bytes; else 8 bytes a filled value
+SIZE = {"VARCHAR": "COALESCE(SUM(strlen({c}) + 2), 0)", "BOOLEAN": "COUNT({c})",  # strlen: bytes; a list: its items'
+        "VARCHAR[]": "COALESCE(SUM(list_sum(list_transform({c}, lambda x: strlen(x) + 2))), 0)"}  # else 8 a value
 
 
 def measured(engine: DuckDB) -> list[dict]:
@@ -63,9 +65,11 @@ def cost(engine: DuckDB, sql: str, plan: dict, calls: int) -> dict:
 
     def walk(op: dict) -> None:
         info = op.get("extra_info") or {}
-        if op.get("type") == "TABLE_SCAN" and "Table" in info:
+        if op.get("type") == "TABLE_SCAN" and ("Table" in info or info.get("Function") == "READ_PARQUET"):
             words = (text(info.get("Projections")) + " " + text(info.get("Filters"))).replace("(", " ").replace(")", " ").replace(",", " ")
-            scans[info["Table"].split(".")[-1].strip('"')] |= set(w.strip('"') for w in words.split())
+            # a Parquet scan is the input's: a view over its files here, a table on BigQuery (build reads no other)
+            table = info["Table"].split(".")[-1].strip('"') if "Table" in info else "input"
+            scans[table] |= set(w.strip('"') for w in words.split())
         for child in op.get("children", []):
             walk(child)
     for op in plan.get("operator", []):
@@ -83,6 +87,7 @@ def cost(engine: DuckDB, sql: str, plan: dict, calls: int) -> dict:
 
 def build(path: Path) -> dict[str, list[dict]]:  # stage → its statements' costs
     engine = DuckDB()
+    engine.name = "bigquery"  # the statements BigQuery runs: DuckDB's own (input_head, spent tables dropped) aside
     got = measured(engine)
     nayose.records(engine, [path])
     stages = {"records": list(got)}

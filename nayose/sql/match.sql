@@ -22,15 +22,26 @@
 -- a phone, and they differ in their given name (two edits or more), in the last three characters of their name's
 -- reading (three edits or more) or in their birth date (two edits or more). A difference counts only if both sides
 -- are filled. household is a label only, and it changes no score.
+-- Each test has its own CASE branch, as functions.sql's gamma_birth does, so the edit distance (JavaScript on
+-- BigQuery) is computed only where the shared fields, the equalities and may_be_one_edit leave the answer open.
+-- two_edits_apart is TRUE if a and b are both filled and two edits apart or more.
+CREATE OR REPLACE TEMP FUNCTION two_edits_apart(a STRING, b STRING) AS (
+  CASE WHEN a IS NULL OR b IS NULL OR a = b THEN FALSE
+       WHEN NOT may_be_one_edit(a, b) THEN TRUE
+       ELSE cl_damerau_levenshtein_cut(a, b, 1) > 1 END
+);
+
 CREATE OR REPLACE TEMP FUNCTION household(x ANY TYPE, y ANY TYPE) AS (
-  COALESCE(x.address_code = y.address_code OR x.address__address = y.address__address OR x.phone = y.phone, FALSE)
-  AND ((x.given_name__kana_fold IS NOT NULL AND y.given_name__kana_fold IS NOT NULL
-        AND cl_damerau_levenshtein_cut(x.given_name__kana_fold, y.given_name__kana_fold, 1) > 1)
-    OR (x.person_name__kana_fold_long_vowel_last3 IS NOT NULL AND y.person_name__kana_fold_long_vowel_last3 IS NOT NULL
-        AND cl_damerau_levenshtein_cut(x.person_name__kana_fold_long_vowel_last3,
-                                       y.person_name__kana_fold_long_vowel_last3, 2) > 2)
-    OR (x.birth_date IS NOT NULL AND y.birth_date IS NOT NULL
-        AND cl_damerau_levenshtein_cut(x.birth_date, y.birth_date, 1) > 1))
+  CASE
+    WHEN NOT COALESCE(x.address_code = y.address_code OR x.address__address = y.address__address
+                      OR x.phone = y.phone, FALSE) THEN FALSE
+    WHEN two_edits_apart(x.given_name__kana_fold, y.given_name__kana_fold) THEN TRUE
+    WHEN two_edits_apart(x.birth_date, y.birth_date) THEN TRUE
+    WHEN x.person_name__kana_fold_long_vowel_last3 IS NULL OR y.person_name__kana_fold_long_vowel_last3 IS NULL
+         OR x.person_name__kana_fold_long_vowel_last3 = y.person_name__kana_fold_long_vowel_last3 THEN FALSE
+    ELSE cl_damerau_levenshtein_cut(x.person_name__kana_fold_long_vowel_last3,
+                                    y.person_name__kana_fold_long_vowel_last3, 2) > 2
+  END
 );
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.

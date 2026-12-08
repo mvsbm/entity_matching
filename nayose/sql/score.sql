@@ -242,6 +242,10 @@ WHERE (t.held > 1 OR @lookup)  -- records holds two of the block's records or mo
   -- keeps a block of one only for the record it looks up.
   AND (COALESCE(u.n, t.held) > 1 OR t.id IN (SELECT id FROM batch_records));
 
+-- big_blocks holds key_blocks' rows of the blocks of @oversized records or more, which only the gate (section 4) and
+-- the candidates read. They read them here, since BigQuery bills a scan of key_blocks whole whatever its WHERE keeps.
+CREATE OR REPLACE TEMP TABLE big_blocks AS SELECT * FROM key_blocks WHERE n >= @oversized;
+
 -- listed holds every pair that touches the batch and shares a block of fewer than @oversized records. mask has one
 -- bit set for each generator whose keys list the pair.
 CREATE OR REPLACE TEMP TABLE listed AS
@@ -387,7 +391,7 @@ WITH ranked AS (  -- nth_in_block is a record's place in its block by hash, and 
   SELECT g, key, id, in_batch,
          ROW_NUMBER() OVER (PARTITION BY g, key ORDER BY er_hash(id)) AS nth_in_block,
          IF(in_batch, ROW_NUMBER() OVER (PARTITION BY g, key, in_batch ORDER BY er_hash(id)), NULL) AS nth_in_batch
-  FROM key_blocks WHERE n >= @oversized
+  FROM big_blocks
 )
 SELECT DISTINCT a.g, a.key, LEAST(a.id, b.id) AS l, GREATEST(a.id, b.id) AS r
 FROM ranked AS a JOIN ranked AS b ON a.g = b.g AND a.key = b.key AND a.id <> b.id
@@ -417,7 +421,7 @@ SELECT z.g, z.key, z.n AS records, pairs_of(z.n) AS pairs,
        COALESCE(s.sampled, 0) AS sampled, s.best, COALESCE(s.hits, 0) AS hits,
        CASE WHEN COALESCE(s.hits, 0) > 0 THEN 'listed' WHEN COALESCE(s.sampled, 0) = 0 THEN 'skipped: other keys list its sampled pairs'
             ELSE 'skipped: no sampled pair reaches the floor' END AS verdict
-FROM (SELECT DISTINCT g, key, n FROM key_blocks WHERE n >= @oversized) AS z
+FROM (SELECT DISTINCT g, key, n FROM big_blocks) AS z
 LEFT JOIN stats AS s ON s.g = z.g AND s.key = z.key;
 
 
@@ -428,8 +432,8 @@ WITH listed_or_gated AS (
   SELECT l, r, mask FROM listed
   UNION ALL
   SELECT LEAST(a.id, b.id), GREATEST(a.id, b.id), 1 << a.g
-  FROM key_blocks AS a
-  JOIN key_blocks AS b ON a.g = b.g AND a.key = b.key AND a.id <> b.id AND (NOT b.in_batch OR a.id < b.id)
+  FROM big_blocks AS a  -- a gated block is a big one
+  JOIN big_blocks AS b ON a.g = b.g AND a.key = b.key AND a.id <> b.id AND (NOT b.in_batch OR a.id < b.id)
   JOIN gated AS z ON z.g = a.g AND z.key = a.key
   WHERE a.in_batch AND z.verdict = 'listed'
 ),

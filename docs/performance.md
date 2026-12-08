@@ -54,6 +54,9 @@ x(10⁹)   = x₂ · (10⁹ / n₂)^b, per statement, summed per stage  b = ln(x
 - **Bytes billed:** each scan's table and columns (its projections and filters) come from DuckDB's plan. A `WHERE` or a `LIMIT` cuts nothing, as on BigQuery, and an `UPDATE` bills every column of its table.
 - **Slot work:** BigQuery's slot time is not measured here. Rows and calls stand in for it, reported apart: each call is a JavaScript call on BigQuery, the costliest work per row. `cl_levenshtein` is BigQuery's own `EDIT_DISTANCE`, so it isn't counted.
 - **Too low where:** a scan that DuckDB proves empty from its statistics is never planned, so it isn't counted; BigQuery would bill it at least 10 MB. DuckDB's plans are not BigQuery's.
+- **The input:** on DuckDB it is a view over its Parquet files, read in place. Each scan of it is billed as BigQuery
+  bills its table: the columns read, a list its items' bytes. The statements only DuckDB runs (the input's sample kept
+  for report.txt, the spent tables dropped) aren't counted.
 
 ## A build at a million records
 
@@ -75,6 +78,13 @@ dollars(match) =    199 × 10⁶ B / 2⁴⁰ × $6.25 = 0.0002 TiB × $6.25 ≈ 
 
 These use the US list price; the region's price differs (`asia-northeast1` is the Terraform default). Score bills over half of the build's bytes. For each stage, the estimator lists the five costliest statements, by their shares of bytes, rows and calls together.
 
+- **On a file shaped as the real one** (1,270,000 records, 184 columns, 174 of them lists: 2.0 GB as BigQuery counts
+  bytes), a build and a match at `keep_from` bill 13.8 GB: records 4.7 GB, fit 0.9 GB, score 7.8 GB, decide 0.04 GB,
+  match 0.28 GB. Score makes 0.55M JavaScript calls, fit 0.32M and match 1,107. Records reads the input whole twice,
+  4.0 GB of its 4.7: once to hash every row (`input_rows`, the rows given twice), once to keep the rows set aside
+  whole (`set_aside`). Two changes took the total from 15.2 GB: the gate and the candidates read the oversized blocks
+  from a table of their own (score 9.2 → 7.8 GB), and match's household label tests equalities and lengths before an
+  edit distance (match's JavaScript calls 981,855 → 1,107). Every table is as it was.
 - **At 1B records** (each statement's a·N^b, b from 200k and 1M): records 1.2 TiB, fit 0.3 TiB, decide and match under 0.1 TiB. Score's projection, 5,487 TiB, is no estimate: a phone generator's blocks grow with the square of the file only until the gate caps them at 64 records, which no power law fitted between 200k and 1M sees.
 - **On BigQuery itself:** see the next section.
 
@@ -167,7 +177,8 @@ Every speed-up keeps every table the same: `tests/test_parity.py` holds each job
 - **Oversized blocks checked first:** a block of `oversized` (64) records or more is listed only if a sample of its pairs holds one at `search_floor` or more. A rule leaves out a value held that often.
 - **Placeholders read as missing,** so a dummy phone's block never forms.
 - **A bound before the comparisons:** a pair is compared in full only if the most points its equalities allow reach `keep_from`; every rule pair is compared whatever its bound.
-- **Cheap tests before a comparison call:** an edit distance is never less than the two lengths' difference, nor less than the distance between the values' `one_byte_hash` copies. A Jaro–Winkler is never more than the lengths and the common start allow (`jaro_winkler_most`), nor, for two katakana names, more than the letters both hold allow (`name_jw_most`, from each record's letter bits). Those are tested first, so many pairs never reach the JavaScript (or, on DuckDB, rapidfuzz).
+- **Cheap tests before a comparison call:** an edit distance is never less than the two lengths' difference, nor less than the distance between the values' `one_byte_hash` copies. A Jaro–Winkler is never more than the lengths and the common start allow (`jaro_winkler_most`), nor, for two katakana names, more than the letters both hold allow (`name_jw_most`, from each record's letter bits). Those are tested first, so many pairs never reach the JavaScript (or, on DuckDB, rapidfuzz). match.sql's household label tests equality and `may_be_one_edit` before its edit distances, as `gamma_birth` does.
+- **The oversized blocks in a table of their own:** the gate and the candidates read `big_blocks`, the rows of the blocks of `oversized` records or more, not `key_blocks`, which BigQuery bills whole whatever a `WHERE` keeps.
 - **On DuckDB, its own functions** where both strings are one byte per character, and a comparison told its threshold stops once the answer is known (`cl_*_cut`). BigQuery computes it in full.
 - **A row a function reads comes from a narrow table:** `compared`, or a match's own columns. BigQuery may bill a row passed whole as every column of its table (`records` has 35), so `tests/test_sql.py` refuses a row of `records` passed to a function.
 - **An update touches its batch:** only the pairs touching it are scored, with the model the build left (the fit doesn't run), and a batch that brings no new placeholder reads no record to make again: a 1% update at 1M bills about 3,460 MB, makes 35,584 comparison calls and takes 3.4 s on DuckDB. A statement an update needn't run says so (`-- when:`), and isn't run, since BigQuery bills a statement's scans whatever it returns.

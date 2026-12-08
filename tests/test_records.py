@@ -225,7 +225,8 @@ def test_a_company_placeholder_leaves_a_person_s_name_and_an_empty_value_or_one_
     births = dict(engine.rows("SELECT id, birth_date FROM records WHERE id >= '00901' AND id <= '00906'"))
     assert births == {"00901": "19900102", "00902": "19900102", "00903": "19900102", "00904": "19900102",
                       "00905": "19900112", "00906": "19901102"}
-    engine.run(nayose.statements((nayose.SQL / "match.sql").read_text(encoding="utf-8"))[0])  # household
+    for sql in nayose.statements((nayose.SQL / "match.sql").read_text(encoding="utf-8"))[:2]:  # household, its test
+        engine.run(sql)
     pair = "FROM records AS x, records AS y WHERE x.id = '00901' AND y.id = '00902'"
     assert engine.rows(f"SELECT gamma_company(x, y), gamma_address(x, y), gamma_birth(x, y), household(x, y) {pair}") == [
         (-1, -1, 2, False)]  # nothing to compare is missing, not a disagreement; household is never empty
