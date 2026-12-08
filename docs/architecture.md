@@ -132,7 +132,7 @@ flowchart TB
   score["score.sql: rules, the generators' candidates, the gate on big blocks,<br/>the bound, the scores of the pairs touching the batch<br/>O(Δ·b + C·K·L²) + O(N·L)"]
   decide["decide.sql + entities_of (entities.py): decisions stored,<br/>entities by connected components<br/>O(D + N)"]
   report["report.sql: the run's numbers, no record's value<br/>O(N·F + C)"]
-  match["match.sql (the match job): the pairs at a threshold,<br/>less those people said differ<br/>O(C + P·F)"]
+  match["match.sql (the match job): the pairs at a threshold,<br/>less those people said differ or joined<br/>O(C + P·F)"]
   t_records[("records · set_aside · placeholders")]
   t_fit[("compared · model · fit")]
   t_score[("rule_keys · every_key (the key index)<br/>cands · scored")]
@@ -275,7 +275,9 @@ An update costs `O(Δ·(L + b) + C_Δ·K·L²)`, plus `O(N)` scans of the run's 
 ## 6 · Decisions
 
 Nothing merges by itself. The **match job** (`match.sql`, `O(C + P·F)`) lists the pairs at `@threshold` points or more,
-less those whose latest decision is `no_match`. The list is one table for people, highest points first. Each row has
+less those whose latest decision is `no_match` and those whose records are one entity already (`gold`): deciding such
+a pair again would change no entity, so each round lists only the pairs still open. The list is one table for people,
+highest points first. Each row has
 an empty `decision` and an empty `why`, both records' fields side by side, each comparison's level and bits, the
 rule that joins the pair, the generators whose keys listed it, and whether it may be two people of one household. A
 threshold below `keep_from` is refused, because the run keeps no pair below it.
@@ -285,8 +287,9 @@ The **decide job** (`decide.sql`, `O(D + N)`) reads that table back once it is f
 `no_match`, a pair decided both ways, and an ID that names no record. It stores each decision that changes its pair's
 standing and flags each pair's latest. It then makes the entities again: connected components over the pairs whose
 latest decision is `match` (`entities_of`), each entity named by its smallest ID. A–B and B–C make one entity even if
-no one decided A–C. A later `no_match` parts what only that pair joined. A record that no decision joins is an
-entity of its own.
+no one decided A–C. A later `no_match` parts what only that pair joined: the match table no longer lists a pair of
+one entity, so that `no_match` is given in a file of its own, for the pair `decisions` holds as its latest `match`. A
+record that no decision joins is an entity of its own.
 
 ## 7 · Lookups
 

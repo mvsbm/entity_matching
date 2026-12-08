@@ -83,7 +83,7 @@ A decision is stored (`decisions`: `id_l`, `id_r`, `decision`, `why`, `round`, `
 
 ## The match table
 
-`python -m nayose match --threshold T` writes `matched/points-T.parquet`; on BigQuery it is the table `matched`. It holds the pairs at T points or more, minus those whose latest decision is `no_match`, highest first:
+`python -m nayose match --threshold T` writes `matched/points-T.parquet`; on BigQuery it is the table `matched`. It holds the pairs at T points or more, minus those whose latest decision is `no_match` and those whose two records are one entity already (`gold`), highest first:
 
 - `decision`, empty, for people to fill in, and `why`, empty, for a reason if they like;
 - `id_l` and `id_r`; `points`, `match_probability`, `rule` (a rule's name, if one joins the pair), `named` (a name was compared), `household` (it may be two people of one household: a label only), `generators` (the generators whose keys listed it);

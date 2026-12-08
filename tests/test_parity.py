@@ -59,7 +59,7 @@ def got(tmp_path_factory, population) -> dict:
         d.to_parquet(tmp / f"d{i}.parquet", index=False)
         nayose.decide(engine, [tmp / f"d{i}.parquet"])
         out[f"decide{i}.gold"] = digest(engine.frame(TABLES["gold"]))
-    nayose.match(engine, 6.0)
+    nayose.match(engine, 2.0)  # lower: every pair at 6 is decided now, and a match lists no decided pair
     out["match_again"] = digest(engine.frame("SELECT * FROM matched"))
     for name, ask in (("kin", dict(values={"FULL_NAME_KANA": "ヤマダ ハナコ", "POST_CD": "1500001"})), ("crowd", dict(record="8000000000"))):
         out[f"lookup.{name}"] = hashlib.sha256(json.dumps(nayose.lookup(engine, **ask), ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]  # an oversized block the gate lists

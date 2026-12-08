@@ -1441,7 +1441,10 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.could_reach(bound ANY TYPE, flo
 );
 
 -- The match job. It makes one table of pairs for people to decide on, with the highest points first. The table holds
--- every pair the run scored at @threshold points or more, except the pairs whose latest decision is no_match.
+-- every pair the run scored at @threshold points or more, except the pairs whose latest decision is no_match and the
+-- pairs whose two records are one entity already (gold): people's match decisions joined them, directly or through
+-- other records, so deciding such a pair again changes no entity. To part records an entity joined, give the decide
+-- job no_match for the pair whose match joined them (decisions).
 -- Each row holds:
 --   an empty decision, for people to fill in with match or no_match, and an empty why, for a reason if they like;
 --   the pair, its points and its probability;
@@ -1451,7 +1454,7 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.could_reach(bound ANY TYPE, flo
 -- People give the filled table back to the decide job (decide.sql).
 -- O(C) to scan scored, plus O(P·F) to join the P pairs kept to their records' F fields.
 --
--- Reads: scored (score.sql), records, model (each level's label and bits), decisions (decide.sql).
+-- Reads: scored (score.sql), records, model (each level's label and bits), decisions and gold (decide.sql).
 -- Values: @threshold, in points. The job refuses a threshold below [score] keep_from, because the run keeps no pair
 -- below that.
 -- Writes: matched.
@@ -3011,7 +3014,7 @@ WHERE gen.used;
 -- report_entities counts the entities of each size.
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose`.gold GROUP BY entity) GROUP BY n;
-CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT '4e9b53c6c56dfe21b75d4b6cd7d4c8a7d82a20d7b71b5f0f3b07f4a773c566cd' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT '0f9172e385b6d8cb4565ed914a4f65a450055fae39642b1b363027685348f731' AS fingerprint;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.update() OPTIONS (strict_mode = FALSE)
@@ -3050,7 +3053,7 @@ DECLARE v_patterns_shown INT64 DEFAULT 12;
 DECLARE v_condition_1 BOOL DEFAULT FALSE;
 DECLARE v_condition_2 BOOL DEFAULT FALSE;
 DECLARE v_condition_3 BOOL DEFAULT FALSE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '4e9b53c6c56dfe21b75d4b6cd7d4c8a7d82a20d7b71b5f0f3b07f4a773c566cd', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '0f9172e385b6d8cb4565ed914a4f65a450055fae39642b1b363027685348f731', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- This file maps the input's columns to the fields that records.sql reads. It is the mapping of the generated data,
 -- whose columns design/generate.py writes. A deployment keeps its own mapping, in the same form, outside the
 -- repository (in Secret Manager).
@@ -4153,7 +4156,7 @@ END;
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '4e9b53c6c56dfe21b75d4b6cd7d4c8a7d82a20d7b71b5f0f3b07f4a773c566cd', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '0f9172e385b6d8cb4565ed914a4f65a450055fae39642b1b363027685348f731', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -4262,7 +4265,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '4e9b53c6c56dfe21b75d4b6cd7d4c8a7d82a20d7b71b5f0f3b07f4a773c566cd', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '0f9172e385b6d8cb4565ed914a4f65a450055fae39642b1b363027685348f731', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.
@@ -4270,13 +4273,13 @@ CREATE OR REPLACE TEMP TABLE shown AS
 SELECT comparison, gamma, label, ROUND(bits, 2) AS bits FROM `YOUR_PROJECT.nayose`.model
 UNION ALL SELECT DISTINCT comparison, -1, 'missing', CAST(0 AS FLOAT64) FROM `YOUR_PROJECT.nayose`.model;
 
--- pair_records holds only the columns the table shows and household reads, because a row passed to a function is
--- billed whole.
+-- pair_records holds each record's entity, and only the columns the table shows and household reads, because a row
+-- passed to a function is billed whole.
 CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.matched AS
 WITH pair_records AS (
   SELECT id, person_name, given_name, company_name, address_code, address, postal_code, phone, customer_id, birth_date,
-         address__address, given_name__kana_fold, person_name__kana_fold_long_vowel_last3
-  FROM `YOUR_PROJECT.nayose`.records
+         address__address, given_name__kana_fold, person_name__kana_fold_long_vowel_last3, entity
+  FROM `YOUR_PROJECT.nayose`.records JOIN `YOUR_PROJECT.nayose`.gold USING (id)
 )
 SELECT
   CAST(NULL AS STRING) AS decision, CAST(NULL AS STRING) AS why,
@@ -4301,6 +4304,7 @@ JOIN shown AS p ON p.comparison = 'phone' AND p.gamma = s.gamma_phone
 JOIN shown AS i ON i.comparison = 'cif' AND i.gamma = s.gamma_cif
 JOIN shown AS b ON b.comparison = 'birth' AND b.gamma = s.gamma_birth
 WHERE s.points >= v_threshold
+  AND x.entity <> y.entity
   AND NOT EXISTS (SELECT 1 FROM `YOUR_PROJECT.nayose`.decisions AS d
                   WHERE d.id_l = s.id_l AND d.id_r = s.id_r AND d.latest AND d.decision = 'no_match')
 ORDER BY s.points DESC, s.id_l, s.id_r;

@@ -1,5 +1,8 @@
 -- The match job. It makes one table of pairs for people to decide on, with the highest points first. The table holds
--- every pair the run scored at @threshold points or more, except the pairs whose latest decision is no_match.
+-- every pair the run scored at @threshold points or more, except the pairs whose latest decision is no_match and the
+-- pairs whose two records are one entity already (gold): people's match decisions joined them, directly or through
+-- other records, so deciding such a pair again changes no entity. To part records an entity joined, give the decide
+-- job no_match for the pair whose match joined them (decisions).
 -- Each row holds:
 --   an empty decision, for people to fill in with match or no_match, and an empty why, for a reason if they like;
 --   the pair, its points and its probability;
@@ -9,7 +12,7 @@
 -- People give the filled table back to the decide job (decide.sql).
 -- O(C) to scan scored, plus O(P·F) to join the P pairs kept to their records' F fields.
 --
--- Reads: scored (score.sql), records, model (each level's label and bits), decisions (decide.sql).
+-- Reads: scored (score.sql), records, model (each level's label and bits), decisions and gold (decide.sql).
 -- Values: @threshold, in points. The job refuses a threshold below [score] keep_from, because the run keeps no pair
 -- below that.
 -- Writes: matched.
@@ -36,13 +39,13 @@ CREATE OR REPLACE TEMP TABLE shown AS
 SELECT comparison, gamma, label, ROUND(bits, 2) AS bits FROM model
 UNION ALL SELECT DISTINCT comparison, -1, 'missing', CAST(0 AS FLOAT64) FROM model;
 
--- pair_records holds only the columns the table shows and household reads, because a row passed to a function is
--- billed whole.
+-- pair_records holds each record's entity, and only the columns the table shows and household reads, because a row
+-- passed to a function is billed whole.
 CREATE OR REPLACE TABLE matched AS
 WITH pair_records AS (
   SELECT id, person_name, given_name, company_name, address_code, address, postal_code, phone, customer_id, birth_date,
-         address__address, given_name__kana_fold, person_name__kana_fold_long_vowel_last3
-  FROM records
+         address__address, given_name__kana_fold, person_name__kana_fold_long_vowel_last3, entity
+  FROM records JOIN gold USING (id)
 )
 SELECT
   CAST(NULL AS STRING) AS decision, CAST(NULL AS STRING) AS why,
@@ -67,6 +70,7 @@ JOIN shown AS p ON p.comparison = 'phone' AND p.gamma = s.gamma_phone
 JOIN shown AS i ON i.comparison = 'cif' AND i.gamma = s.gamma_cif
 JOIN shown AS b ON b.comparison = 'birth' AND b.gamma = s.gamma_birth
 WHERE s.points >= @threshold
+  AND x.entity <> y.entity
   AND NOT EXISTS (SELECT 1 FROM decisions AS d
                   WHERE d.id_l = s.id_l AND d.id_r = s.id_r AND d.latest AND d.decision = 'no_match')
 ORDER BY s.points DESC, s.id_l, s.id_r;

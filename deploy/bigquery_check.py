@@ -342,8 +342,8 @@ def main(argv: list[str] | None = None) -> int:
         nayose.decide(duck, [folder / "decided.parquet"])
         say("decide", job(run, client, dataset, plans, "decide", str(folder / "decided.parquet"))[0] == 0)
         tables(duck, bq, "decide", rows)
-        nayose.match(duck, 6.0)
-        say("match again", job(run, client, dataset, plans, "match", "6")[0] == 0)
+        nayose.match(duck, 2.0)  # lower: every pair at 6 is decided now, and a match lists no decided pair
+        say("match again", job(run, client, dataset, plans, "match", "2")[0] == 0)
         same("match again: matched", *(e.rows(matched) for e in (duck, bq)))
 
         record = duck.value("SELECT id FROM records ORDER BY id LIMIT 1")

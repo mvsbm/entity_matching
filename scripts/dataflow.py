@@ -104,7 +104,7 @@ FILES = {  # each SQL file: in short, and in the code
                    "build and an update run it without `given`."),
     "match.sql": ("Makes the review list.",
                   "`matched`: the `scored` pairs at `@threshold` points or more, less those whose latest decision is "
-                  "`no_match`, with both records' fields, each level's label and bits (`model`), `household()`, and "
+                  "`no_match` and those already one entity (`gold`), with both records' fields, each level's label and bits (`model`), `household()`, and "
                   "empty `decision` and `why`."),
     "report.sql": ("The run's counts for `report.txt`, never a record's value.",
                    "The `report_*` temporary tables `nayose.report_text` prints: counts, each field's fill and look "
