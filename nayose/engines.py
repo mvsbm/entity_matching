@@ -306,13 +306,14 @@ class DuckDB:
         finally:
             self.con.unregister("nayose_put")
 
-    def read_parquet(self, table: str, files: list[Path], columns: list[str] = ()) -> None:
+    def read_parquet(self, table: str, files: list[Path], columns: list[str] = (), lists: list[str] = ()) -> None:
         """Load Parquet files as the temporary table `table`, their columns joined by name.
 
         Each column of each file gets a name of its own (names), and each of `columns` the files lack is added, as
-        missing. Text that isn't UTF-8 is refused. The files are copied once, as the mapping reads them twice and a
-        file read in place each time is slower. The table is temporary: nothing reads it past the job that loads it,
-        so the run's file keeps no copy.
+        missing. A column of `lists` is a list of text: added as one if the files lack it, and a value given plain (not
+        in a list) is read as a list of that one item. Text that isn't UTF-8 is refused. The files are copied once, as
+        the mapping reads them twice and a file read in place each time is slower. The table is temporary: nothing
+        reads it past the job that loads it, so the run's file keeps no copy.
         """
         def quote(n: str) -> str:
             return '"' + n.replace('"', '""') + '"'
@@ -321,9 +322,16 @@ class DuckDB:
                  for f in files]
         self.con.execute(f'CREATE OR REPLACE TEMP TABLE "{table}" AS ' + " UNION ALL BY NAME ".join(parts),
                          [str(f) for f in files])
-        have = {n.casefold() for n, _ in self.columns(table)}
-        for c in (c for c in columns if c.casefold() not in have):
-            self.con.execute(f'ALTER TABLE "{table}" ADD COLUMN {quote(c)} VARCHAR')
+        have = {n.casefold(): (n, kind) for n, kind in self.columns(table)}
+        listed = {c.casefold() for c in lists}
+        for c in columns:
+            if c.casefold() not in have:
+                kind = "VARCHAR[]" if c.casefold() in listed else "VARCHAR"
+                self.con.execute(f'ALTER TABLE "{table}" ADD COLUMN {quote(c)} {kind}')
+            elif c.casefold() in listed and not have[c.casefold()][1].endswith("[]"):
+                n = quote(have[c.casefold()][0])
+                self.con.execute(f'ALTER TABLE "{table}" ALTER COLUMN {n} TYPE VARCHAR[] '
+                                 f'USING IF({n} IS NULL, NULL, [CAST({n} AS VARCHAR)])')
 
     @contextlib.contextmanager
     def scratch(self):
@@ -463,13 +471,28 @@ class BigQuery:
         config = self.bigquery.LoadJobConfig(write_disposition="WRITE_TRUNCATE", labels=self.labels)
         self.client.load_table_from_dataframe(frame, f"{self.dataset}.{table}", job_config=config).result()
 
-    def read_parquet(self, table: str, files: list[str], columns: list[str] = ()) -> None:
-        """Load Parquet files in Cloud Storage (gs://…) as the dataset's table, adding each of `columns` they lack."""
+    def read_parquet(self, table: str, files: list[str], columns: list[str] = (), lists: list[str] = ()) -> None:
+        """Load Parquet files in Cloud Storage (gs://…) as the dataset's table, adding each of `columns` they lack.
+
+        A Parquet list is read as an array (list inference), a column of `lists` the files lack is added as an array
+        of text, and a value given plain (not in a list) is read as a list of that one item, as on DuckDB.
+        """
         config = self.bigquery.LoadJobConfig(source_format="PARQUET", write_disposition="WRITE_TRUNCATE",
                                              labels=self.labels)
+        config.parquet_options = self.bigquery.ParquetOptions()
+        config.parquet_options.enable_list_inference = True
         self.client.load_table_from_uri(list(files), f"{self.dataset}.{table}", job_config=config).result()
         if columns:  # in one statement: BigQuery takes about five changes to a table in ten seconds
-            self.run(f"ALTER TABLE `{table}` " + ", ".join(f"ADD COLUMN IF NOT EXISTS `{c}` STRING" for c in columns))
+            listed = {c.casefold() for c in lists}
+            kind = {c: "ARRAY<STRING>" if c.casefold() in listed else "STRING" for c in columns}
+            added = ", ".join(f"ADD COLUMN IF NOT EXISTS `{c}` {k}" for c, k in kind.items())
+            self.run(f"ALTER TABLE `{table}` {added}")
+        if lists:
+            have = {n.casefold(): k for n, k in self.columns(table)}
+            plain = [c for c in lists if not have.get(c.casefold(), "[]").endswith("[]")]
+            if plain:  # BigQuery can't ALTER a column's type from STRING to an array: the table is made again
+                wrapped = ", ".join(f"IF(`{c}` IS NULL, [], [CAST(`{c}` AS STRING)]) AS `{c}`" for c in plain)
+                self.run(f"CREATE OR REPLACE TABLE `{table}` AS SELECT * REPLACE ({wrapped}) FROM `{table}`")
 
     @contextlib.contextmanager
     def scratch(self):

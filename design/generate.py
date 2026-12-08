@@ -276,11 +276,11 @@ def generate(spec: Spec, persons: pd.DataFrame, companies: pd.DataFrame, towns: 
                 stem_k = kanji[stem]
                 stem, legal = noisy(stem, "name"), forms[rng.choice(len(forms), p=np.array(weights) / sum(weights))]
                 name = legal + stem if legal_first else stem + legal
-                row["NYS_CNV_P_NAME_KANA"] = name + (f"　{pick(spec.branches)}" if rng.random() < spec.branch_rate else "")
+                row["NYS_CNV_O_NAME_KANA"] = name + (f"　{pick(spec.branches)}" if rng.random() < spec.branch_rate else "")
                 row["COMPANY_NAME_KANJI"] = ("株式会社" + variant(stem_k) if legal_first else variant(stem_k) + "株式会社") if legal else variant(stem_k)
             if rng.random() < spec.halfwidth_rate:  # the system that took this record stores half-width katakana
                 row |= {c: halfwidth(row[c]) for c in ("FULL_NAME_KANA", "O_PERSON_NAME_KANA", "LAST_NAME_KANA", "GIVEN_NAME_KANA",
-                                                       "NYS_CNV_P_NAME_KANA") if c in row}
+                                                       "NYS_CNV_O_NAME_KANA") if c in row}
             rows.append(row)
 
     h = spec.households
@@ -386,7 +386,7 @@ def profile(g: Generated) -> pd.Series:
     p = d.merge(d, on="ENTITY_ID", suffixes=("_l", "_r"))
     p = p[p["CONT_ID_l"] < p["CONT_ID_r"]]
     same = lambda c: ((p[f"{c}_l"] == p[f"{c}_r"]) & p[f"{c}_l"].notna()).fillna(False).to_numpy(bool)
-    name_l, name_r = (p[f"FULL_NAME_KANA_{s}"].fillna(p[f"NYS_CNV_P_NAME_KANA_{s}"]) for s in "lr")
+    name_l, name_r = (p[f"FULL_NAME_KANA_{s}"].fillna(p[f"NYS_CNV_O_NAME_KANA_{s}"]) for s in "lr")
     name = ((name_l == name_r) & name_l.notna()).fillna(False).to_numpy(bool)
     plain = lambda s: unicodedata.normalize("NFKC", s).replace(" ", "").replace("　", "") if isinstance(s, str) else None
     close = np.array([a is not None and b is not None and JaroWinkler.similarity(a, b) >= 0.75

@@ -368,7 +368,7 @@ def call_procedure(engine: BigQuery, dataset: str, job: str, given: list[str]) -
     """Load the job's input, then call its procedure. A build or an update given no file loads none, and drops any
     input an earlier job left, so that a mapping reading input is refused, not given an old batch."""
     if job in ("build", "update") and given:
-        engine.read_parquet("input", given, nayose.config()["input"]["columns"])
+        engine.read_parquet("input", given, nayose.config()["input"]["columns"], nayose.config()["input"]["lists"])
     elif job in ("build", "update"):
         engine.run(f"DROP TABLE IF EXISTS `{dataset}`.input")
     if job == "decide":

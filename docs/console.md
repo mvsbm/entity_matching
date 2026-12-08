@@ -39,7 +39,8 @@ Download each from GitHub (the file, then *Download raw file*).
   below. In `deploy.sql` too: open it in a text editor, replace every `YOUR_PROJECT.nayose` with yours (*Replace
   all*), and save it, before step 2.
 - **The records:** after step 1, on your dataset, click ⋮ → *Create table*. Source: *Upload*, `synthetic_first.parquet`,
-  format *Parquet*. Table: `synthetic_records`. Click *Create table*. Then do steps 2 to 7.
+  format *Parquet*. Table: `synthetic_records`. Under *Advanced options*, tick *Enable list inference*: the mapping
+  reads the real file's list columns as arrays (they are empty here). Click *Create table*. Then do steps 2 to 7.
 - **The update (step 8):** upload `synthetic_batch.parquet` the same way, as `synthetic_records`, and under *Advanced
   options* set *Write preference* to *Overwrite table*.
 
@@ -136,7 +137,7 @@ that runs a `CALL`, open *More* → *Query settings* → *Advanced options*, and
   together: the statement that would pass it is refused, unbilled, and the job stops there. What ran before it is
   billed and stays, and the console undoes nothing. So set the cap well above what the job needs: as a guard
   against surprises, not as a tight fit.
-- **What the jobs bill**, as measured:
+- **What the jobs bill**, as measured before #274 (whose fit scans the name, birth date and phone once more):
 
   | Job | the first test (13,019 records) | a million records |
   |---|---|---|

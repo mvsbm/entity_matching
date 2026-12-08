@@ -17,7 +17,7 @@ What a run costs, and how each figure is measured. BigQuery bills in one of two 
 | L | the characters in a name or an address |
 | K | the comparisons in the model (6) |
 | b | the pairs one record's keys list: the records of its blocks, every key's together |
-| G | the keys a record has (one a generator, and L + 1 a deletion generator: 23 generators, 5 of them deletion ones) |
+| G | the keys a record has (one a generator, and L + 1 a deletion generator: 24 generators, 5 of them deletion ones) |
 | ΣP | the pairs inside every generator's blocks, before they are deduplicated |
 | C, C_Δ | the candidate pairs; those touching the batch |
 | P_em | the pairs in EM's blocks (equal phone, equal address) within the sample |
@@ -57,7 +57,7 @@ x(10⁹)   = x₂ · (10⁹ / n₂)^b, per statement, summed per stage  b = ln(x
 
 ## A build at a million records
 
-Billed, rows and calls: `scripts/estimate_cost.py` on 1M generated records. Wall clock: `scripts/benchmark.py`'s build of 1,039,995 generated records on a 10-thread laptop, an 8 GB memory limit.
+Billed, rows and calls: `scripts/estimate_cost.py` on 1M generated records. Wall clock: `scripts/benchmark.py`'s build of 1,039,995 generated records on a 10-thread laptop, an 8 GB memory limit. Measured before #274, which counts λ on the whole file (three more scans of the name, birth date and phone), runs EM four times and adds two keys: the fit and the keys cost somewhat more now.
 
 | Stage | Billed | Rows | JavaScript calls | Wall clock |
 |---|---|---|---|---|

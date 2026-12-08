@@ -123,7 +123,8 @@ RENAMED = {
     ("fit", "sessions"): ("[fit] sessions", "[fit] em_sessions"),
     ("report", "patterns"): ("[report.patterns]", "[report.looks]"),
 }
-ADDED = (("report", "sample_records"), ("report", "patterns_shown"))  # what an older config.toml lacks
+# What an older config.toml lacks
+ADDED = (("report", "sample_records"), ("report", "patterns_shown"), ("input", "lists"))
 # What an older config.toml holds that nothing reads now: (section, key) → why
 REMOVED = {("fit", "prior_recall"): "λ is counted on the file, from pairs equal on name and birth date or phone"}
 
@@ -219,7 +220,7 @@ def check_mapping_statement(file: str, sql: str) -> None:
                          f"one statement to a line ending in ';': {tail}",
                          fix="make it CREATE OR REPLACE TEMP TABLE <a name of its own> AS SELECT …")
     for b in tree.find_all(exp.Bracket):  # BigQuery's arr[1] is OFFSET(1), the second item, as DuckDB runs it too
-        if b.args.get("offset") is None and not b.expressions[0].is_string:
+        if b.args.get("offset") is None and b.expressions and not b.expressions[0].is_string:
             raise InputError(f"{file}: a list item is taken as {b.sql('bigquery')}, which BigQuery reads as "
                              "OFFSET: counted from 0, so [1] is the second item",
                              fix="write [SAFE_OFFSET(0)] for the first item (SAFE_: missing where the list is empty)")
@@ -273,7 +274,7 @@ def records(engine: Engine, files: list | None, temp: set | None = None) -> None
         raise ValueError(f"config.toml [input] columns: {bad} are no plain column names")
     mapping_statements(mapping())  # refused before the job writes anything
     if files is not None:
-        engine.read_parquet("input", files, c["input"]["columns"])
+        engine.read_parquet("input", files, c["input"]["columns"], c["input"]["lists"])
     stage(engine, "functions", temp=temp)
     run_file(engine, mapping(), temp=temp, **values_of("mapping"))
     stage(engine, "records", temp=temp, **values_of("records", lookup=lookup))
@@ -304,7 +305,8 @@ def values_of(name: str, refit: bool = True, lookup: bool = False, given: bool =
     if name == "fit":
         f = c["fit"]
         return dict(fit_records=int(f["fit_records"]), seed=str(f["seed"]), fit_u_max_pairs=float(f["fit_u_max_pairs"]),
-                    u_max_pairs=float(f["u_max_pairs"]), settings=json.dumps(f), refit=refit)
+                    u_max_pairs=float(f["u_max_pairs"]), settings=json.dumps(f), refit=refit,
+                    oversized=int(c["score"]["oversized"]))
     if name == "score":
         s = c["score"]
         return dict(generators=list(s["generators"]), rules=list(s["rules"]),
@@ -522,7 +524,12 @@ def add_asked_record(engine: Engine, record: str | None, values: dict | None, te
     inputs = config()["input"]
     given = list(({x: values.get(x) for x in inputs["columns"]} | {inputs["id"]: QUERY}).items())
     temp.add("input")
-    cells = ", ".join(f"CAST({'NULL' if v is None else f'@v{i}'} AS STRING) AS `{x}`" for i, (x, v) in enumerate(given))
+    listed = {x.casefold() for x in inputs["lists"]}
+
+    def cell(i: int, x: str, v) -> str:  # a value of a list column is a list of that one item
+        one = "NULL" if v is None else f"@v{i}"
+        return f"ARRAY<STRING>[{'' if v is None else one}]" if x.casefold() in listed else f"CAST({one} AS STRING)"
+    cells = ", ".join(f"{cell(i, x, v)} AS `{x}`" for i, (x, v) in enumerate(given))
     engine.run(f"CREATE OR REPLACE TEMP TABLE input AS SELECT {cells}",
                {f"v{i}": str(v) for i, (_, v) in enumerate(given) if v is not None})
     records(engine, None, temp=temp)

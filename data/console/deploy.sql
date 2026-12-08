@@ -401,10 +401,11 @@ def comparisons(levels: list[dict]) -> list[str]:
 
 def learn(levels: list[dict], counts: dict, prior_counts: dict, patterns: list[dict], settings: dict,
           file_exact: dict[str, dict[str, float]]) -> dict:
-    """Learn the model on the sample: u, then m by the EM sessions in order and λ from the anchors, REFITS times.
+    """Learn the model on the sample: u, then m by the EM sessions in order and λ from the anchors, REFITS times,
+    then m once more at the λ it is given with.
 
     `file_exact` is each counted level's u on the file, where the anchors are counted. Raises ValueError when no
-    session's field joins two records of the sample, or the anchors give no evidence (prior_rate).
+    session's field joins two records of the sample, or no anchor gives evidence (anchor_counts, usable).
     """
     names = comparisons(levels)
     model, filled_u = sample_u(levels, counts, names)
@@ -419,11 +420,13 @@ def learn(levels: list[dict], counts: dict, prior_counts: dict, patterns: list[d
     with_pairs = [s for s in settings["em_sessions"] if s["field"] in em_pairs]
     # λ is a per-pair rate: counted on the file, it is rescaled to the sample's size, as fitted() rescales it back
     scale = (prior_counts["file_records"] - 1) / max(records - 1, 1)
-    anchors = anchor_counts(prior_counts, file_exact)
-    lam = prior_rate(anchors, [START_M, START_M]) * scale
+    found = anchor_counts(prior_counts, file_exact)
+    anchors, lam = found[0], prior_rate(found[0], [START_M, START_M]) * scale
     for _ in range(REFITS):
-        learned, filled_m = learn_m(model, with_pairs, patterns_of, names, min(lam, LAMBDA_CAP))
-        lam = prior_rate(anchors, anchor_m(model, filled_m, anchors["anchor"])) * scale
+        _, filled_m = learn_m(model, with_pairs, patterns_of, names, min(lam, LAMBDA_CAP))
+        anchors, m = usable(model, found, filled_m)
+        lam = prior_rate(anchors, m) * scale
+    learned, filled_m = learn_m(model, with_pairs, patterns_of, names, min(lam, LAMBDA_CAP))
     adjusted = sensible_m(model, {tuple(x) for x in filled_m})
     skipped = [s for s in sessions if s not in em_pairs]
     by_session = {s: [[name, label, m] for (name, label), m in m_of.items()] for s, m_of in learned.items()}
@@ -444,39 +447,47 @@ def sample_u(levels: list[dict], counts: dict, names: list[str]) -> tuple[dict, 
     return model, filled_u
 
 
-def anchor_counts(prior_counts: dict, file_exact: dict[str, dict[str, float]]) -> dict:
-    """Return the file's evidence for λ: of the anchors, the one whose matches beyond chance are surest.
+def anchor_counts(prior_counts: dict, file_exact: dict[str, dict[str, float]]) -> list[dict]:
+    """Return the file's evidence for λ: the anchors with matches beyond chance, the surest first.
 
     For each anchor, the name with one of ANCHORS: the pairs equal on both, those chance gives, and the pairs that fill
     both. Chance is the two levels' u on the file, multiplied: two different people agree on a name and on a birth date
-    (or a phone) independently. The surest has the most matches beyond chance for the noise in its count (its square
+    (or a phone) independently. An anchor whose two levels weren't both counted on the file has no chance to take
+    away, so it gives no evidence. The surest has the most matches beyond chance for the noise in its count (its square
     root). Raises ValueError when no anchor's pairs are more than chance gives.
     """
-    found = []
+    found, uncounted = [], []
     for other in ANCHORS:
         anchored, agree = prior_counts[f"{other}_anchored"], prior_counts[f"{other}_pairs"]
+        u_name, u_other = file_exact.get("name", {}).get("exact"), file_exact.get(other, {}).get("exact")
+        if u_name is None or u_other is None:
+            uncounted.append(other)
+            continue
         filled = anchored * (anchored - 1) / 2
-        chance = filled * file_exact.get("name", {}).get("exact", 0.0) * file_exact.get(other, {}).get("exact", 0.0)
+        chance = filled * u_name * u_other
         if agree - chance >= 1:
             found.append(dict(anchor=other, agree=agree, chance=chance, filled=filled, anchored=anchored))
     if not found:
         raise ValueError(f"no more pairs of the {prior_counts['file_records']:,} records agree on name and "
                          f"{' or on name and '.join(ANCHORS)} than chance gives, so the chance that two records match "
-                         "can't be estimated: map person_name, and birth_date or phone, to filled columns")
-    return max(found, key=lambda a: (a["agree"] - a["chance"]) / math.sqrt(a["agree"]))
+                         "can't be estimated: map person_name, and birth_date or phone, to filled columns"
+                         + (f" (the file has no pair counted at the name's and {' and '.join(uncounted)}'s exact "
+                            "levels, labelled exact in config.toml)" if uncounted else ""))
+    return sorted(found, key=lambda a: -(a["agree"] - a["chance"]) / math.sqrt(a["agree"]))
 
 
-def anchor_m(model: dict, filled_m: list[list[str]], other: str) -> list[float]:
-    """Return the m of the name's and `other`'s exact levels as EM learned them.
+def usable(model: dict, found: list[dict], filled_m: list[list[str]]) -> tuple[dict, list[float]]:
+    """Return the surest of the anchors `found` whose two exact levels EM learned, with those levels' m.
 
-    Raises ValueError where no session learned one (its m is its u)."""
-    out = []
-    for name in ("name", other):
-        if [name, "exact"] in filled_m:
-            raise ValueError(f"no EM session learned how often a match's {name} is exact, which λ is counted by: "
-                             f"add a session ([fit] em_sessions) on a field other than {name}")
-        out.append(next(lv["m"] for lv in model["levels"] if lv["comparison"] == name and lv["label"] == "exact"))
-    return out
+    `filled_m` holds the levels no session learned, whose m learn_m filled as u. Raises ValueError when no anchor's
+    two levels were both learned.
+    """
+    m_of = {lv["comparison"]: lv["m"] for lv in model["levels"] if lv["label"] == "exact"}
+    for a in found:
+        if not any([name, "exact"] in filled_m for name in ("name", a["anchor"])):
+            return a, [m_of["name"], m_of[a["anchor"]]]
+    raise ValueError(f"no EM session learned how often a match's name and {' or '.join(a['anchor'] for a in found)} "
+                     "are exact, which λ is counted by: add a session ([fit] em_sessions) on another field")
 
 
 def prior_rate(anchors: dict, m: list[float]) -> float:
@@ -610,8 +621,8 @@ def share(expected: dict, key: tuple[str, int], filled: float, levels: int) -> f
     moves no m by much, but a level that a few matches never reached can't weigh -50 bits: m is at least
     1/(levels · (filled + 1)).
     """
-    if key not in expected or not filled:
-        return None  # no pair reached it
+    if key not in expected or not filled or expected[key] / filled < 1e-300:
+        return None  # no pair reached it, or only pairs whose chance of a match is nothing
     return (expected[key] + 1 / levels) / (filled + 1)
 
 
@@ -1253,14 +1264,14 @@ DECLARE v_fit_u_max_pairs FLOAT64 DEFAULT CAST(1000000.0 AS FLOAT64);
 DECLARE v_u_max_pairs FLOAT64 DEFAULT CAST(10000000.0 AS FLOAT64);
 DECLARE v_settings STRING DEFAULT '{"fit_records": 125000, "fit_u_max_pairs": 1000000, "u_max_pairs": 10000000, "rebuild_after": 0.1, "seed": 0, "em_sessions": [{"field": "phone", "start": [["phone", "exact"]]}, {"field": "address", "start": []}, {"field": "birth", "start": [["birth", "exact"]]}, {"field": "name", "start": [["name", "exact"]]}]}';
 DECLARE v_refit BOOL DEFAULT TRUE;
-DECLARE v_generators ARRAY<STRING> DEFAULT ARRAY<STRING>['customer_id', 'phone_prefecture', 'phone_postal_area', 'phone_name_initial', 'company_name', 'company_name_deletions', 'person_name_deletions_postal_area', 'given_name_postal', 'address_phone', 'address_code_phone', 'address_name_initial', 'address_code_name_initial', 'given_name_address_code', 'customer_id_deletions', 'birth_date', 'given_name_phone', 'birth_date_deletions_prefecture', 'name_reading', 'phone_name_tail', 'postal_name_tail', 'postal_area_name_tail', 'name_birth_date_deletions', 'given_name_birth_date'];
+DECLARE v_oversized INT64 DEFAULT 64;
+DECLARE v_generators ARRAY<STRING> DEFAULT ARRAY<STRING>['customer_id', 'phone_prefecture', 'phone_postal_area', 'phone_name_initial', 'person_name', 'company_name', 'company_name_deletions', 'person_name_deletions_postal_area', 'given_name_postal', 'address_phone', 'address_code_phone', 'address_name_initial', 'address_code_name_initial', 'given_name_address_code', 'customer_id_deletions', 'birth_date', 'given_name_phone', 'birth_date_deletions_prefecture', 'name_reading', 'phone_name_tail', 'postal_name_tail', 'postal_area_name_tail', 'name_birth_date_deletions', 'given_name_birth_date'];
 DECLARE v_rules ARRAY<STRING> DEFAULT ARRAY<STRING>['X1_CIF_FULL_NAME', 'X2_CIF_COMPANY_NAME', 'X3_CIF_PHONE', 'X4_FULL_NAME_ADDRCD_PHONE', 'X5_COMPANY_NAME_ADDRCD_PHONE', 'F1_NAME~_ADDRCD_PHONE', 'F2_NAME~_ADDRESS~_PHONE', 'F3_NAME~_CIF', 'F4_NAME_ADDRCD_PHONE~', 'F5_COMPANY~_PHONE_POSTAL', 'F6_COMPANY~_ADDRCD_PHONE', 'X6_GIVEN_ADDRCD_PHONE'];
 DECLARE v_keep_from FLOAT64 DEFAULT CAST(0.0 AS FLOAT64);
 DECLARE v_search_floor FLOAT64 DEFAULT CAST(0.0 AS FLOAT64);
-DECLARE v_oversized INT64 DEFAULT 64;
 DECLARE v_outside INT64 DEFAULT 0;
 DECLARE v_given BOOL DEFAULT FALSE;
-DECLARE v_looks STRING DEFAULT '{"full_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000]+$", "person_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000]+$", "given_name": "^[ァ-ヴーｦ-ﾟ]{1,12}$", "any_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000()（）]+$", "address": "[都道府県市区町村].*[0-9０-９]", "address_code": "^[0-9]{5,}$", "postal_code": "^〒?[0-9０-９]{3}[-－]?[0-9０-９]{4}$", "prefecture": "^(北海道|東京都|京都府|大阪府|.{2,3}県)$", "town_code": "^[0-9]{11}$", "city": "[市区町村郡]$", "phone": "^[0-9]{4}$", "customer_id": "^[0-9]{8,}$", "birth_date": "^((19|20)?[0-9]{2})[-/.]?[01][0-9][-/.]?[0-3][0-9]$", "company_name": "コクリツケンキュウカイハツホウジン|コクリツケンキユウカイハツホウジン|ユウゲンセキニンチュウカンホウジン|ユウゲンセキニンチユウカンホウジン|トクテイヒエイリカツドウホウジン|ムゲンセキニンチュウカンホウジン|ムゲンセキニンチユウカンホウジン|シャカイホケンロウムシホウジン|シヤカイホケンロウムシホウジン|ドクリツギョウセイホウジン|ドクリツギヨウセイホウジン|イッパンザイダンホウジン|イッパンシャダンホウジン|イツパンザイダンホウジン|イツパンシヤダンホウジン|イリョウホウジンザイダン|イリョウホウジンシャダン|イリヨウホウジンザイダン|イリヨウホウジンシヤダン|ギョウセイショシホウジン|ギヨウセイシヨシホウジン|コウエキザイダンホウジン|コウエキシャダンホウジン|コウエキシヤダンホウジン|コウリツダイガクホウジン|コクリツダイガクホウジン|カンリクミアイホウジン|シャカイフクシホウジン|シヤカイフクシホウジン|ノウジクミアイホウジン|コウセイホゴホウジン|シホウショシホウジン|シホウシヨシホウジン|シュウキョウホウジン|シユウキヨウホウジン|特定非営利活動法人|イリョウホウジン|イリヨウホウジン|カブシキガイシャ|カブシキガイシヤ|ガッコウホウジン|ガツコウホウジン|ゴウドウガイシャ|ゴウドウガイシヤ|ゴウメイガイシャ|ゴウメイガイシヤ|ゼイリシホウジン|ベンゴシホウジン|ユウゲンガイシャ|ユウゲンガイシヤ|ゴウシガイシャ|ゴウシガイシヤ|ソウゴガイシャ|ソウゴガイシヤ|一般社団法人|一般財団法人|公益社団法人|公益財団法人|医療法人社団|医療法人財団|社会福祉法人|\\\\(シホウ\\\\)|\\\\(ギヨ\\\\)|\\\\(ケン\\\\)|\\\\(ゼイ\\\\)|\\\\(ダイ\\\\)|\\\\(ノウ\\\\)|\\\\(ホゴ\\\\)|医療法人|合同会社|合名会社|合資会社|学校法人|宗教法人|有限会社|株式会社|相互会社|\\\\(カ\\\\)|\\\\(シ\\\\)|\\\\(ソ\\\\)|\\\\(ド\\\\)|\\\\(メ\\\\)|\\\\(ユ\\\\)|\\\\(同\\\\)|\\\\(名\\\\)|\\\\(有\\\\)|\\\\(株\\\\)|\\\\(資\\\\)|カ\\\\)|ユ\\\\)|^(?:シユウ|トクヒ|シホウ|チユウ|ザイ|シヤ|ガク|フク|ホゴ|ドク|ベン|ギヨ|ゼイ|ダイ|ノウ|ケン|カ|ユ|メ|シ|ド|ソ|イ)\\\\)|\\\\((?:シホウ|カンリ|ロウム|ギヨ|ゼイ|ダイ|ノウ|カ|ユ|メ|シ|ド|ソ|イ)$"}';
+DECLARE v_looks STRING DEFAULT '{"full_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000]+$", "person_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000]+$", "given_name": "^[ァ-ヴーｦ-ﾟ]{1,12}$", "any_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000()（）]+$", "address": "[都道府県市区町村].*[0-9０-９]", "address_code": "^[0-9]{5,}$", "postal_code": "^〒?[0-9０-９]{3}[-－]?[0-9０-９]{4}$", "prefecture": "^(北海道|東京都|京都府|大阪府|.{2,3}県)$", "town_code": "^[0-9]{11}$", "city": "[市区町村郡]$", "phone": "^(0[0-9]{9,10}|[0-9]{4})$", "customer_id": "^[0-9]{8,}$", "birth_date": "^((19|20)?[0-9]{2})[-/.]?[01][0-9][-/.]?[0-3][0-9]$", "company_name": "コクリツケンキュウカイハツホウジン|コクリツケンキユウカイハツホウジン|ユウゲンセキニンチュウカンホウジン|ユウゲンセキニンチユウカンホウジン|トクテイヒエイリカツドウホウジン|ムゲンセキニンチュウカンホウジン|ムゲンセキニンチユウカンホウジン|シャカイホケンロウムシホウジン|シヤカイホケンロウムシホウジン|ドクリツギョウセイホウジン|ドクリツギヨウセイホウジン|イッパンザイダンホウジン|イッパンシャダンホウジン|イツパンザイダンホウジン|イツパンシヤダンホウジン|イリョウホウジンザイダン|イリョウホウジンシャダン|イリヨウホウジンザイダン|イリヨウホウジンシヤダン|ギョウセイショシホウジン|ギヨウセイシヨシホウジン|コウエキザイダンホウジン|コウエキシャダンホウジン|コウエキシヤダンホウジン|コウリツダイガクホウジン|コクリツダイガクホウジン|カンリクミアイホウジン|シャカイフクシホウジン|シヤカイフクシホウジン|ノウジクミアイホウジン|コウセイホゴホウジン|シホウショシホウジン|シホウシヨシホウジン|シュウキョウホウジン|シユウキヨウホウジン|特定非営利活動法人|イリョウホウジン|イリヨウホウジン|カブシキガイシャ|カブシキガイシヤ|ガッコウホウジン|ガツコウホウジン|ゴウドウガイシャ|ゴウドウガイシヤ|ゴウメイガイシャ|ゴウメイガイシヤ|ゼイリシホウジン|ベンゴシホウジン|ユウゲンガイシャ|ユウゲンガイシヤ|ゴウシガイシャ|ゴウシガイシヤ|ソウゴガイシャ|ソウゴガイシヤ|一般社団法人|一般財団法人|公益社団法人|公益財団法人|医療法人社団|医療法人財団|社会福祉法人|\\\\(シホウ\\\\)|\\\\(ギヨ\\\\)|\\\\(ケン\\\\)|\\\\(ゼイ\\\\)|\\\\(ダイ\\\\)|\\\\(ノウ\\\\)|\\\\(ホゴ\\\\)|医療法人|合同会社|合名会社|合資会社|学校法人|宗教法人|有限会社|株式会社|相互会社|\\\\(カ\\\\)|\\\\(シ\\\\)|\\\\(ソ\\\\)|\\\\(ド\\\\)|\\\\(メ\\\\)|\\\\(ユ\\\\)|\\\\(同\\\\)|\\\\(名\\\\)|\\\\(有\\\\)|\\\\(株\\\\)|\\\\(資\\\\)|カ\\\\)|ユ\\\\)|^(?:シユウ|トクヒ|シホウ|チユウ|ザイ|シヤ|ガク|フク|ホゴ|ドク|ベン|ギヨ|ゼイ|ダイ|ノウ|ケン|カ|ユ|メ|シ|ド|ソ|イ)\\\\)|\\\\((?:シホウ|カンリ|ロウム|ギヨ|ゼイ|ダイ|ノウ|カ|ユ|メ|シ|ド|ソ|イ)$"}';
 DECLARE v_edges ARRAY<FLOAT64> DEFAULT ARRAY<FLOAT64>[CAST(-20.0 AS FLOAT64), CAST(-10.0 AS FLOAT64), CAST(0.0 AS FLOAT64), CAST(4.0 AS FLOAT64), CAST(6.0 AS FLOAT64), CAST(8.0 AS FLOAT64), CAST(10.0 AS FLOAT64), CAST(14.0 AS FLOAT64), CAST(18.0 AS FLOAT64)];
 DECLARE v_floor FLOAT64 DEFAULT CAST(4.0 AS FLOAT64);
 DECLARE v_sample_records INT64 DEFAULT 10000;
@@ -1280,38 +1291,87 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'd4ca1297d1e880f0eba6783328cb22ca642dcee813e9912c65e73b5a39ef8625', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '53110c36f4795eab4bda19ee5dbf9572743fe450add02b0418c3500f92cc2804', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
--- This file maps the input's columns to the fields that records.sql reads. It is the mapping of the generated data,
--- whose columns design/generate.py writes. A deployment keeps its own mapping, in the same form, outside the
--- repository (in Secret Manager).
+-- This file maps the input's columns to the fields that records.sql reads. It reads two inputs, each column a file
+-- lacks read as missing:
+-- - the real file: a wide table whose related tables' columns are lists (STD_ADDRESS_ADDRESS, PHONE_NUM_PHONE,
+--   CIF_ID_IDENTIFIER, …), with a person's name in NYS_CNV_P_NAME_KANA and an organization's in NYS_CNV_O_NAME_KANA or
+--   ORG_NAME_KANA, its phone the whole number and its birth date BIRTH_DT;
+-- - the generated data, whose plain columns design/generate.py writes (STD_ADDRESS, PHONE_NUM_4, CIF_ID, …).
+-- A field takes the real file's columns first. A deployment may keep its own mapping, in the same form, in Secret
+-- Manager.
 --
 -- Every column is read through `YOUR_PROJECT.nayose`.read_value(functions.sql). It reads damaged values and null tokens (v_nulls, from
--- config.toml's [input] nulls) as missing, takes a list's first filled item and removes control characters. If its
--- second argument is TRUE, for a column of numbers, it also reads 12345.0 as 12345 and a number cut short in E
--- notation as missing.
+-- config.toml's [input] nulls) as missing, takes the first filled item of a list written as text, and removes control
+-- characters. If its second argument is TRUE, for a column of numbers, it also reads 12345.0 as 12345 and a number cut
+-- short in E notation as missing.
 -- A column that isn't text is cast to text first. A float column of codes, for example, is cast as
--- CAST(CAST(x AS INT64) AS STRING). A list column (an array) gives an item as list[SAFE_OFFSET(0)], the first; a
--- bare list[1] is refused, as BigQuery reads it as OFFSET(1), the second.
+-- CAST(CAST(x AS INT64) AS STRING). A list column (config.toml's [input] lists: an array) gives its first item that
+-- isn't NULL, as ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(c) AS x WITH OFFSET AS i WHERE x IS NOT NULL
+-- ORDER BY i)[SAFE_OFFSET(0)] does. A bare list[1] is refused, as BigQuery reads it as OFFSET(1), the second item.
 -- Each field takes the first of its sources, in order, whose columns are all filled. A source of two columns joins
 -- them, as LAST_NAME_KANA || GIVEN_NAME_KANA does.
--- config.toml's [input] columns lists every column read here. A column that the file lacks is read as missing.
+-- config.toml's [input] columns lists every column read here.
 
 -- input_rows holds each distinct input row as the file gave it, with its ID read as mapped reads it (nayose_id).
 -- records.sql sets aside rows from it as they were given, and counts its rows per ID to find an ID given with
--- different content.
+-- different content. Rows identical in every column are one: their JSON is (BigQuery's DISTINCT refuses an array).
 CREATE OR REPLACE TEMP TABLE input_rows AS
-SELECT DISTINCT `YOUR_PROJECT.nayose`.read_value(CONT_ID, TRUE, v_nulls) AS nayose_id, * FROM `YOUR_PROJECT.nayose.synthetic_records`;
+SELECT `YOUR_PROJECT.nayose`.read_value(CONT_ID, TRUE, v_nulls) AS nayose_id, * FROM `YOUR_PROJECT.nayose.synthetic_records` AS given_row
+WHERE TRUE QUALIFY ROW_NUMBER() OVER (PARTITION BY TO_JSON_STRING(given_row)) = 1;
 
+-- firsts takes each list's first item that isn't NULL, as text, in a step of its own: read_value is a macro on
+-- DuckDB, which would run a subquery given to it once for each place it reads its argument.
 CREATE OR REPLACE TEMP TABLE mapped AS
-WITH source AS (
+WITH firsts AS (
+  SELECT * REPLACE (
+    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(STD_ADDRESS_ADDRESS) AS x WITH OFFSET AS i
+          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS STD_ADDRESS_ADDRESS,
+    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(ORIGINAL_ADDRESS_ADDRESS) AS x WITH OFFSET AS i
+          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS ORIGINAL_ADDRESS_ADDRESS,
+    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(SOURCE_ADDR_CD_ADDRESS) AS x WITH OFFSET AS i
+          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS SOURCE_ADDR_CD_ADDRESS,
+    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(POST_CD_ADDRESS) AS x WITH OFFSET AS i
+          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS POST_CD_ADDRESS,
+    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(POST_CD_KANA_ADDRESS) AS x WITH OFFSET AS i
+          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS POST_CD_KANA_ADDRESS,
+    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(ADDRESS_ONE_ADDRESS) AS x WITH OFFSET AS i
+          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS ADDRESS_ONE_ADDRESS,
+    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(ADDR_CD_ADDRESS) AS x WITH OFFSET AS i
+          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS ADDR_CD_ADDRESS,
+    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(ADDRESS_TWO_ADDRESS) AS x WITH OFFSET AS i
+          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS ADDRESS_TWO_ADDRESS,
+    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(PHONE_NUM_PHONE) AS x WITH OFFSET AS i
+          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS PHONE_NUM_PHONE,
+    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(CIF_ID_IDENTIFIER) AS x WITH OFFSET AS i
+          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS CIF_ID_IDENTIFIER
+  )
+  FROM `YOUR_PROJECT.nayose.synthetic_records`
+),
+source AS (
   SELECT
     `YOUR_PROJECT.nayose`.read_value(CONT_ID, TRUE, v_nulls)              AS id,
     `YOUR_PROJECT.nayose`.read_value(FULL_NAME_KANA, FALSE, v_nulls)      AS FULL_NAME_KANA,
     `YOUR_PROJECT.nayose`.read_value(O_PERSON_NAME_KANA, FALSE, v_nulls)  AS O_PERSON_NAME_KANA,
     `YOUR_PROJECT.nayose`.read_value(LAST_NAME_KANA, FALSE, v_nulls)      AS LAST_NAME_KANA,
     `YOUR_PROJECT.nayose`.read_value(GIVEN_NAME_KANA, FALSE, v_nulls)     AS GIVEN_NAME_KANA,
-    `YOUR_PROJECT.nayose`.read_value(NYS_CNV_P_NAME_KANA, FALSE, v_nulls) AS NYS_CNV_P_NAME_KANA,
+    `YOUR_PROJECT.nayose`.read_value(NYS_CNV_P_NAME_KANA, FALSE, v_nulls) AS NYS_CNV_P_NAME_KANA,  -- a person's (P)
+    `YOUR_PROJECT.nayose`.read_value(NYS_CNV_O_NAME_KANA, FALSE, v_nulls) AS NYS_CNV_O_NAME_KANA,  -- an organization's (O)
+    `YOUR_PROJECT.nayose`.read_value(ORG_NAME_KANA, FALSE, v_nulls)       AS ORG_NAME_KANA,
+    -- the real file's lists, each its first item (firsts)
+    `YOUR_PROJECT.nayose`.read_value(STD_ADDRESS_ADDRESS, FALSE, v_nulls)        AS STD_ADDRESS_ADDRESS,
+    `YOUR_PROJECT.nayose`.read_value(ORIGINAL_ADDRESS_ADDRESS, FALSE, v_nulls)   AS ORIGINAL_ADDRESS_ADDRESS,
+    `YOUR_PROJECT.nayose`.read_value(SOURCE_ADDR_CD_ADDRESS, TRUE, v_nulls)     AS SOURCE_ADDR_CD_ADDRESS,
+    `YOUR_PROJECT.nayose`.read_value(POST_CD_ADDRESS, TRUE, v_nulls)            AS POST_CD_ADDRESS,
+    `YOUR_PROJECT.nayose`.read_value(POST_CD_KANA_ADDRESS, TRUE, v_nulls)       AS POST_CD_KANA_ADDRESS,
+    `YOUR_PROJECT.nayose`.read_value(ADDRESS_ONE_ADDRESS, FALSE, v_nulls)        AS ADDRESS_ONE_ADDRESS,
+    `YOUR_PROJECT.nayose`.read_value(ADDR_CD_ADDRESS, TRUE, v_nulls)            AS ADDR_CD_ADDRESS,
+    `YOUR_PROJECT.nayose`.read_value(ADDRESS_TWO_ADDRESS, FALSE, v_nulls)        AS ADDRESS_TWO_ADDRESS,
+    `YOUR_PROJECT.nayose`.read_value(PHONE_NUM_PHONE, TRUE, v_nulls)            AS PHONE_NUM_PHONE,
+    `YOUR_PROJECT.nayose`.read_value(CIF_ID_IDENTIFIER, TRUE, v_nulls)          AS CIF_ID_IDENTIFIER,
+    `YOUR_PROJECT.nayose`.read_value(BIRTH_DT, TRUE, v_nulls)             AS BIRTH_DT,
+    -- the generated data's
     `YOUR_PROJECT.nayose`.read_value(STD_ADDRESS, FALSE, v_nulls)         AS STD_ADDRESS,
     `YOUR_PROJECT.nayose`.read_value(ORIGINAL_ADDRESS, FALSE, v_nulls)    AS ORIGINAL_ADDRESS,
     `YOUR_PROJECT.nayose`.read_value(SOURCE_ADDR_CD, TRUE, v_nulls)       AS SOURCE_ADDR_CD,
@@ -1324,24 +1384,25 @@ WITH source AS (
     `YOUR_PROJECT.nayose`.read_value(CIF_ID, TRUE, v_nulls)               AS CIF_ID,
     `YOUR_PROJECT.nayose`.read_value(BIRTH_DATE, TRUE, v_nulls)           AS BIRTH_DATE,
     `YOUR_PROJECT.nayose`.read_value(PERSON_ORG_CODE, TRUE, v_nulls)      AS PERSON_ORG_CODE
-  FROM `YOUR_PROJECT.nayose.synthetic_records`
+  FROM firsts
 )
 SELECT
   id,
   FULL_NAME_KANA AS full_name,
-  COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA) AS person_name,
+  COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA, NYS_CNV_P_NAME_KANA) AS person_name,
   GIVEN_NAME_KANA AS given_name,
-  NYS_CNV_P_NAME_KANA AS company_name,
-  COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA, NYS_CNV_P_NAME_KANA) AS any_name,
-  COALESCE(STD_ADDRESS, ORIGINAL_ADDRESS) AS address,
-  SOURCE_ADDR_CD AS address_code,
-  COALESCE(POST_CD, POST_CD_KANA) AS postal_code,
-  ADDRESS_ONE AS prefecture,
-  ADDR_CD AS town_code,
-  ADDRESS_TWO AS city,
-  PHONE_NUM_4 AS phone,
-  CIF_ID AS customer_id,
-  BIRTH_DATE AS birth_date
+  COALESCE(NYS_CNV_O_NAME_KANA, ORG_NAME_KANA) AS company_name,
+  COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA, NYS_CNV_P_NAME_KANA,
+           NYS_CNV_O_NAME_KANA, ORG_NAME_KANA) AS any_name,
+  COALESCE(STD_ADDRESS_ADDRESS, ORIGINAL_ADDRESS_ADDRESS, STD_ADDRESS, ORIGINAL_ADDRESS) AS address,
+  COALESCE(SOURCE_ADDR_CD_ADDRESS, SOURCE_ADDR_CD) AS address_code,
+  COALESCE(POST_CD_ADDRESS, POST_CD_KANA_ADDRESS, POST_CD, POST_CD_KANA) AS postal_code,
+  COALESCE(ADDRESS_ONE_ADDRESS, ADDRESS_ONE) AS prefecture,
+  COALESCE(ADDR_CD_ADDRESS, ADDR_CD) AS town_code,
+  COALESCE(ADDRESS_TWO_ADDRESS, ADDRESS_TWO) AS city,
+  COALESCE(PHONE_NUM_PHONE, PHONE_NUM_4) AS phone,  -- the whole number (the real file), else its last four digits
+  COALESCE(CIF_ID_IDENTIFIER, CIF_ID) AS customer_id,
+  COALESCE(BIRTH_DT, BIRTH_DATE) AS birth_date
 FROM source;
 -- This is stage 1, records. It adds a batch of input records to the run's records. It sets aside the rows it can't
 -- resolve, standardizes each field, keeps each name in one field and reads placeholders as missing. Then it writes
@@ -1997,34 +2058,52 @@ levels AS (
 -- pairs of the records that fill both (…_anchored). Two different people rarely share both, so the pairs beyond what
 -- chance gives (each level's u) are matches, and λ is those matches over the share m of matches that agree on both.
 -- No constant measured on other data enters it: a file whose customer IDs join more or fewer of its matches gives
--- the same λ.
+-- the same λ. A build given a model (v_refit false) learns none, so it counts nothing.
 fit_prior AS (
   SELECT
     (SELECT COUNT(*) FROM fit_sample) AS records,
-    (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.compared) AS file_records,
-    (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.compared WHERE person_name IS NOT NULL AND birth_date IS NOT NULL) AS birth_anchored,
+    (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.compared WHERE v_refit) AS file_records,
+    (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.compared WHERE v_refit AND person_name IS NOT NULL AND birth_date IS NOT NULL)
+      AS birth_anchored,
     (SELECT COALESCE(SUM(`YOUR_PROJECT.nayose`.pairs_of(n)), 0) FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose`.compared
-       WHERE person_name IS NOT NULL AND birth_date IS NOT NULL GROUP BY person_name, birth_date)) AS birth_pairs,
-    (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.compared WHERE person_name IS NOT NULL AND phone IS NOT NULL) AS phone_anchored,
+       WHERE v_refit AND person_name IS NOT NULL AND birth_date IS NOT NULL GROUP BY person_name, birth_date))
+      AS birth_pairs,
+    (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.compared WHERE v_refit AND person_name IS NOT NULL AND phone IS NOT NULL) AS phone_anchored,
     (SELECT COALESCE(SUM(`YOUR_PROJECT.nayose`.pairs_of(n)), 0) FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose`.compared
-       WHERE person_name IS NOT NULL AND phone IS NOT NULL GROUP BY person_name, phone)) AS phone_pairs
+       WHERE v_refit AND person_name IS NOT NULL AND phone IS NOT NULL GROUP BY person_name, phone)) AS phone_pairs
 ),
 -- EM learns in sessions, one for each field it pairs records by ([fit] em_sessions): the sample's pairs that share
 -- a phone, an address, a birth date or a name. Each pattern of levels is stored once, with its count of pairs. A
 -- session can't learn the comparison its field chose the pairs by, as every pair agrees on it, so that comparison is
--- NULL in its session.
+-- NULL in its session. A value that v_oversized sampled records or more hold (em_crowded) pairs none of them, as a
+-- key's block of that size is no one entity's: so a session learns from fewer than v_fit_records · v_oversized / 2
+-- pairs, however common a name or a birth date is.
+em_crowded AS (
+  SELECT 'phone' AS session, phone AS value FROM fit_sample WHERE phone IS NOT NULL
+  GROUP BY phone HAVING COUNT(*) >= v_oversized
+  UNION ALL SELECT 'address', address__address FROM fit_sample WHERE address__address IS NOT NULL
+  GROUP BY address__address HAVING COUNT(*) >= v_oversized
+  UNION ALL SELECT 'birth', birth_date FROM fit_sample WHERE birth_date IS NOT NULL
+  GROUP BY birth_date HAVING COUNT(*) >= v_oversized
+  UNION ALL SELECT 'name', person_name FROM fit_sample WHERE person_name IS NOT NULL
+  GROUP BY person_name HAVING COUNT(*) >= v_oversized
+),
 em_pairs AS (  -- a pair keeps its two records whole, and name_score runs once a pair for name_level
   SELECT 'phone' AS session, x, y, `YOUR_PROJECT.nayose`.name_score(x, y) AS s_name
   FROM fit_sample AS x JOIN fit_sample AS y ON x.phone = y.phone AND x.id < y.id
+  WHERE x.phone NOT IN (SELECT value FROM em_crowded WHERE session = 'phone')
   UNION ALL
   SELECT 'address', x, y, `YOUR_PROJECT.nayose`.name_score(x, y)
   FROM fit_sample AS x JOIN fit_sample AS y ON x.address__address = y.address__address AND x.id < y.id
+  WHERE x.address__address NOT IN (SELECT value FROM em_crowded WHERE session = 'address')
   UNION ALL
   SELECT 'birth', x, y, `YOUR_PROJECT.nayose`.name_score(x, y)
   FROM fit_sample AS x JOIN fit_sample AS y ON x.birth_date = y.birth_date AND x.id < y.id
+  WHERE x.birth_date NOT IN (SELECT value FROM em_crowded WHERE session = 'birth')
   UNION ALL
   SELECT 'name', x, y, CAST(NULL AS FLOAT64)  -- its name level is NULL: no name_score
   FROM fit_sample AS x JOIN fit_sample AS y ON x.person_name = y.person_name AND x.id < y.id
+  WHERE x.person_name NOT IN (SELECT value FROM em_crowded WHERE session = 'name')
 ),
 em_patterns AS (
   SELECT session, name, company, address, phone, cif, birth, COUNT(*) AS pairs
@@ -2673,14 +2752,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT 'd4ca1297d1e880f0eba6783328cb22ca642dcee813e9912c65e73b5a39ef8625' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT '53110c36f4795eab4bda19ee5dbf9572743fe450add02b0418c3500f92cc2804' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'd4ca1297d1e880f0eba6783328cb22ca642dcee813e9912c65e73b5a39ef8625', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '53110c36f4795eab4bda19ee5dbf9572743fe450add02b0418c3500f92cc2804', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -2777,7 +2856,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'd4ca1297d1e880f0eba6783328cb22ca642dcee813e9912c65e73b5a39ef8625', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '53110c36f4795eab4bda19ee5dbf9572743fe450add02b0418c3500f92cc2804', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

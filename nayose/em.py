@@ -166,10 +166,11 @@ def comparisons(levels: list[dict]) -> list[str]:
 
 def learn(levels: list[dict], counts: dict, prior_counts: dict, patterns: list[dict], settings: dict,
           file_exact: dict[str, dict[str, float]]) -> dict:
-    """Learn the model on the sample: u, then m by the EM sessions in order and λ from the anchors, REFITS times.
+    """Learn the model on the sample: u, then m by the EM sessions in order and λ from the anchors, REFITS times,
+    then m once more at the λ it is given with.
 
     `file_exact` is each counted level's u on the file, where the anchors are counted. Raises ValueError when no
-    session's field joins two records of the sample, or the anchors give no evidence (prior_rate).
+    session's field joins two records of the sample, or no anchor gives evidence (anchor_counts, usable).
     """
     names = comparisons(levels)
     model, filled_u = sample_u(levels, counts, names)
@@ -184,11 +185,13 @@ def learn(levels: list[dict], counts: dict, prior_counts: dict, patterns: list[d
     with_pairs = [s for s in settings["em_sessions"] if s["field"] in em_pairs]
     # λ is a per-pair rate: counted on the file, it is rescaled to the sample's size, as fitted() rescales it back
     scale = (prior_counts["file_records"] - 1) / max(records - 1, 1)
-    anchors = anchor_counts(prior_counts, file_exact)
-    lam = prior_rate(anchors, [START_M, START_M]) * scale
+    found = anchor_counts(prior_counts, file_exact)
+    anchors, lam = found[0], prior_rate(found[0], [START_M, START_M]) * scale
     for _ in range(REFITS):
-        learned, filled_m = learn_m(model, with_pairs, patterns_of, names, min(lam, LAMBDA_CAP))
-        lam = prior_rate(anchors, anchor_m(model, filled_m, anchors["anchor"])) * scale
+        _, filled_m = learn_m(model, with_pairs, patterns_of, names, min(lam, LAMBDA_CAP))
+        anchors, m = usable(model, found, filled_m)
+        lam = prior_rate(anchors, m) * scale
+    learned, filled_m = learn_m(model, with_pairs, patterns_of, names, min(lam, LAMBDA_CAP))
     adjusted = sensible_m(model, {tuple(x) for x in filled_m})
     skipped = [s for s in sessions if s not in em_pairs]
     by_session = {s: [[name, label, m] for (name, label), m in m_of.items()] for s, m_of in learned.items()}
@@ -209,39 +212,47 @@ def sample_u(levels: list[dict], counts: dict, names: list[str]) -> tuple[dict, 
     return model, filled_u
 
 
-def anchor_counts(prior_counts: dict, file_exact: dict[str, dict[str, float]]) -> dict:
-    """Return the file's evidence for λ: of the anchors, the one whose matches beyond chance are surest.
+def anchor_counts(prior_counts: dict, file_exact: dict[str, dict[str, float]]) -> list[dict]:
+    """Return the file's evidence for λ: the anchors with matches beyond chance, the surest first.
 
     For each anchor, the name with one of ANCHORS: the pairs equal on both, those chance gives, and the pairs that fill
     both. Chance is the two levels' u on the file, multiplied: two different people agree on a name and on a birth date
-    (or a phone) independently. The surest has the most matches beyond chance for the noise in its count (its square
+    (or a phone) independently. An anchor whose two levels weren't both counted on the file has no chance to take
+    away, so it gives no evidence. The surest has the most matches beyond chance for the noise in its count (its square
     root). Raises ValueError when no anchor's pairs are more than chance gives.
     """
-    found = []
+    found, uncounted = [], []
     for other in ANCHORS:
         anchored, agree = prior_counts[f"{other}_anchored"], prior_counts[f"{other}_pairs"]
+        u_name, u_other = file_exact.get("name", {}).get("exact"), file_exact.get(other, {}).get("exact")
+        if u_name is None or u_other is None:
+            uncounted.append(other)
+            continue
         filled = anchored * (anchored - 1) / 2
-        chance = filled * file_exact.get("name", {}).get("exact", 0.0) * file_exact.get(other, {}).get("exact", 0.0)
+        chance = filled * u_name * u_other
         if agree - chance >= 1:
             found.append(dict(anchor=other, agree=agree, chance=chance, filled=filled, anchored=anchored))
     if not found:
         raise ValueError(f"no more pairs of the {prior_counts['file_records']:,} records agree on name and "
                          f"{' or on name and '.join(ANCHORS)} than chance gives, so the chance that two records match "
-                         "can't be estimated: map person_name, and birth_date or phone, to filled columns")
-    return max(found, key=lambda a: (a["agree"] - a["chance"]) / math.sqrt(a["agree"]))
+                         "can't be estimated: map person_name, and birth_date or phone, to filled columns"
+                         + (f" (the file has no pair counted at the name's and {' and '.join(uncounted)}'s exact "
+                            "levels, labelled exact in config.toml)" if uncounted else ""))
+    return sorted(found, key=lambda a: -(a["agree"] - a["chance"]) / math.sqrt(a["agree"]))
 
 
-def anchor_m(model: dict, filled_m: list[list[str]], other: str) -> list[float]:
-    """Return the m of the name's and `other`'s exact levels as EM learned them.
+def usable(model: dict, found: list[dict], filled_m: list[list[str]]) -> tuple[dict, list[float]]:
+    """Return the surest of the anchors `found` whose two exact levels EM learned, with those levels' m.
 
-    Raises ValueError where no session learned one (its m is its u)."""
-    out = []
-    for name in ("name", other):
-        if [name, "exact"] in filled_m:
-            raise ValueError(f"no EM session learned how often a match's {name} is exact, which λ is counted by: "
-                             f"add a session ([fit] em_sessions) on a field other than {name}")
-        out.append(next(lv["m"] for lv in model["levels"] if lv["comparison"] == name and lv["label"] == "exact"))
-    return out
+    `filled_m` holds the levels no session learned, whose m learn_m filled as u. Raises ValueError when no anchor's
+    two levels were both learned.
+    """
+    m_of = {lv["comparison"]: lv["m"] for lv in model["levels"] if lv["label"] == "exact"}
+    for a in found:
+        if not any([name, "exact"] in filled_m for name in ("name", a["anchor"])):
+            return a, [m_of["name"], m_of[a["anchor"]]]
+    raise ValueError(f"no EM session learned how often a match's name and {' or '.join(a['anchor'] for a in found)} "
+                     "are exact, which λ is counted by: add a session ([fit] em_sessions) on another field")
 
 
 def prior_rate(anchors: dict, m: list[float]) -> float:
@@ -375,8 +386,8 @@ def share(expected: dict, key: tuple[str, int], filled: float, levels: int) -> f
     moves no m by much, but a level that a few matches never reached can't weigh -50 bits: m is at least
     1/(levels · (filled + 1)).
     """
-    if key not in expected or not filled:
-        return None  # no pair reached it
+    if key not in expected or not filled or expected[key] / filled < 1e-300:
+        return None  # no pair reached it, or only pairs whose chance of a match is nothing
     return (expected[key] + 1 / levels) / (filled + 1)
 
 

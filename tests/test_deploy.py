@@ -184,9 +184,13 @@ class Recorded:  # a BigQuery client that records what it is sent
         self.loaded.append((table, list(uris)))
         return SimpleNamespace(result=lambda: None)
 
+    def get_table(self, table):  # a list column given plain, as text; every other column as the load leaves it
+        return SimpleNamespace(schema=[SimpleNamespace(name="PHONE_NUM_PHONE", field_type="STRING", mode="NULLABLE")])
+
 
 MODULE = SimpleNamespace(QueryJobConfig=lambda **k: SimpleNamespace(**k), ConnectionProperty=lambda key, value: SimpleNamespace(key=key, value=value),
-                         LoadJobConfig=lambda **k: SimpleNamespace(**k), ScalarQueryParameter=lambda *a: a, ArrayQueryParameter=lambda *a: a)
+                         LoadJobConfig=lambda **k: SimpleNamespace(**k), ScalarQueryParameter=lambda *a: a, ArrayQueryParameter=lambda *a: a,
+                         ParquetOptions=SimpleNamespace)
 
 
 def test_data_console_holds_what_scripts_console_files_writes(tmp_path):  # docs/console.md's first test, never stale
@@ -198,9 +202,12 @@ def test_data_console_holds_what_scripts_console_files_writes(tmp_path):  # docs
     kept = DEPLOY.parent / "data" / "console"
     assert (tmp_path / "deploy.sql").read_bytes() == (kept / "deploy.sql").read_bytes(), \
         "data/console/deploy.sql is stale: python scripts/console_files.py --sql-only"
-    for name in ("synthetic_first.parquet", "synthetic_batch.parquet"):  # what the mapping reads, every column as text
+    lists = set(nayose.config()["input"]["lists"])
+    for name in ("synthetic_first.parquet", "synthetic_batch.parquet"):  # what the mapping reads: text, or lists of text
         schema = pq.read_schema(kept / name)
-        assert schema.names == nayose.config()["input"]["columns"] and {str(t) for t in schema.types} <= {"string", "large_string"}
+        assert schema.names == nayose.config()["input"]["columns"]
+        assert {str(f.type) for f in schema if f.name not in lists} <= {"string", "large_string"}
+        assert all(str(f.type.value_type) in {"string", "large_string"} for f in schema if f.name in lists)
 
 
 def test_the_deploy_as_files_holds_every_statement_and_sends_nothing(tmp_path):
@@ -228,6 +235,8 @@ def test_a_job_loads_its_input_into_the_dataset_and_calls_its_procedure(monkeypa
     client = Recorded()
     assert run.main(["p.run", "build", "gs://b/in/records.parquet"], client=client, bigquery=MODULE) == 0
     assert client.loaded == [("p.run.input", ["gs://b/in/records.parquet"])] and "CALL `p.run`.build(TRUE)" in client.sent
+    assert ("CREATE OR REPLACE TABLE `input` AS SELECT * REPLACE (IF(`PHONE_NUM_PHONE` IS NULL, [], "
+            "[CAST(`PHONE_NUM_PHONE` AS STRING)]) AS `PHONE_NUM_PHONE`) FROM `input`") in client.sent  # a list of it
     assert run.main(["p.run", "update", "gs://b/in/batch.parquet"], client=client, bigquery=MODULE) == 0
     assert "CALL `p.run`.build(FALSE)" in client.sent  # an update: the build's procedure, no new run
     client = Recorded()

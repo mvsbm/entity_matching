@@ -309,34 +309,52 @@ levels AS (
 -- pairs of the records that fill both (…_anchored). Two different people rarely share both, so the pairs beyond what
 -- chance gives (each level's u) are matches, and λ is those matches over the share m of matches that agree on both.
 -- No constant measured on other data enters it: a file whose customer IDs join more or fewer of its matches gives
--- the same λ.
+-- the same λ. A build given a model (@refit false) learns none, so it counts nothing.
 fit_prior AS (
   SELECT
     (SELECT COUNT(*) FROM fit_sample) AS records,
-    (SELECT COUNT(*) FROM compared) AS file_records,
-    (SELECT COUNT(*) FROM compared WHERE person_name IS NOT NULL AND birth_date IS NOT NULL) AS birth_anchored,
+    (SELECT COUNT(*) FROM compared WHERE @refit) AS file_records,
+    (SELECT COUNT(*) FROM compared WHERE @refit AND person_name IS NOT NULL AND birth_date IS NOT NULL)
+      AS birth_anchored,
     (SELECT COALESCE(SUM(pairs_of(n)), 0) FROM (SELECT COUNT(*) AS n FROM compared
-       WHERE person_name IS NOT NULL AND birth_date IS NOT NULL GROUP BY person_name, birth_date)) AS birth_pairs,
-    (SELECT COUNT(*) FROM compared WHERE person_name IS NOT NULL AND phone IS NOT NULL) AS phone_anchored,
+       WHERE @refit AND person_name IS NOT NULL AND birth_date IS NOT NULL GROUP BY person_name, birth_date))
+      AS birth_pairs,
+    (SELECT COUNT(*) FROM compared WHERE @refit AND person_name IS NOT NULL AND phone IS NOT NULL) AS phone_anchored,
     (SELECT COALESCE(SUM(pairs_of(n)), 0) FROM (SELECT COUNT(*) AS n FROM compared
-       WHERE person_name IS NOT NULL AND phone IS NOT NULL GROUP BY person_name, phone)) AS phone_pairs
+       WHERE @refit AND person_name IS NOT NULL AND phone IS NOT NULL GROUP BY person_name, phone)) AS phone_pairs
 ),
 -- EM learns in sessions, one for each field it pairs records by ([fit] em_sessions): the sample's pairs that share
 -- a phone, an address, a birth date or a name. Each pattern of levels is stored once, with its count of pairs. A
 -- session can't learn the comparison its field chose the pairs by, as every pair agrees on it, so that comparison is
--- NULL in its session.
+-- NULL in its session. A value that @oversized sampled records or more hold (em_crowded) pairs none of them, as a
+-- key's block of that size is no one entity's: so a session learns from fewer than @fit_records · @oversized / 2
+-- pairs, however common a name or a birth date is.
+em_crowded AS (
+  SELECT 'phone' AS session, phone AS value FROM fit_sample WHERE phone IS NOT NULL
+  GROUP BY phone HAVING COUNT(*) >= @oversized
+  UNION ALL SELECT 'address', address__address FROM fit_sample WHERE address__address IS NOT NULL
+  GROUP BY address__address HAVING COUNT(*) >= @oversized
+  UNION ALL SELECT 'birth', birth_date FROM fit_sample WHERE birth_date IS NOT NULL
+  GROUP BY birth_date HAVING COUNT(*) >= @oversized
+  UNION ALL SELECT 'name', person_name FROM fit_sample WHERE person_name IS NOT NULL
+  GROUP BY person_name HAVING COUNT(*) >= @oversized
+),
 em_pairs AS (  -- a pair keeps its two records whole, and name_score runs once a pair for name_level
   SELECT 'phone' AS session, x, y, name_score(x, y) AS s_name
   FROM fit_sample AS x JOIN fit_sample AS y ON x.phone = y.phone AND x.id < y.id
+  WHERE x.phone NOT IN (SELECT value FROM em_crowded WHERE session = 'phone')
   UNION ALL
   SELECT 'address', x, y, name_score(x, y)
   FROM fit_sample AS x JOIN fit_sample AS y ON x.address__address = y.address__address AND x.id < y.id
+  WHERE x.address__address NOT IN (SELECT value FROM em_crowded WHERE session = 'address')
   UNION ALL
   SELECT 'birth', x, y, name_score(x, y)
   FROM fit_sample AS x JOIN fit_sample AS y ON x.birth_date = y.birth_date AND x.id < y.id
+  WHERE x.birth_date NOT IN (SELECT value FROM em_crowded WHERE session = 'birth')
   UNION ALL
   SELECT 'name', x, y, CAST(NULL AS FLOAT64)  -- its name level is NULL: no name_score
   FROM fit_sample AS x JOIN fit_sample AS y ON x.person_name = y.person_name AND x.id < y.id
+  WHERE x.person_name NOT IN (SELECT value FROM em_crowded WHERE session = 'name')
 ),
 em_patterns AS (
   SELECT session, name, company, address, phone, cif, birth, COUNT(*) AS pairs

@@ -77,6 +77,9 @@ def got(tmp_path_factory, population) -> dict:
         out[f"lookup.{rid}"] = hashlib.sha256(json.dumps(nayose.lookup(engine, record=rid), ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
     for i, values in enumerate(({"FULL_NAME_KANA": first["FULL_NAME_KANA"].dropna().iloc[0], "PHONE_NUM_4": "1234"}, {"POST_CD": first["POST_CD"].dropna().iloc[0]})):
         out[f"lookup.values{i}"] = hashlib.sha256(json.dumps(nayose.lookup(engine, values=values), ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
+    name = first["FULL_NAME_KANA"].dropna().iloc[0]  # a list column's value, typed: a list of that one item
+    assert (nayose.lookup(engine, values={"FULL_NAME_KANA": name, "PHONE_NUM_PHONE": "1234"})
+            == nayose.lookup(engine, values={"FULL_NAME_KANA": name, "PHONE_NUM_4": "1234"}))
     g.df.head(3).assign(CONT_ID=[f"7{j:09d}" for j in range(3)]).to_parquet(tmp / "tiny0.parquet", index=False)  # two small updates
     one = g.df.head(1).assign(**{c: None for c in g.df.columns if c not in ("CONT_ID", "FULL_NAME_KANA")})
     one.assign(CONT_ID="6000000000", FULL_NAME_KANA="ヌヌヌ ヌヌ").to_parquet(tmp / "tiny1.parquet", index=False)  # a record filling only its name
