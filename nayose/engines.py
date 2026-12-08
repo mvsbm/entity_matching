@@ -1,12 +1,14 @@
 """Where nayose's SQL runs. The SQL is BigQuery's (nayose/sql/), and the two engines differ only here:
 
     BigQuery   runs it as written, in a session of the job's own. A run's tables are in its dataset, and so are the
-               functions it calls by name (cl_*, er_hash, nfkc, one_byte_hash, and the Python UDFs fit_model and
-               entities_of), which the deploy makes there (nayose.procedures).
+               functions it calls by name (cl_*, er_hash, first_item, row_hash, nfkc, one_byte_hash, and the Python
+               UDFs fit_model and entities_of), which the deploy makes there (nayose.procedures).
     DuckDB     translates it first (sqlglot, BigQuery → DuckDB), refusing a form whose translation changes what it
                gives (AVOID, avoided()). It calls twins of the same functions: for cl_*, DuckDB's own where both
                strings are one byte a character (native), else rapidfuzz; Arrow's utf8_normalize for nfkc; numpy for
-               one_byte_hash; a macro for er_hash.
+               one_byte_hash; macros for er_hash, and for first_item (DuckDB's vectorized list_any_value: a subquery
+               a row, as BigQuery's, would make DuckDB hold every row's columns once for each list) and row_hash
+               (DuckDB's hash of the row: no JSON string a row, as BigQuery's builds).
 
 Both answer the same verbs (nayose.Engine): run (a statement, nothing back), rows, value, frame (small results only:
 a step's tables stay in the engine); put (a small frame as a table, such as the model EM learns); read_parquet (input
@@ -265,6 +267,11 @@ class DuckDB:
         # the portable hash: MD5's first 15 hex digits as an integer, as BigQuery's er_hash (functions())
         self.con.execute("CREATE OR REPLACE TEMP MACRO er_hash(x) AS "
                          "('0x' || substr(md5(coalesce(CAST(x AS VARCHAR), '')), 1, 15))::BIGINT")
+        # a list's first item that isn't NULL, as text; a row's hash (each engine's own: compared within a run only)
+        self.con.execute("CREATE OR REPLACE TEMP MACRO first_item(a) AS CAST(list_any_value(a) AS VARCHAR)")
+        # hash(r) is one for a NULL list, [] and [NULL], as a BigQuery table holds no NULL array and the mapping
+        # reads all three as missing; hash(to_json(r)) tells them apart, three times slower on 194 columns
+        self.con.execute("CREATE OR REPLACE TEMP MACRO row_hash(r) AS hash(r)")
         for name in FUNCTIONS:  # cl_*: DuckDB's own function where it answers as the twin does (native), else the twin
             self.con.create_function(f"twin_{name}", compare(name), ["VARCHAR", "VARCHAR"], "DOUBLE", type="arrow")
             self.con.create_function(f"twin_{name}_cut", compare(name, cut=True), ["VARCHAR", "VARCHAR", "DOUBLE"],
@@ -361,8 +368,8 @@ def calls_of(names, flags: int = 0) -> re.Pattern:
 
 
 # a call of the method's JavaScript, Python and portable functions, which functions() makes
-CALLS = calls_of([*(f"cl_{n}(?:_cut)?" for n in FUNCTIONS), "er_hash", "nfkc", "one_byte_hash", "fit_model",
-                  "entities_of"], re.I)
+CALLS = calls_of([*(f"cl_{n}(?:_cut)?" for n in FUNCTIONS), "er_hash", "first_item", "row_hash", "nfkc",
+                  "one_byte_hash", "fit_model", "entities_of"], re.I)
 OWN = calls_of(method_functions())  # a call of the method's SQL functions: the deploy made each in the dataset
 
 
