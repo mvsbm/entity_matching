@@ -26,7 +26,11 @@ def test_a_run_is_built_updated_matched_decided_and_looked_up_in_its_folder(tmp_
     g.df.iloc[half:].to_parquet(tmp_path / "batch.parquet", index=False)
     run = tmp_path / "run"
     code, said = job("build", tmp_path / "first.parquet", "--out", run)
-    assert code == 0 and said["records"] == half and (run / "run.duckdb").is_file() and "· build ·" in (run / "report.txt").read_text(encoding="utf-8")
+    built = (run / "report.txt").read_text(encoding="utf-8")
+    assert code == 0 and said["records"] == half and (run / "run.duckdb").is_file() and "· build ·" in built
+    assert "\nMISSED  (" in built and built.endswith("none yet: python -m nayose match --out RUN --threshold 0 --sample 400 "
+                                                    "lists pairs across the bands for people to decide; python -m nayose "
+                                                    "decide FILE --out RUN reads them back\n\n")  # REVIEWED: last
     assert job("build", tmp_path / "first.parquet", "--out", run)[0] == 2  # a folder that holds a run: refused without --overwrite
     code, said = job("update", tmp_path / "batch.parquet", "--out", run)
     told = (run / "report.txt").read_text(encoding="utf-8")
@@ -37,9 +41,14 @@ def test_a_run_is_built_updated_matched_decided_and_looked_up_in_its_folder(tmp_
     table = pd.read_parquet(said["into"])
     assert code == 0 and said["pairs"] == len(table) > 0 and table["decision"].isna().all()
     assert job("match", "--out", run, "--threshold", -5)[0] == 2  # below keep_from: the run keeps no pair there
+    code, said = job("match", "--out", run, "--threshold", 0, "--sample", 12)  # as many from each band of points
+    sample = pd.read_parquet(said["into"])
+    assert code == 0 and said["pairs"] == len(sample) <= 12 and sample["points"].ge(6).any() and sample["points"].lt(4).any()
     table.head(3).assign(decision="match")[["id_l", "id_r", "decision"]].to_parquet(tmp_path / "decided.parquet", index=False)
     code, said = job("decide", tmp_path / "decided.parquet", "--out", run)
     assert code == 0 and said["decisions"] == 3 and said["entities"] < len(g.df)
+    reviewed = (run / "report.txt").read_text(encoding="utf-8")
+    assert reviewed.startswith(told.partition("REVIEWED  (")[0]) and "match_share" in reviewed.partition("REVIEWED  (")[2]
     code, said = job("match", "--out", run, "--threshold", 6)  # again: no pair decided, nor any pair now one entity
     again, decided = pd.read_parquet(said["into"]), set(zip(table["id_l"].head(3), table["id_r"].head(3)))
     gold = DuckDB(run / "run.duckdb")
@@ -89,8 +98,6 @@ def test_a_second_writer_is_told_to_try_again_later(tmp_path, population):
 def test_people_s_decisions_are_read_in_either_order_and_any_width_of_space_once_each_and_refused_where_they_name_nothing(tmp_path):
     engine = DuckDB()
     engine.run("CREATE TABLE records AS SELECT * FROM UNNEST(['a', 'b', 'c', 'd']) AS id")
-    for c in ("kind", "kind_p", "kind_by", "kind_flagged"):
-        engine.run(f"ALTER TABLE records ADD COLUMN {c} {'BOOLEAN' if c == 'kind_flagged' else 'DOUBLE' if c == 'kind_p' else 'VARCHAR' if c == 'kind_by' else 'INTEGER'}")
     nayose.decide(engine, [])
 
     def given(rows: list[tuple], columns: tuple = ("id_l", "id_r", "decision")) -> int:  # the decisions stored after
@@ -122,32 +129,27 @@ def test_an_update_is_refused_once_the_method_its_values_or_the_mapping_changed_
         nayose.update(engine, [tmp_path / "in.parquet"])
 
 
-def test_each_generator_s_candidates_and_matches_are_counted_and_the_generators_that_can_go_lose_none(tmp_path, population):
-    import importlib.util
-    import duckdb
-    import nayose
-    from nayose.engines import DuckDB
-    spec = importlib.util.spec_from_file_location("generator_quality", Path(__file__).resolve().parents[1] / "scripts" / "generator_quality.py")
-    quality = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(quality)
+def test_a_build_s_report_shows_what_helps_make_keys_and_the_matches_they_miss_as_counts_alone(tmp_path, population):
+    from nayose import reporting
     population.df.to_parquet(tmp_path / "in.parquet", index=False)
-    population.truth.to_parquet(tmp_path / "truth.parquet", index=False)
-    engine = DuckDB(tmp_path / "run.duckdb")
+    engine, c = DuckDB(), nayose.config()
     nayose.build(engine, [tmp_path / "in.parquet"])
-    engine.close()
-    got = quality.measure(tmp_path, tmp_path / "truth.parquet", 6.0)
-    used = set(nayose.config()["score"]["generators"])
-    assert {r["generator"] for r in got["generators"]} == used and got["matches"] >= got["true"] > 0
-    assert all(r["only"] == 0 for r in got["generators"] if r["generator"] in got["drop"])
-    con = duckdb.connect(str(tmp_path / "run.duckdb"), read_only=True)
-    lost = con.execute("SELECT COUNT(*) FROM scored WHERE rule IS NULL AND points >= 6 AND named AND generators IS NOT NULL "
-                       "AND list_has_all(?, string_split(generators, '+'))", [got["drop"]]).fetchone()[0]
-    text = quality.report(got, truth=True)
+    sections = reporting.report_keys(engine, c)
+    text = "\n".join(line for section in sections for line in section)
+    heads = [section[0].split("  (")[0] for section in sections]
+    assert heads == ["FILLED TOGETHER", "SHAPES", "KEYS", "MISSED", "DIFFERENCES", "CONFUSED"]
+    matches = engine.value("SELECT COUNT(*) FROM scored WHERE rule IS NOT NULL OR (points >= 6 AND named)")
+    assert f"  matches ({min(matches, reporting.READ):,} pairs)" in text and "can go together, losing no match: " in text
     values = {str(v) for v in population.df.stack().unique() if len(str(v)) > 3}
-    assert got["drop"] and lost == 0 and not [v for v in values if v in text]  # some go, none lost; no record's value shown
-    listed = con.execute("SELECT COUNT(*) FROM (SELECT unnest(string_split(generators, '+')) FROM cands)").fetchone()[0]
-    alone = con.execute("SELECT COUNT(*) FROM scored WHERE rule IS NULL AND points >= 6 AND named AND generators NOT LIKE '%+%'").fetchone()[0]
-    assert sum(r["candidates"] for r in got["generators"]) == listed and sum(r["only"] for r in got["generators"]) == alone
+    assert not [v for v in values if v in text]  # no record's value shown
+    engine.run("DELETE FROM every_key WHERE id IN (SELECT id_l FROM scored WHERE points >= 6 AND named ORDER BY id_l LIMIT 5)")
+    engine.run("DELETE FROM scored WHERE points >= 6 AND named")  # the run's matches gone, some records' keys too: all missed
+    text = "\n".join(reporting.report_missed(engine, 10_000, 6.0))
+    found, lost, keyed = engine.rows("SELECT (SELECT COUNT(*) FROM probe), COUNT(*), COUNT(CASE WHEN keyed THEN 1 END) "
+                                     "FROM missed_pairs")[0]
+    assert found == lost > keyed > 0 and f"the run listed 0; a key holds {keyed:,}" in text
+    assert reporting.difference("サトウ", "サトオ", "サトウ", "サトオ") == ("1 replaced, end", ("ウ", "オ"))
+    assert reporting.difference("ガク", "カク", "カク", "カク")[0] == "same once folded" and reporting.shape("03-1234 ｱ") == "D2-D4_ｋ"
 
 
 def test_a_build_runs_on_a_file_where_a_compared_field_is_never_filled(tmp_path, population):

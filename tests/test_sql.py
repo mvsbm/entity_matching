@@ -279,7 +279,7 @@ def test_no_column_is_read_bare_where_a_from_item_of_its_name_is_in_scope():  # 
     from sqlglot import exp
     from sqlglot.optimizer.scope import Scope, build_scope, traverse_scope
     c = nayose.config()
-    tables = {"input": set(c["input"]["columns"]), "name_weights": {"term", "coef"},
+    tables = {"input": set(c["input"]["columns"]),
               "given": {"id_l", "id_r", "decision", "why"}, "method": {"fingerprint"}}  # what Python makes
     clashes = []
     for path in IN_ORDER:

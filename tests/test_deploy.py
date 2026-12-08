@@ -196,34 +196,28 @@ def test_data_console_holds_what_scripts_console_files_writes(tmp_path):  # docs
     spec.loader.exec_module(files)
     assert files.main([str(tmp_path), "--sql-only"]) == 0
     kept = DEPLOY.parent / "data" / "console"
-    for name in ("deploy.sql", "name_weights.csv"):
-        assert (tmp_path / name).read_bytes() == (kept / name).read_bytes(), \
-            f"data/console/{name} is stale: python scripts/console_files.py --sql-only"
+    assert (tmp_path / "deploy.sql").read_bytes() == (kept / "deploy.sql").read_bytes(), \
+        "data/console/deploy.sql is stale: python scripts/console_files.py --sql-only"
     for name in ("synthetic_first.parquet", "synthetic_batch.parquet"):  # what the mapping reads, every column as text
         schema = pq.read_schema(kept / name)
         assert schema.names == nayose.config()["input"]["columns"] and {str(t) for t in schema.types} <= {"string", "large_string"}
 
 
-def test_the_deploy_as_files_holds_every_statement_and_the_name_model_and_sends_nothing(tmp_path):
-    import pandas as pd
+def test_the_deploy_as_files_holds_every_statement_and_sends_nothing(tmp_path):
     assert script("deploy").main(["p.run", "--sql", str(tmp_path)], client=None, bigquery=None) == 0  # no client made
     sql = (tmp_path / "deploy.sql").read_text(encoding="utf-8")
     assert sql == ";\n\n".join([*stubs("p.run"), *functions("p.run"), *procedures("p.run")]) + ";\n"
     assert len(sql.encode()) < 1024 ** 2  # the console's limit: 1 MB a query
-    weights = pd.read_csv(tmp_path / "name_weights.csv", keep_default_na=False, float_precision="round_trip")
-    assert weights.values.tolist() == nayose.name_weights().values.tolist()  # every term and weight, to the last bit
 
 
-def test_the_deploy_makes_stubs_then_the_functions_and_the_name_model_then_the_procedures():
+def test_the_deploy_makes_stubs_then_the_functions_then_the_procedures():
     client = Recorded()
     assert script("deploy").main(["p.run"], client=client, bigquery=MODULE) == 0
     made = [s for s in client.sent if s.startswith("CREATE OR REPLACE")]
     assert made[:3] == stubs("p.run") and all("ERROR('deploy: " in s for s in made[:3])  # a deploy stopped: jobs refuse
     assert made[3].startswith("CREATE OR REPLACE FUNCTION `p.run`.cl_") and made[-1].startswith("CREATE OR REPLACE PROCEDURE `p.run`.match(")
-    table, rows, before = client.loaded[0]
-    first_procedure = next(i for i, s in enumerate(client.sent) if s.startswith("CREATE OR REPLACE PROCEDURE `p.run`.build(v_new_run BOOL) OPTIONS"))
-    assert table == "p.run.name_weights" and rows > 1000  # after the stubs and the functions, before any job's procedure
-    assert len(stubs("p.run")) + len(functions("p.run")) <= before <= first_procedure
+    every = [*stubs("p.run"), *functions("p.run"), *procedures("p.run")]
+    assert not client.loaded and [s for s in client.sent if s in every] == every  # each once, in this order
     for stub, real in zip(stubs("p.run"), [s for s in made if s.startswith("CREATE OR REPLACE PROCEDURE") and " OPTIONS" in s]):
         assert stub.split("\n")[0] == real.split(" OPTIONS")[0]  # each stub takes what its job's procedure takes
 
@@ -368,9 +362,9 @@ def test_a_job_on_bigquery_is_all_or_nothing_and_says_how_each_way_it_ends(monke
     run = script("run")
     monkeypatch.setattr(run.nayose, "report_text", lambda engine, steps, job: "")
     build = ["p.run", "build", "gs://b/x.parquet"]
-    before = {"records": 1, "scored": 1, "decisions": 1, "name_weights": 1}
+    before = {"records": 1, "scored": 1, "decisions": 1}
     made = {"records": 2, "scored": None, "report_steps": 2}  # what the procedure leaves: one replaced, one dropped, one new
-    after = {"records": 2, "decisions": 1, "name_weights": 1, "report_steps": 2}  # the loaded input dropped too
+    after = {"records": 2, "decisions": 1, "report_steps": 2}  # the loaded input dropped too
 
     def ends(client, argv=build) -> tuple[int, dict]:  # the exit code, and the JSON line said last
         code = run.main(argv, client=client, bigquery=MODULE)
@@ -380,8 +374,8 @@ def test_a_job_on_bigquery_is_all_or_nothing_and_says_how_each_way_it_ends(monke
     code, said = ends(done)
     assert code == 0 and said["severity"] == "INFO" and "seconds" in said and done.tables == after  # no mark, no clone left
     cloned = set(re.findall(r"CLONE `p\.run`\.(\w+)", "\n".join(done.sent)))
-    assert cloned == {"records", "scored", "decisions"}  # the tables a build writes: name_weights it never touches
-    matching = Tables({"records": 1, "scored": 1, "matched": 1, "name_weights": 1}, {"matched": 2})
+    assert cloned == {"records", "scored", "decisions"}  # the tables a build writes
+    matching = Tables({"records": 1, "scored": 1, "matched": 1}, {"matched": 2})
     assert ends(matching, ["p.run", "match", "8"])[0] == 0 and matching.tables["matched"] == 2
     assert set(re.findall(r"CLONE `p\.run`\.(\w+)", "\n".join(matching.sent))) == {"matched"}  # its one table
     older = Tables({"records": 1, "rule_pairs": 1}, {"rule_pairs": 2}, fail=["procedure"],  # prod's procedure, deployed
@@ -490,14 +484,14 @@ def test_a_job_on_bigquery_is_all_or_nothing_and_says_how_each_way_it_ends(monke
     died = Tables(before, made)  # a job whose process died, its procedure run: the next job refuses; undo waits for it, then undoes
     assert run.begin(run.BigQuery("p.run", client=died, bigquery=MODULE), "p.run", "build") is not None
     died.query("CALL `p.run`.build(TRUE)", job_retry=None)
-    died.running, died.tables["name_weights"] = {"s1"}, 2  # its procedure still running; a deploy since, with a new name model
+    died.running = {"s1"}  # its procedure still running
     assert ends(died, ["p.run", "match", "8"])[0] == 75 and not [s for s in died.sent if s.startswith("CALL `p.run`.match")]
     assert ends(died, ["p.run", "undo"])[0] == 75 and died.tables["records"] == 2
     died.running, died.fails = set(), ["DROP TABLE `p.run`.report_steps"]  # it ended; an undo stopped partway runs again
     code, said = ends(died, ["p.run", "undo"])
     assert code == 1 and said["error"].startswith("failed: DROP TABLE") and said["fix"] == "undo again: python deploy/run.py p.run undo"
-    assert ends(died, ["p.run", "undo"])[0] == 0 and died.tables == {**before, "name_weights": 2}
-    assert ends(died, ["p.run", "undo"])[1]["undone"] is False and died.tables == {**before, "name_weights": 2}  # nothing marked
+    assert ends(died, ["p.run", "undo"])[0] == 0 and died.tables == before
+    assert ends(died, ["p.run", "undo"])[1]["undone"] is False and died.tables == before  # nothing marked
 
 
 def test_python_s_statements_on_bigquery_call_the_deploy_s_functions_and_make_none():

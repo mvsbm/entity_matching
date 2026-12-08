@@ -6,8 +6,8 @@ data flow, read from the code as it is, as diagrams GitHub draws (Mermaid).
 A job is its stages in order (nayose.procedures.JOBS), each statement as its procedure holds it: one whose
 `-- when:` condition the job's values make false is left out, as the deploy leaves it out (in_procedure). Each
 statement's table written and tables read come from its parse; a temporary table, a view or a WITH is folded into the
-arrows it carries, so an arrow joins two of the run's tables (or a table loaded into the dataset: input, given,
-name_weights), named by the stage that writes its end.
+arrows it carries, so an arrow joins two of the run's tables (or a table loaded into the dataset: input, given),
+named by the stage that writes its end.
 """
 import sys
 from pathlib import Path
@@ -22,7 +22,7 @@ import nayose
 from nayose.procedures import ARGUMENTS, JOBS, TEMP_TABLE, in_procedure, stage_statements
 
 OUT = ROOT / "docs" / "dataflow.md"
-LOADED = ("input", "given", "name_weights")  # tables a job reads that no stage writes: files and the deploy's
+LOADED = ("input", "given")  # tables a job reads that no stage writes: files
 
 
 def flows(job: str) -> tuple[dict[str, dict[str, str]], set[str], set[str]]:
@@ -77,12 +77,12 @@ FILES = {  # each SQL file: in short, and in the code
                       "The intake (`read_value`, `blank`, `trimmed`); the comparison levels (`name_level` with "
                       "`name_score`, `gamma_company`, `gamma_address`, `gamma_phone`, `gamma_cif`, `gamma_birth`); "
                       "the rules' fuzzy tests (`near_*`); a shared step (`pairs_of`)."),
-    "records.sql": ("Stage 1: adds a batch to the run's records, cleaned, each marked person or company.",
+    "records.sql": ("Stage 1: adds a batch to the run's records, cleaned.",
                     "(1) `set_aside`: no ID, an ID already in the run, or one ID with two contents. (2) Standardizes: "
                     "`nfkc`, katakana, `strip_spaces`, `strip_separators`, `padded`, `strip_legal_form`, `kana_fold`. "
-                    "(3) `kind`: a written legal form; else the name model (logistic regression on character n-grams, "
-                    "`name_weights`) at `name_line`; else the file's flag. (4) Each name to its side's fields. "
-                    "(5) `placeholders` (`placeholder_min`, `spread`, `crowd`). (6) Writes `records` with each "
+                    "(3) A name in a person field and the company field kept once: in the company field if it holds "
+                    "a legal form, else in the person fields. (4) `placeholders` (`placeholder_min`, `spread`, "
+                    "`crowd`). (5) Writes `records` with each "
                     "field's copies (`field__steps`); a run record holding a new placeholder is made again "
                     "(`redone`)."),
     "fit.sql": ("Stage 2, a build only: estimates how many points each comparison level is worth, without labelled "
@@ -116,9 +116,8 @@ FILES = {  # each SQL file: in short, and in the code
 }
 TABLES = {  # each table: in short, and its key columns (a test holds each to the table's real columns)
     "input": ("The batch a job reads: a file `run.py` loads, or the table the mapping's `FROM` names.", []),
-    "name_weights": ("The person-or-company name model, loaded by the deploy.", ["term", "coef"]),
     "given": ("People's decisions, loaded for `decide`.", []),
-    "records": ("Every record of the run, cleaned.", ["id", "kind", "customer", "batch"]),
+    "records": ("Every record of the run, cleaned.", ["id", "customer", "batch"]),
     "set_aside": ("The latest batch's rows that weren't added.", ["reason"]),
     "placeholders": ("Values too common to be evidence, read as missing.", ["field", "value", "n"]),
     "fit": ("The fit's result as a whole; an update scores with it.", ["probability", "fitted"]),
@@ -225,8 +224,8 @@ def page() -> str:
               "that the second reads and doesn't write itself. An update is the build's procedure called with "
               "`new_run` FALSE: the build's stages but fit, on the run's tables.", "", jobs(), "",
               "## Each job's data flow", "",
-              "A cylinder is one of the run's tables; a slanted box, a table loaded into the dataset (a file, or the "
-              "deploy's name model). An arrow says that the stage it names writes its end from its start: a "
+              "A cylinder is one of the run's tables; a slanted box, a table loaded into the dataset (a file). An "
+              "arrow says that the stage it names writes its end from its start: a "
               "statement names the one to write the other, even one a build has just emptied. The temporary tables, "
               "views and WITHs between them are folded into the arrow. Not drawn: a table's reads of its own rows, "
               "report.sql (it writes only temporary report_ tables, which report.txt reads), and `method`, which "

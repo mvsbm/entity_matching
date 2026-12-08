@@ -26,7 +26,7 @@ Records as Parquet. Locally, a file, a folder of them or a quoted glob, joined b
 | `person_name` | FULL_NAME_KANA, else O_PERSON_NAME_KANA, else LAST_NAME_KANA and GIVEN_NAME_KANA joined | the name comparison, rules, generators |
 | `given_name` | GIVEN_NAME_KANA | the name comparison, rules, generators, the household label |
 | `company_name` | NYS_CNV_P_NAME_KANA | the company comparison, rules, generators |
-| `any_name` | person_name's columns, else NYS_CNV_P_NAME_KANA | the kind, the name-initial generators |
+| `any_name` | person_name's columns, else NYS_CNV_P_NAME_KANA | the name-initial generators |
 | `address` | STD_ADDRESS, else ORIGINAL_ADDRESS | the address comparison, rules, generators |
 | `address_code` | SOURCE_ADDR_CD | the address comparison, rules, generators |
 | `postal_code` | POST_CD, else POST_CD_KANA | the address comparison, rules, generators, the fit's sample |
@@ -35,9 +35,8 @@ Records as Parquet. Locally, a file, a folder of them or a quoted glob, joined b
 | `phone` | PHONE_NUM_4 | the phone comparison, rules, generators |
 | `customer_id` | CIF_ID | the cif comparison, rules, generators |
 | `birth_date` | BIRTH_DATE | the birth comparison, generators, the household label |
-| `kind_flag` | PERSON_ORG_CODE | the kind, where the name doesn't settle it |
 
-**Person or company.** A written legal form says company. Otherwise the name model (`config/kind_names.npz`) decides when it is `name_line` sure (0.99), but a person's name never overrides a company flag. Otherwise `kind_flag` decides: `flag_company`'s values say company. `trust_flag = true` lets the flag decide every record. `shared_name_column = true` handles one column that holds every name: the person fields keep it on records that lean person, `company_name` on those that lean company (`design/shared_name_mapping.sql` maps such a file).
+**One name, one field.** PERSON_ORG_CODE (person or company) is in the file but nayose reads nothing of it: every record is matched alike. A name held by a person field and by `company_name` (as when one column is mapped to both) is kept once: in `company_name` if it holds a written legal form, else in the person fields.
 
 ## How a value is read
 
@@ -67,7 +66,7 @@ A `customer_id` value is one when it passes the first test alone. Placeholders a
 
 ## The run's answer: `gold`
 
-`gold` is the medallion's gold layer (bronze → silver → gold): the run's resolved table, not labels. It gives each record's entity: `id`, `entity` (named by its smallest ID), `resolved_by` (`review` where people's decisions joined it), `kind`, `kind_p`, `kind_by`, `kind_flagged` (the engine is sure against the flag) and `entity_kind` (the entity's kind: 2 company if a record is one; 1 person if one is a person and none leans company; else 0). Nothing merges by itself: a record that no decision joins is an entity alone.
+`gold` is the medallion's gold layer (bronze → silver → gold): the run's resolved table, not labels. It gives each record's entity: `id`, `entity` (named by its smallest ID) and `resolved_by` (`review` where people's decisions joined it). Nothing merges by itself: a record that no decision joins is an entity alone.
 
 ## People's decisions
 
@@ -106,7 +105,7 @@ data/artifacts/benchmark/cost_<N>/       records.parquet and run/, a run     scr
 data/console/                            a first console test's files        scripts/console_files.py
 ```
 
-`--entities`, `--seed` and `--out DIR` write one unsplit `records.parquet` and `labels.parquet` instead. `test` is held out: no work reads `data/medallion/bronze/test.parquet` or `data/labels/test.parquet`. The tests and the benchmark generate their own populations. The name model is trained from `individual.json` and `registry.json` (`scripts/train_name_model.py`); a run reads only the model.
+`--entities`, `--seed` and `--out DIR` write one unsplit `records.parquet` and `labels.parquet` instead. `test` is held out: no work reads `data/medallion/bronze/test.parquet` or `data/labels/test.parquet`. The tests and the benchmark generate their own populations.
 
 ### How hard it is
 

@@ -21,7 +21,7 @@ Running SQL:
     stage(engine, name, **values)   run a stage file's statements in order, each given the values it names (@name)
     statements(text)                split a stage file into statements: each ends with a line that ends in ';'
     fingerprint()                   hash what every job after a build needs unchanged: the SQL, the values, the
-                                    mapping, the name model and the functions the deploy makes
+                                    mapping and the functions the deploy makes
 """
 import contextlib
 import functools
@@ -41,7 +41,6 @@ from sqlglot import exp
 
 HERE = Path(__file__).parent
 SQL = HERE / "sql"
-NAME_MODEL = HERE.parent / "config" / "kind_names.npz"  # the name model's terms, weights and intercept
 SMALL_KANA = str.maketrans("ァィゥェォッャュョヮ", "アイウエオツヤユヨワ")  # banks write none: legal forms match both
 HIRAGANA = "".join(chr(c) for c in range(0x3041, 0x3097))
 KATAKANA = "".join(chr(c + 0x60) for c in range(0x3041, 0x3097))  # the katakana each hiragana is read as
@@ -156,7 +155,7 @@ def mapping() -> Path:
 @functools.cache
 def method_tables() -> frozenset[str]:
     """Return, in lower case, every table the method's SQL names (a WITH's names aside) and every table Python makes."""
-    names = {"input", "name_weights", "method"}
+    names = {"input", "method"}
     for f in SQL.glob("*.sql"):
         for sql in statements(f.read_text(encoding="utf-8")):
             tree = sqlglot.parse_one(sql, read="bigquery")
@@ -254,9 +253,8 @@ def records(engine: Engine, files: list | None, temp: set | None = None) -> None
     """Run stage 1 on `engine`: load the input files, then run mapping.sql and records.sql.
 
     The files become the table input, with every column mapping.sql reads that a file lacks, as missing; with
-    `files` None, the table input is used as it is. The name model's weights become the table name_weights. With
-    `temp`, a lookup's temporary tables, the input is a record asked about, and the stage writes temporary tables
-    alone (run_file), reading the run's name model as it is. O(Δ·L), plus O(N) for the placeholders.
+    `files` None, the table input is used as it is. With `temp`, a lookup's temporary tables, the input is a record
+    asked about, and the stage writes temporary tables alone (run_file). O(Δ·L), plus O(N) for the placeholders.
     """
     lookup = temp is not None
     c = config()
@@ -265,8 +263,6 @@ def records(engine: Engine, files: list | None, temp: set | None = None) -> None
     mapping_statements(mapping())  # refused before the job writes anything
     if files is not None:
         engine.read_parquet("input", files, c["input"]["columns"])
-    if not lookup:
-        engine.put("name_weights", name_weights())
     stage(engine, "functions", temp=temp)
     run_file(engine, mapping(), temp=temp, **values_of("mapping"))
     stage(engine, "records", temp=temp, **values_of("records", lookup=lookup))
@@ -274,20 +270,6 @@ def records(engine: Engine, files: list | None, temp: set | None = None) -> None
         # DuckDB holds a temporary table whole, so it keeps only the rows the report samples (unmapped)
         sample = int(c["report"]["sample_records"])
         engine.run(f"CREATE OR REPLACE TEMP TABLE input AS SELECT * FROM input LIMIT {sample}")
-
-
-def trained_ngram(ngram: int) -> int:
-    """Return config.toml's [records] ngram, refused where the name model was trained with another."""
-    if ngram != (trained := int(np.load(NAME_MODEL)["ngram"])):
-        raise InputError(f"config.toml [records] ngram is {ngram}, and the name model's n-grams are {trained}",
-                         fix="train it again: python scripts/train_name_model.py")
-    return ngram
-
-
-def name_weights() -> pd.DataFrame:
-    """Return the name model (config/kind_names.npz) as a table: each character n-gram and its coefficient."""
-    model = np.load(NAME_MODEL)
-    return pd.DataFrame({"term": model["terms"].tolist(), "coef": model["coef"]})
 
 
 def values_of(name: str, refit: bool = True, lookup: bool = False, given: bool = True) -> dict:
@@ -306,10 +288,7 @@ def values_of(name: str, refit: bool = True, lookup: bool = False, given: bool =
         return dict(hiragana=HIRAGANA, katakana=KATAKANA, katakana_block=KATAKANA_BLOCK, one_byte=ONE_BYTE,
                     kana_fold_from=r["kana_fold_from"], kana_fold_to=r["kana_fold_to"], legal_regex=legal_regex(r),
                     prefecture_regex=f"^(?:{'|'.join(map(re.escape, r['prefectures']))})",
-                    flag_company=list(r["flag_company"]), name_line=float(r["name_line"]),
-                    trust_flag=bool(r["trust_flag"]), shared_name_column=bool(r["shared_name_column"]),
-                    ngram=trained_ngram(int(r["ngram"])),
-                    intercept=float(np.load(NAME_MODEL)["intercept"]), placeholder_min=int(r["placeholder_min"]),
+                    placeholder_min=int(r["placeholder_min"]),
                     spread=int(r["spread"]), crowd=int(r["crowd"]), lookup=lookup)
     if name == "fit":
         f = c["fit"]
@@ -475,8 +454,7 @@ def lookup_tables(engine: Engine, temp: set, record: str | None, asked_id: str, 
     c = config()
     stage(engine, "lookup", temp=temp, at_least=at_least, likely_from=float(c["lookup"]["likely_from"]),
           oversized=int(c["score"]["oversized"]), stored=record is not None)
-    shown = ", ".join(SHOWN) + ("" if record is not None else ", kind")
-    return (engine.frame(f"SELECT {shown} FROM records WHERE id = @id", {"id": asked_id}).iloc[0],
+    return (engine.frame(f"SELECT {', '.join(SHOWN)} FROM records WHERE id = @id", {"id": asked_id}).iloc[0],
             engine.frame("SELECT * FROM candidates ORDER BY points DESC, id"),
             engine.frame("SELECT * FROM entities ORDER BY rule IS NULL, ROUND(points, 2) DESC, points DESC, id"),
             engine.frame("SELECT * FROM checked ORDER BY position"))
@@ -806,24 +784,20 @@ def for_lookup(sql: str, temp: set) -> str | None:
 def fingerprint(root: Path = HERE, mapping_file: Path | None = None) -> str:
     """Return the hash of what every job after a build needs unchanged since it.
 
-    It covers every stage file, the values (config.toml), the input's mapping and the name model, each by name and
-    content, every function the deploy makes outside the SQL files (procedures.functions: the comparisons, the hash,
-    nfkc and the Python UDFs, em.py's and entities.py's whole source), and every value the stages read as the Python
-    makes it from config.toml (values_of: the regexes, the kana maps, the name model's terms). Any byte counts, a
-    comment's too: a run built before an edit is built again. DuckDB's twins of the comparisons are held to them by
-    tests/test_functions.py. A build stores the hash in the table method; every other job (update, decide, match,
-    lookup) refuses a run whose hash differs. `root` is the nayose folder to hash; `mapping_file` is the deployment's
-    mapping, where the deploy has one.
+    It covers every stage file, the values (config.toml) and the input's mapping, each by name and content, every
+    function the deploy makes outside the SQL files (procedures.functions: the comparisons, the hash, nfkc and the
+    Python UDFs, em.py's and entities.py's whole source), and every value the stages read as the Python makes it from
+    config.toml (values_of: the regexes, the kana maps). Any byte counts, a comment's too: a run built before an edit
+    is built again. DuckDB's twins of the comparisons are held to them by tests/test_functions.py. A build stores the
+    hash in the table method; every other job (update, decide, match, lookup) refuses a run whose hash differs. `root`
+    is the nayose folder to hash; `mapping_file` is the deployment's mapping, where the deploy has one.
     """
     if root == HERE:
         config_file = Path(os.environ.get("NAYOSE_CONFIG") or HERE / "config.toml")
         the_mapping = mapping_file or mapping()
-        name_model = NAME_MODEL
     else:
         config_file, the_mapping = root / "config.toml", mapping_file or root / "mapping.sql"
-        name_model = root.parent / "config" / NAME_MODEL.name
-    inputs = (config_file, the_mapping, name_model)
-    hashed = [*(root / "sql").glob("*.sql"), *(p for p in inputs if p.exists())]
+    hashed = [*(root / "sql").glob("*.sql"), *(p for p in (config_file, the_mapping) if p.exists())]
     digest = hashlib.sha256()
     for f in sorted(hashed, key=lambda p: p.name):
         digest.update(f.name.encode() + b"\0" + f.read_bytes() + b"\0")

@@ -10,7 +10,7 @@ it on a laptop or in CI after sqlglot translates it. A run is a set of tables: a
 
 ```mermaid
 flowchart LR
-  I["records"] --> R["records.sql<br/>standardize, person or company"]
+  I["records"] --> R["records.sql<br/>standardize, set aside"]
   R --> F["fit.sql<br/>learn the model, no labels"]
   F --> S["score.sql<br/>rules, candidates, points"]
   S --> M["match.sql<br/>the pairs at a threshold"]
@@ -58,6 +58,22 @@ Each job prints one JSON object. Exit code 2 means a mistake that people fix, an
 code 75 means another job is writing the run, so try again later. On BigQuery, build, update, decide and match are
 procedures of the run's dataset, and Jenkins calls them ([operations](docs/operations.md)).
 
+## A run on your own records, and what to share
+
+```bash
+.venv/bin/python -m nayose build records/ --out runs/prod --compute memory_limit=12GB temp_directory=runs/spill
+.venv/bin/python -m nayose match --out runs/prod --threshold 0 --sample 400   # pairs from every band, for people
+.venv/bin/python -m nayose decide decided.parquet --out runs/prod             # their decisions: report.txt's REVIEWED
+```
+
+`records/` is a Parquet file or a folder of them, with the columns `nayose/config.toml` `[input]` lists (PERSON_ORG_CODE
+is read by no step: every record is matched alike). Past the memory limit DuckDB spills to `temp_directory`, so leave
+it free space of a few times the input. `report.txt` holds counts alone, never a record's value: share it to work on
+the keys. Past the run's own sections, it gives the fields filled together, each input column's shapes, each key's
+candidates, matches and biggest blocks, the matches no key finds (a sample's records paired with every record sharing
+a postal code, phone, address code or birth date), how the two records of a match differ field by field, the
+characters confused, and how often people found each band of points a match ([performance](docs/performance.md)).
+
 ## Tests
 
 ```bash
@@ -75,9 +91,9 @@ procedures of the run's dataset, and Jenkins calls them ([operations](docs/opera
 | `nayose/engines.py` | DuckDB and BigQuery: the translation, the function twins |
 | `nayose/procedures.py` | the deploy's statements: the functions, and one procedure a job |
 | `nayose/em.py`, `entities.py`, `strings.js` | EM and connected components (Python UDFs); the comparisons in JavaScript |
-| `config/` | `kind_names.npz` (the person-or-company name model), `generator.toml` (the synthetic data) |
+| `config/` | `generator.toml` (the synthetic data) |
 | `deploy/` | the deploy to BigQuery, the Jenkinsfile, the Terraform |
-| `scripts/`, `design/` | design time: generate, benchmark, estimate_cost, generator_quality, train_name_model, console_files; the generator and the metrics |
+| `scripts/`, `design/` | design time: generate, benchmark, estimate_cost, console_files; the generator and the metrics |
 | `data/reference/` | public names, companies and addresses the generator reads |
 | `data/console/` | a first BigQuery-console test's files (`scripts/console_files.py`) |
 | `reports/` | what the benchmark measured on synthetic data |

@@ -1209,12 +1209,6 @@ DECLARE v_kana_fold_from STRING DEFAULT 'ガギグゲゴザジズゼゾダヂヅ
 DECLARE v_kana_fold_to STRING DEFAULT 'カキクケコサシスセソタチツテトハヒフヘホハヒフヘホフアイウエオツヤユヨワカケオウ';
 DECLARE v_legal_regex STRING DEFAULT 'コクリツケンキュウカイハツホウジン|コクリツケンキユウカイハツホウジン|ユウゲンセキニンチュウカンホウジン|ユウゲンセキニンチユウカンホウジン|トクテイヒエイリカツドウホウジン|ムゲンセキニンチュウカンホウジン|ムゲンセキニンチユウカンホウジン|シャカイホケンロウムシホウジン|シヤカイホケンロウムシホウジン|ドクリツギョウセイホウジン|ドクリツギヨウセイホウジン|イッパンザイダンホウジン|イッパンシャダンホウジン|イツパンザイダンホウジン|イツパンシヤダンホウジン|イリョウホウジンザイダン|イリョウホウジンシャダン|イリヨウホウジンザイダン|イリヨウホウジンシヤダン|ギョウセイショシホウジン|ギヨウセイシヨシホウジン|コウエキザイダンホウジン|コウエキシャダンホウジン|コウエキシヤダンホウジン|コウリツダイガクホウジン|コクリツダイガクホウジン|カンリクミアイホウジン|シャカイフクシホウジン|シヤカイフクシホウジン|ノウジクミアイホウジン|コウセイホゴホウジン|シホウショシホウジン|シホウシヨシホウジン|シュウキョウホウジン|シユウキヨウホウジン|特定非営利活動法人|イリョウホウジン|イリヨウホウジン|カブシキガイシャ|カブシキガイシヤ|ガッコウホウジン|ガツコウホウジン|ゴウドウガイシャ|ゴウドウガイシヤ|ゴウメイガイシャ|ゴウメイガイシヤ|ゼイリシホウジン|ベンゴシホウジン|ユウゲンガイシャ|ユウゲンガイシヤ|ゴウシガイシャ|ゴウシガイシヤ|ソウゴガイシャ|ソウゴガイシヤ|一般社団法人|一般財団法人|公益社団法人|公益財団法人|医療法人社団|医療法人財団|社会福祉法人|\\(シホウ\\)|\\(ギヨ\\)|\\(ケン\\)|\\(ゼイ\\)|\\(ダイ\\)|\\(ノウ\\)|\\(ホゴ\\)|医療法人|合同会社|合名会社|合資会社|学校法人|宗教法人|有限会社|株式会社|相互会社|\\(カ\\)|\\(シ\\)|\\(ソ\\)|\\(ド\\)|\\(メ\\)|\\(ユ\\)|\\(同\\)|\\(名\\)|\\(有\\)|\\(株\\)|\\(資\\)|カ\\)|ユ\\)|^(?:シユウ|トクヒ|シホウ|チユウ|ザイ|シヤ|ガク|フク|ホゴ|ドク|ベン|ギヨ|ゼイ|ダイ|ノウ|ケン|カ|ユ|メ|シ|ド|ソ|イ)\\)|\\((?:シホウ|カンリ|ロウム|ギヨ|ゼイ|ダイ|ノウ|カ|ユ|メ|シ|ド|ソ|イ)$';
 DECLARE v_prefecture_regex STRING DEFAULT '^(?:北海道|青森県|岩手県|宮城県|秋田県|山形県|福島県|茨城県|栃木県|群馬県|埼玉県|千葉県|東京都|神奈川県|新潟県|富山県|石川県|福井県|山梨県|長野県|岐阜県|静岡県|愛知県|三重県|滋賀県|京都府|大阪府|兵庫県|奈良県|和歌山県|鳥取県|島根県|岡山県|広島県|山口県|徳島県|香川県|愛媛県|高知県|福岡県|佐賀県|長崎県|熊本県|大分県|宮崎県|鹿児島県|沖縄県)';
-DECLARE v_flag_company ARRAY<STRING> DEFAULT ARRAY<STRING>['2'];
-DECLARE v_name_line FLOAT64 DEFAULT CAST(0.99 AS FLOAT64);
-DECLARE v_trust_flag BOOL DEFAULT FALSE;
-DECLARE v_shared_name_column BOOL DEFAULT FALSE;
-DECLARE v_ngram INT64 DEFAULT 3;
-DECLARE v_intercept FLOAT64 DEFAULT CAST(3.2521136779937376 AS FLOAT64);
 DECLARE v_placeholder_min INT64 DEFAULT 64;
 DECLARE v_spread INT64 DEFAULT 10;
 DECLARE v_crowd INT64 DEFAULT 64;
@@ -1252,7 +1246,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '2bdb5b3691a66e4bd6affef793d9679e089831ef3daa716795e7e4750b659266', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'cda340ae4723f31cbcd308d4ae098ceae54afafb41a5d67152c56fbbd701c5c9', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 -- This file maps the input's columns to the fields that records.sql reads. It is the mapping of the generated data,
 -- whose columns design/generate.py writes. A deployment keeps its own mapping, in the same form, outside the
@@ -1312,24 +1306,19 @@ SELECT
   ADDRESS_TWO AS city,
   PHONE_NUM_4 AS phone,
   CIF_ID AS customer_id,
-  BIRTH_DATE AS birth_date,
-  PERSON_ORG_CODE AS kind_flag
+  BIRTH_DATE AS birth_date
 FROM source;
 -- This is stage 1, records. It adds a batch of input records to the run's records. It sets aside the rows it can't
--- resolve, standardizes each field, decides each record's kind (person or company) and reads placeholders as
--- missing. Then it writes each record with the copies of its fields that the keys and comparisons read. A build is
--- a run's first batch.
+-- resolve, standardizes each field, keeps each name in one field and reads placeholders as missing. Then it writes
+-- each record with the copies of its fields that the keys and comparisons read. A build is a run's first batch.
 -- It costs O(Δ·L) for a batch of Δ records whose values are L characters long, plus O(N) to count placeholders over
 -- all N of the run's records.
--- Sections 3 and 4 are one statement, sided: section 3's CTEs decide each record's kind, and section 4's then keep
--- each name in the fields of the record's side.
 --
 -- A statement that follows a `-- when: <condition>` line runs only if the condition holds: run_file checks it locally,
 -- and the deployed procedure wraps the statement in IF … END IF.
 --
 -- Reads:
 --   input_rows and mapped, the batch as mapping.sql maps it;
---   name_weights, the name model (config/kind_names.npz);
 --   the run's records and placeholders, which are empty before the run's first batch.
 -- Values: config.toml's [records], and the regexes that nayose builds from its lists (legal_regex,
 --   prefecture_regex). With v_lookup, the batch holds the records asked about (nayose.lookup). They are prepared
@@ -1338,7 +1327,7 @@ FROM source;
 -- Writes:
 --   set_aside, the batch's rows that are set aside, each with its reason;
 --   placeholders, the run's placeholders and the new ones this batch brings;
---   records, one row per record with its fields, its kind, its copies, its customer and its batch.
+--   records, one row per record with its fields, its copies, its customer and its batch.
 
 
 -- 0. The run's records and placeholders start empty. This batch's number is one more than the last batch's, or 0 for
@@ -1346,7 +1335,7 @@ FROM source;
 CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.nayose`.records (
   id STRING, given_name STRING, any_name STRING, address STRING, address_code STRING, postal_code STRING,
   prefecture STRING, town_code STRING, city STRING, phone STRING, customer_id STRING, birth_date STRING,
-  kind INT64, kind_p FLOAT64, kind_by STRING, kind_flagged BOOL, full_name STRING, person_name STRING,
+  full_name STRING, person_name STRING,
   company_name STRING, person_name__kana_fold STRING, company_name__nfkc_strip_legal_form_kana_fold STRING,
   address__address STRING, postal_code__first3 STRING, any_name__initial STRING, given_name__kana_fold STRING,
   address__address_first3 STRING,
@@ -1421,130 +1410,33 @@ SELECT
   -- padded: twice, as one pass leaves a part whose separator before it the last match took
   NULLIF(REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(`YOUR_PROJECT.nayose`.nfkc(birth_date), r'([^0-9])([0-9])([^0-9]|$)', r'\10\2\3'),
                                        r'([^0-9])([0-9])([^0-9]|$)', r'\10\2\3'),
-                        r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS birth_date,
-  NULLIF(kind_flag, '') AS kind_flag,
-  any_name AS kind_name  -- Section 3 looks for a legal form in this name as written.
+                        r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS birth_date
 FROM admitted;
 
 
--- sided holds each record once, with its kind (section 3) and its names in the fields of its side (section 4).
-CREATE OR REPLACE TEMP TABLE sided AS
--- 3. Each record's kind is 2 for a company, 1 for a person, or 0 if neither the engine nor the file's flag decides.
---    A legal form written in the name makes the record a company.
---    Otherwise the name model decides if it is at least name_line sure either way. The model is a logistic regression
---    on the character n-grams of the name as any_name holds it, in lower case. A name that reads as a person's never
---    overrides a flag that says company.
---    Otherwise the file's flag (kind_flag) decides. A flag in flag_company says company, and any other says person.
---    With trust_flag, the flag decides every record.
---    So, with p the name model's chance that the name is a company's (name_p) and line v_name_line:
---      the name                                    the flag           kind                kind_by
---      a written legal form, or p ≥ line           any                2                   engine
---      p ≤ 1 − line                                company            2                   flag
---      p ≤ 1 − line                                person, or none    1                   engine
---      between, or no name to read                 company or person  the flag's, 2 or 1  flag
---      between, or no name to read                 none               0                   engine
---      any, with trust_flag                        company or person  the flag's, 2 or 1  flag
---      any, with trust_flag                        none               0                   engine
---    A record's side is its kind, or, if its kind is 0, the kind it leans to (kind_p).
--- name_sums scores each distinct name once, since many records share a name: one row per distinct name that holds an
--- n-gram the model knows. As in the model's training, each n-gram counts once however often the name holds it, and an
--- n-gram the model doesn't know adds nothing, so a name with none has no row here, and judged reads its sum as 0.
-WITH name_sums AS (
-  SELECT grams.t, SUM(nw.coef) AS s
-  FROM (
-    SELECT DISTINCT t, SUBSTR(t, i, n) AS term
-    FROM (SELECT DISTINCT LOWER(any_name) AS t FROM standardized WHERE any_name IS NOT NULL),
-      UNNEST(GENERATE_ARRAY(1, v_ngram)) AS n,
-      UNNEST(GENERATE_ARRAY(1, LENGTH(t) - n + 1)) AS i
-  ) AS grams
-  JOIN `YOUR_PROJECT.nayose`.name_weights AS nw ON nw.term = grams.term
-  GROUP BY grams.t
-),
--- judged and each CTE after it hold one row per record. written is TRUE if the name as written holds a legal form.
--- logit is the name model's log-odds that the name is a company's. flag is the file's flag as a kind: 2 company,
--- 1 person, or NULL if the file gives none.
-judged AS (
-  SELECT
-    s.*,
-    COALESCE(REGEXP_CONTAINS(NULLIF(TRANSLATE(REGEXP_REPLACE(`YOUR_PROJECT.nayose`.nfkc(kind_name), r'[\s\x{3000}]+', ''), v_hiragana, v_katakana), ''),
-                             v_legal_regex), FALSE) AS written,
-    IF(s.any_name IS NULL, NULL, v_intercept + COALESCE(sums.s, CAST(0 AS FLOAT64))) AS logit,
-    CASE WHEN s.kind_flag IS NULL THEN NULL
-         WHEN `YOUR_PROJECT.nayose`.trimmed(`YOUR_PROJECT.nayose`.nfkc(s.kind_flag))
-              IN UNNEST(v_flag_company) THEN 2
-         ELSE 1 END AS flag
-  FROM standardized AS s
-  LEFT JOIN name_sums AS sums ON sums.t = LOWER(s.any_name)
-),
-name_chance AS (  -- name_p is the chance that the name is a company's, or NULL if the model can read no name.
-  -- The logistic is 1 / (1 + EXP(-logit)). EXP overflows past about 709.78, which BigQuery refuses, so for a logit
-  -- under -700 it takes the form EXP(logit) / (1 + EXP(logit)), equal but for rounding. Every other logit keeps the
-  -- first form, to the bit.
-  SELECT *, IF(written, CAST(1 AS FLOAT64),
-               IF(logit >= -700, 1 / (1 + EXP(-logit)), EXP(logit) / (1 + EXP(logit)))) AS name_p
-  FROM judged
-),
-sure AS (  -- sure_kind is the engine's kind if the engine is sure (2 company, 1 person), and 0 if it isn't.
-  SELECT *,
-    -- With v_trust_flag the engine is never sure, so the file's flag decides every record.
-    CASE WHEN kind_name IS NULL OR v_trust_flag THEN 0
-         WHEN (written OR name_p >= v_name_line) THEN 2
-         WHEN name_p <= 1 - v_name_line AND flag = 2 THEN 0  -- A person's name never overrides a company flag.
-         WHEN name_p <= 1 - v_name_line THEN 1
-         ELSE 0 END AS sure_kind
-  FROM name_chance
-),
--- The kind is the engine's if the engine is sure, and the file's flag if it isn't. kind_p is how far the record
--- leans to company, from 0 to 1: name_p, or with v_trust_flag the flag's 1 or 0. It is NULL if the record has no name
--- to judge, or, with v_trust_flag, no flag.
-decided AS (
-  SELECT *,
-    CAST(IF(sure_kind <> 0, sure_kind, COALESCE(flag, 0)) AS INT64) AS kind,
-    IF(kind_name IS NULL, NULL, IF(v_trust_flag, CAST(flag - 1 AS FLOAT64), name_p)) AS kind_p
-  FROM sure
-),
-told AS (  -- each record with its kind, kind_p, kind_by and kind_flagged, and its side
-  SELECT
-    * EXCEPT (kind_flag, kind_name, written, logit, flag, name_p, sure_kind),
-    IF(sure_kind = 0 AND flag IS NOT NULL, 'flag', 'engine') AS kind_by,
-    (sure_kind <> 0 AND flag IS NOT NULL AND sure_kind <> flag) AS kind_flagged,
-    -- The side tells section 4 which fields keep a name.
-    CASE WHEN kind = 2 THEN 'company'
-         WHEN kind = 1 THEN 'person'
-         WHEN kind_p >= CAST(0.5 AS FLOAT64) THEN 'company'
-         ELSE 'person' END AS side
-  FROM decided
-),
--- 4. A name counts once, even if it is in two fields. If a person field and the company field hold the same name
+-- 3. A name counts once, even if it is in two fields. If a person field and the company field hold the same name
 --    once kana_fold is applied, as they do when one column is mapped to both, the name is one piece of evidence. It is
---    kept only in the field on the record's side.
---    With shared_name_column, one column holds every name, a person's or a company's. Then a person field keeps its
---    name only if the record's side is person, and the company field only if the side is company.
-routed AS (
-  SELECT
-    * EXCEPT (full_name, person_name, company_name),
-    IF(v_shared_name_column AND side <> 'person', NULL, full_name) AS full_name,
-    IF(v_shared_name_column AND side <> 'person', NULL, person_name) AS person_name,
-    IF(v_shared_name_column AND side <> 'company', NULL, company_name) AS company_name
-  FROM told
-),
-same AS (
+--    kept in the company field if it holds a written legal form (v_legal_regex), and in the person fields otherwise.
+--    sided holds each record once, with each name in its one field.
+CREATE OR REPLACE TEMP TABLE sided AS
+WITH same AS (
   SELECT *,
+    COALESCE(REGEXP_CONTAINS(company_name, v_legal_regex), FALSE) AS written,
     COALESCE(NULLIF(TRANSLATE(full_name, v_kana_fold_from, v_kana_fold_to), '')
              = NULLIF(TRANSLATE(company_name, v_kana_fold_from, v_kana_fold_to), ''), FALSE) AS same_full,
     COALESCE(NULLIF(TRANSLATE(person_name, v_kana_fold_from, v_kana_fold_to), '')
              = NULLIF(TRANSLATE(company_name, v_kana_fold_from, v_kana_fold_to), ''), FALSE) AS same_person
-  FROM routed
+  FROM standardized
 )
 SELECT
-  * EXCEPT (full_name, person_name, company_name, same_full, same_person),
-  IF(same_full AND side = 'company', NULL, full_name) AS full_name,
-  IF(same_person AND side = 'company', NULL, person_name) AS person_name,
-  IF((same_full OR same_person) AND side = 'person', NULL, company_name) AS company_name
+  * EXCEPT (full_name, person_name, company_name, written, same_full, same_person),
+  IF(same_full AND written, NULL, full_name) AS full_name,
+  IF(same_person AND written, NULL, person_name) AS person_name,
+  IF((same_full OR same_person) AND NOT written, NULL, company_name) AS company_name
 FROM same;
 
 
--- 5. A placeholder is a value held by so many records that it can't be one entity's, so it is no evidence. Every
+-- 4. A placeholder is a value held by so many records that it can't be one entity's, so it is no evidence. Every
 --    placeholder is read as missing.
 --    For person_name, company_name, address_code, address, phone and birth_date, a value is crowded if it reaches
 --    the field's bar and at least v_crowd customers hold it. The bar is v_placeholder_min records, or v_spread times the
@@ -1558,7 +1450,7 @@ FROM same;
 --    Blanking one field's placeholder changes no other field's record counts. A person_name placeholder also blanks
 --    full_name, given_name and any_name, but those fields aren't counted. A record's customer is its customer ID as
 --    read, or its own ID if it has none, and records keeps it (customer), so a customer ID blanked later counts as it
---    did. Every field's placeholders are then found at once, and section 6 blanks them as it writes the records.
+--    did. Every field's placeholders are then found at once, and section 5 blanks them as it writes the records.
 --    The run's placeholders stay, and each keeps n, the records that hold it, the batch's added. An update counts as a
 --    build of the same records would: the run's records are stored with its placeholders blanked, so each run
 --    placeholder counts by its n, in its field's records per value and pairs, and as crowded if it reaches the bar.
@@ -1628,7 +1520,7 @@ WHERE k.field IS NULL;
 SET v_condition_1 = (EXISTS(SELECT 1 FROM new_placeholders));
 IF v_condition_1 THEN
 
--- 6. The records are written with the copies of their fields that the keys and comparisons read. Each copy is a chain
+-- 5. The records are written with the copies of their fields that the keys and comparisons read. Each copy is a chain
 --    of steps from a field, and is named field__steps, as person_name__kana_fold is. The batch's records are
 --    written, and so is every run's record that holds a placeholder this batch found. That record is made again with
 --    the placeholder read as missing, and so are its copies.
@@ -1644,7 +1536,7 @@ IF v_condition_1 THEN
 -- INSERT below makes their copies again, with the batch's.
 CREATE OR REPLACE TEMP TABLE redone AS
 SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, customer_id,
-       birth_date, kind, kind_p, kind_by, kind_flagged, full_name, person_name,
+       birth_date, full_name, person_name,
        company_name, customer, batch
 FROM `YOUR_PROJECT.nayose`.records
 WHERE person_name IN (SELECT value FROM new_placeholders WHERE field = 'person_name')
@@ -1660,7 +1552,7 @@ IF NOT v_condition_1 THEN
 -- If the batch found no placeholder, redone is empty, with the same columns, and no record is made again.
 CREATE OR REPLACE TEMP TABLE redone AS
 SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, customer_id,
-       birth_date, kind, kind_p, kind_by, kind_flagged, full_name, person_name,
+       birth_date, full_name, person_name,
        company_name, customer, batch
 FROM `YOUR_PROJECT.nayose`.records WHERE FALSE;
 END IF;
@@ -1674,12 +1566,12 @@ INSERT INTO `YOUR_PROJECT.nayose`.records
 -- made holds the batch's records and the run's records made again, with their fields but not yet their copies.
 WITH made AS (
   SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, customer_id,
-         birth_date, kind, kind_p, kind_by, kind_flagged, full_name, person_name,
+         birth_date, full_name, person_name,
          company_name, COALESCE('c' || customer_id, 'r' || id) AS customer, (SELECT batch FROM this_batch) AS batch
   FROM sided
   UNION ALL
   SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, customer_id,
-         birth_date, kind, kind_p, kind_by, kind_flagged, full_name, person_name,
+         birth_date, full_name, person_name,
          company_name, customer, batch
   FROM redone
 ),
@@ -1754,7 +1646,7 @@ lettered AS (
 )
 SELECT
   id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, customer_id,
-  birth_date, kind, kind_p, kind_by, kind_flagged, full_name, person_name, company_name,
+  birth_date, full_name, person_name, company_name,
   person_name__kana_fold, company_name__nfkc_strip_legal_form_kana_fold, address__address, postal_code__first3,
   any_name__initial, given_name__kana_fold, address__address_first3, person_name__kana_fold_long_vowel,
   person_name__kana_fold_one_byte, company_name__nfkc_strip_legal_form_kana_fold_one_byte,
@@ -2579,16 +2471,14 @@ INSERT INTO `YOUR_PROJECT.nayose`.scored SELECT * FROM batch_scored;
 -- Values: given, TRUE if the job was given decisions. A blank value is one that `YOUR_PROJECT.nayose`.blank() finds (functions.sql): spaces
 -- alone, of any width.
 -- Writes: decisions (each decision that changed its pair's standing, with its round, and each pair's latest flagged)
--- and gold (each record's entity, what joined it, its kind and its entity's kind). A round is one call of this job.
+-- and gold (each record's entity, and what joined it). A round is one call of this job.
 
 CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.nayose`.decisions (id_l STRING, id_r STRING, decision STRING, why STRING, round INT64, latest BOOL);
 
 
 -- 3. Each record is its own entity until the pairs whose latest decision is match join it to others. Only pairs of
 --    this run's records join, because a decision kept from an earlier run may name records the run no longer holds.
---    resolved_by is review if people's decisions put the record with another record. entity_kind, the entity's
---    kind, is 2 (company) if any of its records is a company. It is 1 (person) if none of its records leans company
---    (kind_p under 0.5) and one is a person, and 0 (not sure) otherwise.
+--    resolved_by is review if people's decisions put the record with another record.
 -- shortcut: entities_of takes every match decision in one call, a few MB for each 100,000 decisions. Past millions of
 -- decisions, compute the components by label propagation in SQL.
 
@@ -2605,19 +2495,9 @@ FROM asked, UNNEST(JSON_QUERY_ARRAY(`YOUR_PROJECT.nayose`.entities_of(asked.pair
 
 CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.gold CLUSTER BY id AS  -- a lookup reads gold by its records' IDs
 WITH placed AS (
-  SELECT rec.id, COALESCE(j.entity, rec.id) AS entity, rec.kind, rec.kind_p, rec.kind_by, rec.kind_flagged
-  FROM `YOUR_PROJECT.nayose`.records AS rec LEFT JOIN joined AS j USING (id)
-),
-entities AS (
-  SELECT entity, COUNT(*) AS n,
-         CASE WHEN LOGICAL_OR(kind = 2) THEN 2
-              WHEN COALESCE(MAX(kind_p), 0) < CAST(0.5 AS FLOAT64) AND LOGICAL_OR(kind = 1) THEN 1
-              ELSE 0 END AS entity_kind
-  FROM placed GROUP BY entity
+  SELECT rec.id, COALESCE(j.entity, rec.id) AS entity FROM `YOUR_PROJECT.nayose`.records AS rec LEFT JOIN joined AS j USING (id)
 )
-SELECT p.id, p.entity, IF(e.n > 1, 'review', NULL) AS resolved_by,
-       p.kind, p.kind_p, p.kind_by, p.kind_flagged, e.entity_kind
-FROM placed AS p JOIN entities AS e USING (entity);
+SELECT id, entity, IF(COUNT(*) OVER (PARTITION BY entity) > 1, 'review', NULL) AS resolved_by FROM placed;
 -- This file computes report.txt's numbers, which tell what the run holds and how its latest batch went. No number
 -- holds a record's value. nayose.report sets them out as report.txt. O(N·F) for the fields' fill, and O(C) over the
 -- batch's pairs.
@@ -2636,7 +2516,7 @@ FROM placed AS p JOIN entities AS e USING (entity);
 -- report_scores, report_patterns, report_generators, report_entities.
 
 
--- report_counts holds one row of counts about the run, its latest batch, its entities and kinds, its oversized
+-- report_counts holds one row of counts about the run, its latest batch, its entities, its oversized
 -- blocks, and each field's filled records.
 CREATE OR REPLACE TEMP TABLE report_counts AS
 SELECT
@@ -2651,12 +2531,6 @@ SELECT
   (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.gold WHERE resolved_by = 'review') AS by_people,
   (SELECT MAX(n) FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose`.gold GROUP BY entity)) AS largest,
   (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.decisions WHERE latest) AS decided,
-  (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.gold WHERE kind = 2) AS companies, (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.gold WHERE kind = 1) AS persons,
-  (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.gold WHERE kind = 0) AS unsure,
-  (SELECT COUNT(DISTINCT entity) FROM `YOUR_PROJECT.nayose`.gold WHERE entity_kind = 2) AS company_entities,
-  (SELECT COUNT(DISTINCT entity) FROM `YOUR_PROJECT.nayose`.gold WHERE entity_kind = 1) AS person_entities,
-  (SELECT COUNT(DISTINCT entity) FROM `YOUR_PROJECT.nayose`.gold WHERE entity_kind = 0) AS unsure_entities,
-  (SELECT COUNT(*) FROM `YOUR_PROJECT.nayose`.gold WHERE kind_flagged) AS flagged,
   (SELECT COUNT(*) FROM gated WHERE verdict = 'listed') AS oversized_listed,
   (SELECT COUNT(*) FROM gated WHERE verdict <> 'listed') AS oversized_skipped,
   COUNT(full_name) AS full_name, COUNT(person_name) AS person_name, COUNT(given_name) AS given_name,
@@ -2756,14 +2630,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT '2bdb5b3691a66e4bd6affef793d9679e089831ef3daa716795e7e4750b659266' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT 'cda340ae4723f31cbcd308d4ae098ceae54afafb41a5d67152c56fbbd701c5c9' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '2bdb5b3691a66e4bd6affef793d9679e089831ef3daa716795e7e4750b659266', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'cda340ae4723f31cbcd308d4ae098ceae54afafb41a5d67152c56fbbd701c5c9', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -2777,7 +2651,7 @@ SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FRO
 -- Values: given, TRUE if the job was given decisions. A blank value is one that `YOUR_PROJECT.nayose`.blank() finds (functions.sql): spaces
 -- alone, of any width.
 -- Writes: decisions (each decision that changed its pair's standing, with its round, and each pair's latest flagged)
--- and gold (each record's entity, what joined it, its kind and its entity's kind). A round is one call of this job.
+-- and gold (each record's entity, and what joined it). A round is one call of this job.
 
 CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.nayose`.decisions (id_l STRING, id_r STRING, decision STRING, why STRING, round INT64, latest BOOL);
 
@@ -2836,9 +2710,7 @@ SELECT *, ROW_NUMBER() OVER (PARTITION BY id_l, id_r ORDER BY round DESC) = 1 AS
 
 -- 3. Each record is its own entity until the pairs whose latest decision is match join it to others. Only pairs of
 --    this run's records join, because a decision kept from an earlier run may name records the run no longer holds.
---    resolved_by is review if people's decisions put the record with another record. entity_kind, the entity's
---    kind, is 2 (company) if any of its records is a company. It is 1 (person) if none of its records leans company
---    (kind_p under 0.5) and one is a person, and 0 (not sure) otherwise.
+--    resolved_by is review if people's decisions put the record with another record.
 -- shortcut: entities_of takes every match decision in one call, a few MB for each 100,000 decisions. Past millions of
 -- decisions, compute the components by label propagation in SQL.
 
@@ -2855,24 +2727,14 @@ FROM asked, UNNEST(JSON_QUERY_ARRAY(`YOUR_PROJECT.nayose`.entities_of(asked.pair
 
 CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.gold CLUSTER BY id AS  -- a lookup reads gold by its records' IDs
 WITH placed AS (
-  SELECT rec.id, COALESCE(j.entity, rec.id) AS entity, rec.kind, rec.kind_p, rec.kind_by, rec.kind_flagged
-  FROM `YOUR_PROJECT.nayose`.records AS rec LEFT JOIN joined AS j USING (id)
-),
-entities AS (
-  SELECT entity, COUNT(*) AS n,
-         CASE WHEN LOGICAL_OR(kind = 2) THEN 2
-              WHEN COALESCE(MAX(kind_p), 0) < CAST(0.5 AS FLOAT64) AND LOGICAL_OR(kind = 1) THEN 1
-              ELSE 0 END AS entity_kind
-  FROM placed GROUP BY entity
+  SELECT rec.id, COALESCE(j.entity, rec.id) AS entity FROM `YOUR_PROJECT.nayose`.records AS rec LEFT JOIN joined AS j USING (id)
 )
-SELECT p.id, p.entity, IF(e.n > 1, 'review', NULL) AS resolved_by,
-       p.kind, p.kind_p, p.kind_by, p.kind_flagged, e.entity_kind
-FROM placed AS p JOIN entities AS e USING (entity);
+SELECT id, entity, IF(COUNT(*) OVER (PARTITION BY entity) > 1, 'review', NULL) AS resolved_by FROM placed;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '2bdb5b3691a66e4bd6affef793d9679e089831ef3daa716795e7e4750b659266', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'cda340ae4723f31cbcd308d4ae098ceae54afafb41a5d67152c56fbbd701c5c9', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

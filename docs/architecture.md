@@ -64,10 +64,8 @@ SQL locally.*
 | downstream system | takes each record's entity | `gold` |
 
 Design time never runs in prod: `scripts/generate.py` (synthetic records with known answers),
-`scripts/benchmark.py` (quality and cost on them), `scripts/train_name_model.py` (`config/kind_names.npz`),
-`scripts/console_files.py` (a first BigQuery-console test's files, `data/console/`) and `design/`. A run only loads
-the name model. `scripts/generator_quality.py` reads a run, a real one too: each generator's candidates and matches,
-as counts alone.
+`scripts/benchmark.py` (quality and cost on them), `scripts/console_files.py` (a first BigQuery-console test's
+files, `data/console/`) and `design/`.
 
 ## 2 · Components
 
@@ -75,14 +73,14 @@ as counts alone.
 flowchart TB
   cli["The jobs, here: nayose/__main__.py<br/>python -m nayose build, update, match, decide, lookup:<br/>a run's folder, its lock, the JSON printed, the exit code"]
   deploy["The deploy: deploy/<br/>deploy.py: stubs, functions and procedures · run.py: a job called<br/>smoke.py: BigQuery against DuckDB · Jenkinsfile · terraform/"]
-  tools["Design time: scripts/, design/<br/>synthetic data, the benchmark, the cost estimate,<br/>generator quality, the name model's training,<br/>the console test's files"]
+  tools["Design time: scripts/, design/<br/>synthetic data, the benchmark, the cost estimate,<br/>generator quality, the console test's files"]
   stages["Stages and jobs: nayose/__init__.py<br/>records, fit, score, decide, match, lookup, build, update:<br/>each stage file run with its values"]
   reporting["report.txt: nayose/reporting.py<br/>report.sql run, then its tables on a page:<br/>no record's value in it"]
   engines["Engines: nayose/engines.py<br/>DuckDB: the SQL translated, the function twins<br/>BigQuery: the SQL as written, a session a job"]
   procedures["Deploy: nayose/procedures.py<br/>stubs(), functions(), procedures(): the SQL as BigQuery's procedures,<br/>each condition decided or asked once"]
   udfs["Python UDFs: nayose/em.py, nayose/entities.py<br/>fit_model: EM · entities_of: connected components<br/>standard library only, BigQuery's python-3.11"]
   sql[("The method: nayose/sql/*.sql, mapping.sql<br/>functions, records, fit, score, decide, match, lookup, report")]
-  values[("The values: nayose/config.toml, config/kind_names.npz<br/>a section a stage; the name model")]
+  values[("The values: nayose/config.toml<br/>a section a stage")]
   js[("The comparisons in JavaScript: nayose/strings.js")]
   cli -->|"calls"| stages
   cli -->|"report"| reporting
@@ -110,7 +108,7 @@ files (nayose/procedures.py), embedding the Python UDFs and the JavaScript compa
 |---|---|
 | `nayose/__main__.py` | the jobs as a machine runs them here: the arguments, the run's folder, its lock, the JSON printed, the exit code |
 | `nayose/__init__.py` | one function per stage and job (`records`, `fit`, `score`, `decide`, `match`, `lookup`, `build`, `update`), `values_of` (what each stage reads from `config.toml`), `stage` (a file's statements in order) and `Engine` (the verbs an engine answers) |
-| `nayose/reporting.py` | `report` and `report_text`: report.txt from report.sql's tables, with no record's value in it (the package names both too) |
+| `nayose/reporting.py` | `report` and `report_text`: report.txt from report.sql's tables, with no record's value in it (the package names both too); on DuckDB, a build's sections for the keys (`report_keys`) and people's decisions by points (`report_reviewed`) |
 | `nayose/engines.py` | `DuckDB` and `BigQuery`, which answer the same verbs (`run`, `rows`, `value`, `frame`, `put`, `read_parquet`); the translation (`duckdb_sql`, `AVOID`) |
 | `nayose/procedures.py` | the deploy's statements: `stubs` (a procedure a job that refuses until the deploy ends), `functions` (the comparisons, the hash, the Python UDFs) and `procedures` (each job's stages as one procedure: `in_dataset`, `folded`, `queried_once`) |
 | `nayose/sql/*.sql` | the method. Each header says what the stage does, its cost, and the tables it reads and writes |
@@ -126,8 +124,7 @@ flowchart TB
   input[/"input: the batch's Parquet files (a build: the first batch)"/]
   mapping[/"mapping.sql: the input's columns as fields"/]
   values[/"config.toml: each stage's values"/]
-  names[/"name_weights: config/kind_names.npz"/]
-  records["records.sql: set aside, standardize, tell the kind,<br/>read placeholders as missing, make the copies<br/>O(Δ·L) + O(N)"]
+  records["records.sql: set aside, standardize, a name in one field,<br/>read placeholders as missing, make the copies<br/>O(Δ·L) + O(N)"]
   fit["fit.sql + fit_model (em.py): sample, λ, EM, u on the sample and the file;<br/>an update doesn't run it: it scores with the build's model<br/>O(n + P·K) + O(N + max_pairs·K)"]
   score["score.sql: rules, the generators' candidates, the gate on big blocks,<br/>the bound, the scores of the pairs touching the batch<br/>O(Δ·b + C·K·L²) + O(N·L)"]
   decide["decide.sql + entities_of (entities.py): decisions stored,<br/>entities by connected components<br/>O(D + N)"]
@@ -183,9 +180,9 @@ generator, and L + 1 a deletion generator).
 
 **records.sql · `O(Δ·L) + O(N)`.** The batch's rows go through `mapping.sql` and come out as fields. A row is set
 aside (`set_aside`, with the reason) when it has no ID, is already in the run, or shares its ID with different content.
-Each field is standardized by its chain: NFKC, kana folded, the address cut to its street. Each record's kind is
-decided: a written legal form makes it a company. Otherwise the name model (`name_weights`, a logistic regression on
-character n-grams) decides when it is at least `name_line` sure. Otherwise the file's flag decides. A value held by
+Each field is standardized by its chain: NFKC, kana folded, the address cut to its street. A name in a person
+field and the company field is kept once: in the company field if it holds a written legal form, else in the person
+fields. The file's person-or-company flag is not read. A value held by
 too many records and customers to be evidence is a placeholder, and the record reads it as missing. Placeholders are
 counted over the run's records and the batch's together, which is the `O(N)` term. Finally the copies that the keys
 and comparisons read are made, among them `one_byte_hash`, which bounds an edit distance cheaply.
@@ -227,10 +224,10 @@ job loads:
 
 | Stage | Tables |
 |---|---|
-| records | `records` (a record a row: its fields, kind, copies, `customer` and `batch`), `set_aside`, `placeholders`, `name_weights` |
+| records | `records` (a record a row: its fields, copies, `customer` and `batch`), `set_aside`, `placeholders` |
 | fit | `compared` (a view: the columns the fit and the scores read of a record), `model`, `fit` (λ, sizes, notes, and `fitted`: the model whole, which an update scores with) |
-| score | `rule_keys` and `every_key` (each record's keys: the index lookups read), `cands` (the last batch's candidates, each with its `generators`, which `scripts/generator_quality.py` reads), `scored` (each pair once: `id_l`, `id_r`, its levels, `points`, `match_probability`, `rule`, `generators`) |
-| decide | `decisions` (every decision that changed its pair, with its `round`, the latest flagged), `gold` (each record's `entity`, its kind and its entity's: `entity_kind`) |
+| score | `rule_keys` and `every_key` (each record's keys: the index lookups read), `cands` (the last batch's candidates, each with its `generators`, which report.txt's KEYS reads), `scored` (each pair once: `id_l`, `id_r`, its levels, `points`, `match_probability`, `rule`, `generators`) |
+| decide | `decisions` (every decision that changed its pair, with its `round`, the latest flagged), `gold` (each record's `entity` and `resolved_by`) |
 | match | `matched` (on BigQuery; here the job writes it to a file) |
 
 ## 4 · Values and columns
@@ -249,7 +246,7 @@ The SQL text never changes between runs. What changes is given to it:
   the columns it reads, and a column the file lacks is read as missing.
 
 `report.txt` names the method the run was built by: the fingerprint its build stored in `method`
-(`nayose.fingerprint`), a hash of every stage file, `config.toml`, the mapping, the name model and the functions the
+(`nayose.fingerprint`), a hash of every stage file, `config.toml`, the mapping and the functions the
 deploy makes, any byte of them, and of every value the stages read as the Python makes it from `config.toml`, so two
 reports show whether two runs ran the same method.
 
@@ -406,14 +403,14 @@ In prod, the run is one dataset in each project, Terraform's `dataset` (`nayose`
 
 - **`deploy/deploy.py PROJECT.DATASET [--mapping FILE] [--sql DIR]`** first makes a stub of each job's procedure
   (`procedures.stubs`), which refuses ("deploy: the last deploy did not finish; deploy again"). Then it makes the
-  dataset's functions (`procedures.functions`) and loads `name_weights`. Last, in the stubs' place, it makes the
+  dataset's functions (`procedures.functions`). Last, in the stubs' place, it makes the
   method's own SQL functions (each file's `CREATE TEMP FUNCTION`, made persistent) and one procedure per job
   (`procedures.procedures`): `build`, `decide` and `match`. A procedure holds its stages' statements in
   order, with the deployment's mapping. Each value they read is `DECLARE`d at its top from `config.toml`, so a change
   of values reaches prod only by a deploy. `build(TRUE)` drops the run's tables first and keeps `decisions`;
   `build(FALSE)` is the update: no table dropped and no fit, the fingerprint checked. `match` takes its threshold
   as an argument. Every statement is `CREATE OR REPLACE`, so a deploy can be run again, and one stopped
-  partway leaves every job refusing. `--sql DIR` sends nothing: it writes `deploy.sql` and `name_weights.csv` to DIR,
+  partway leaves every job refusing. `--sql DIR` sends nothing: it writes `deploy.sql` to DIR,
   for the console ([console](console.md)).
 - **`deploy/run.py PROJECT.DATASET JOB ARGS`** loads the job's input from Cloud Storage into `input` or `given` and
   `CALL`s the procedure. A build or an update given no file drops any `input` left and reads the table the mapping's

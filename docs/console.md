@@ -9,14 +9,13 @@ no Jenkins. Everything here is pasting SQL and clicking **Run**, or uploading a 
 
 - **A Google Cloud project with BigQuery**, and these roles: *BigQuery User* on the project (to make nayose's
   dataset and run queries), and *BigQuery Data Editor* on the dataset that holds your records table (to replace its
-  contents in step 9).
+  contents in step 8).
 - **Your records in a BigQuery table**, in the location **Tokyo (asia-northeast1)**, the same as nayose's dataset:
   BigQuery doesn't read across locations.
-- **Two files from your technical contact**, made for your project, your dataset and your table:
-  - `deploy.sql`: everything nayose installs in the dataset (functions and one procedure a job).
-  - `name_weights.csv`: the name model, which tells a person's name from a company's.
+- **One file from your technical contact**, made for your project, your dataset and your table: `deploy.sql`,
+  everything nayose installs in the dataset (functions and one procedure a job).
 
-  Your technical contact makes them once (and again only when nayose changes), from the repository:
+  Your technical contact makes it once (and again only when nayose changes), from the repository:
 
   ```
   python deploy/deploy.py YOUR_PROJECT.nayose --mapping your_mapping.sql --sql files/
@@ -30,38 +29,34 @@ no Jenkins. Everything here is pasting SQL and clicking **Run**, or uploading a 
 
 ## A first test, with synthetic records
 
-The repository's [data/console](../data/console) folder holds the four files of a first test, generated records
-only: `deploy.sql` and `name_weights.csv`, made for the dataset `YOUR_PROJECT.nayose` and its table
+The repository's [data/console](../data/console) folder holds the three files of a first test, generated records
+only: `deploy.sql`, made for the dataset `YOUR_PROJECT.nayose` and its table
 `synthetic_records`, and `synthetic_first.parquet` (for the build) and `synthetic_batch.parquet` (for an update).
 Download each from GitHub (the file, then *Download raw file*).
 
 - **Your names.** On this page `YOUR_PROJECT.nayose` stands for your project ID and dataset: `nayose`, as step 1
   makes it, or the name you gave it (for example `my-project.nayose_poc`). Write yours in place of it in every SQL
   below. In `deploy.sql` too: open it in a text editor, replace every `YOUR_PROJECT.nayose` with yours (*Replace
-  all*), and save it, before step 3.
+  all*), and save it, before step 2.
 - **The records:** after step 1, on your dataset, click ⋮ → *Create table*. Source: *Upload*, `synthetic_first.parquet`,
-  format *Parquet*. Table: `synthetic_records`. Click *Create table*. Then do steps 2 to 8.
-- **The update (step 9):** upload `synthetic_batch.parquet` the same way, as `synthetic_records`, and under *Advanced
+  format *Parquet*. Table: `synthetic_records`. Click *Create table*. Then do steps 2 to 7.
+- **The update (step 8):** upload `synthetic_batch.parquet` the same way, as `synthetic_records`, and under *Advanced
   options* set *Write preference* to *Overwrite table*.
 
-Your technical contact can write the four files for your own names, with no replacing:
+Your technical contact can write the three files for your own names, with no replacing:
 `python scripts/console_files.py OUT --dataset YOUR_PROJECT.YOUR_DATASET`. That `deploy.sql` is the same method with
-another fingerprint, so a run built with one is built again (step 4) after installing the other.
+another fingerprint, so a run built with one is built again (step 3) after installing the other.
 
 ## Once: install nayose
 
 1. **Make the dataset.** In the Explorer, on your project, click ⋮ → *Create dataset*. Dataset ID: `nayose` (or a
    name of your own, written then in place of `nayose` throughout). Location: *asia-northeast1 (Tokyo)*. Click
    *Create dataset*.
-2. **Load the name model.** On the dataset `nayose`, click ⋮ → *Create table*. Source: *Upload*, file:
-   `name_weights.csv`, format *CSV*. Table: `name_weights`. Schema: click *Edit as text* and paste
-   `term:STRING,coef:FLOAT64`. Under *Advanced options*: *Write preference* *Overwrite table*, and *Header rows to
-   skip* `1`. Click *Create table*.
-3. **Install.** Click *+* (a new query), paste all of `deploy.sql`, and click *Run*. It takes about a minute. Then
+2. **Install.** Click *+* (a new query), paste all of `deploy.sql`, and click *Run*. It takes about a minute. Then
    the dataset holds nayose's functions and three procedures: `build`, `decide` and `match`.
 
-Each time your technical contact sends new files, run steps 2 and 3 again with them, one right after the other and no
-job between them, then step 4: a run built before can't be updated by the new version.
+Each time your technical contact sends a new `deploy.sql`, run step 2 again with it, no job running, then
+step 3: a run built before can't be updated by the new version.
 
 ## Each time: match your records
 
@@ -69,7 +64,7 @@ nayose reads the table your mapping names, here `YOUR_PROJECT.raw.nayose_batch`.
 all of them for a first build, only the new ones for an update. One person runs one job at a time: nothing here
 stops two, and two at once can lose people's decisions.
 
-4. **Build** (the first time, or to start again from all your records). In a new query:
+3. **Build** (the first time, or to start again from all your records). In a new query:
 
    ```sql
    CALL `YOUR_PROJECT.nayose`.build(TRUE);
@@ -78,14 +73,14 @@ stops two, and two at once can lose people's decisions.
 
    The second line shows the run's counts (records, pairs, entities). A build takes a few minutes, longer for a
    large table.
-5. **See each record's entity:**
+4. **See each record's entity:**
 
    ```sql
    SELECT * FROM `YOUR_PROJECT.nayose`.gold;
    ```
 
    `entity` is the record's entity, named by its smallest ID; records with one `entity` are one customer.
-6. **Make the list for people to review**, the pairs from 8 points up, highest first:
+5. **Make the list for people to review**, the pairs from 8 points up, highest first:
 
    ```sql
    CALL `YOUR_PROJECT.nayose`.match(8.0);
@@ -93,10 +88,10 @@ stops two, and two at once can lose people's decisions.
    ```
 
    Click *Save results* → *Google Sheets*.
-7. **Review.** In the sheet, people write `match` or `no_match` in the column `decision`, row by row, and a reason in
-   `why` if they like. A row left empty is skipped. Keep the columns as they are: step 8 reads the first four
+6. **Review.** In the sheet, people write `match` or `no_match` in the column `decision`, row by row, and a reason in
+   `why` if they like. A row left empty is skipped. Keep the columns as they are: step 7 reads the first four
    (`decision`, `why`, `id_l`, `id_r`) by their place.
-8. **Give the decisions back.** Download the sheet as CSV (*File* → *Download* → *CSV*). On the dataset `nayose`,
+7. **Give the decisions back.** Download the sheet as CSV (*File* → *Download* → *CSV*). On the dataset `nayose`,
    click ⋮ → *Create table*. Source: *Upload*, that CSV, format *CSV*. Table: `given`. Schema: click *Edit as text*
    and paste `decision:STRING,why:STRING,id_l:STRING,id_r:STRING`. Under *Advanced options*: *Write preference*
    *Overwrite table*, *Unknown values* ticked (the other columns are left out), and *Header rows to skip* `1`. Click
@@ -108,7 +103,7 @@ stops two, and two at once can lose people's decisions.
    ```
 
    `gold` then holds the entities as people decided them.
-9. **New records later.** Replace the contents of `nayose_batch` with only the new records, then:
+8. **New records later.** Replace the contents of `nayose_batch` with only the new records, then:
 
    ```sql
    CALL `YOUR_PROJECT.nayose`.build(FALSE);
@@ -116,21 +111,21 @@ stops two, and two at once can lose people's decisions.
    ```
 
    `build(FALSE)` is the update: it adds the batch to the run and scores it with the model the build learned.
-   Then review again from step 6.
+   Then review again from step 5.
 
 ## When something goes wrong
 
 - **A wrong decisions file is refused** with what to fix, for example "given: a decision is match or no_match, not
-  maybe; correct those rows, or leave them empty". Correct the sheet and do step 8 again.
+  maybe; correct those rows, or leave them empty". Correct the sheet and do step 7 again.
 - **"IDs name no record of the run"**, with IDs that lost their leading zeros (`151` for `0000000151`): the sheet
   read the IDs as numbers. Tell your technical contact.
-- **A job that stops partway isn't undone here** (deploy/run.py undoes it; the console doesn't). Run step 4 again
+- **A job that stops partway isn't undone here** (deploy/run.py undoes it; the console doesn't). Run step 3 again
   with all your records: people's decisions are always kept.
 - **"the method, its values or the mapping changed since the run was built"**: a new `deploy.sql` was installed.
-  Run step 4 with all your records.
-- **"deploy: the last deploy did not finish"**: step 3 stopped partway. Run step 3 again.
+  Run step 3 with all your records.
+- **"deploy: the last deploy did not finish"**: step 2 stopped partway. Run step 2 again.
 - **"Query exceeded limit for bytes billed"**: the job needed more than the cap below allows. Raise it, and run
-  step 4 again with all your records.
+  step 3 again with all your records.
 
 ## Capping what a job costs
 

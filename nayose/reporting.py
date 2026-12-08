@@ -2,10 +2,16 @@
 
     report(engine, steps, job)        run report.sql after a build or an update, and return report.txt
     report_text(engine, steps, job)   report.txt from report.sql's tables (deploy/run.py, after a BigQuery procedure)
+    report_reviewed(engine)           REVIEWED, report.txt's last section, made again by a decide (nayose/__main__.py)
+On DuckDB a build's report.txt also shows what helps make better keys (report_keys), and every report people's
+decisions by points (report_reviewed): the records' values are read in memory, and only counts are written.
 
 The package names both too: __main__.report calls nayose.report, and deploy/run.py nayose.report_text (report.sql
 only names it, in a comment).
 """
+import collections
+import functools
+import itertools
 import json
 import math
 import platform
@@ -16,6 +22,7 @@ from datetime import datetime
 
 import duckdb
 import pandas as pd
+from rapidfuzz.distance import OSA, Levenshtein
 
 import nayose
 from nayose import BLANK, COMPARISONS, FIELDS, HERE, Engine
@@ -32,8 +39,9 @@ def report_text(engine: Engine, steps: dict[str, float], job: str) -> str:
 
     `steps` holds each stage's seconds. The page has a section each: what ran, the summary, each field's fill and look,
     the input's columns no field reads, the batch's candidates by points and each band's commonest patterns, the
-    entities' sizes, each stage, each generator's pairs, the model and the largest blocks. O(F + C) over the report's
-    tables.
+    entities' sizes, each stage, each generator's pairs, the model and the largest blocks; on DuckDB, after a build,
+    what helps make better keys (report_keys), and last people's decisions by points (report_reviewed). O(F + C) over
+    the report's tables.
     """
     c, values = nayose.config(), nayose.values_of("report")
     counts = engine.frame("SELECT * FROM report_counts").iloc[0]
@@ -46,7 +54,9 @@ def report_text(engine: Engine, steps: dict[str, float], job: str) -> str:
                 report_scores(engine, values["edges"]),
                 report_patterns(engine, values["floor"], values["patterns_shown"]),
                 report_entities(engine), report_steps(counts, notes, steps), report_generators(generators),
-                report_model(engine, c, notes), report_blocks(generators, counts)]
+                report_model(engine, c, notes), report_blocks(generators, counts),
+                *(report_keys(engine, c) if engine.name == "duckdb" and job == "build" else []),
+                *([report_reviewed(engine)] if engine.name == "duckdb" else [])]  # last: a decide makes it again
     return "\n".join(line for section in sections for line in section) + "\n"
 
 
@@ -95,8 +105,7 @@ def report_header(engine: Engine, steps: dict[str, float], added: int | None) ->
 
 
 def report_summary(engine: Engine, c: dict, counts, added: int | None, fill: dict) -> list[str]:
-    """Return the SUMMARY section: records, pairs scored, entities, kinds, and notes on placeholders and empty
-    fields."""
+    """Return the SUMMARY section: records, pairs scored, entities, and notes on placeholders and empty fields."""
     n = number_of(counts)
     placeholders = engine.rows("SELECT p.field, COUNT(*) FROM placeholders AS p GROUP BY p.field ORDER BY p.field")
     without = {f: int(counts["records"] - counts[f]) for f, _ in placeholders if f in counts}
@@ -111,16 +120,7 @@ def report_summary(engine: Engine, c: dict, counts, added: int | None, fill: dic
                    "scored, which a match run reads at its threshold (python -m nayose match)"),
         ("entities", f"{n('entities')}; {n('by_people')} records joined by people's decisions; "
                      f"the largest holds {n('largest')} record{'s' * bool(counts['largest'] != 1)}"),
-        ("kinds", f"{n('companies')} × 2 company · {n('persons')} × 1 person · "
-                  f"{n('unsure')} × 0 not sure (records)"),
-        ("kinds", f"{n('company_entities')} × 2 company · {n('person_entities')} × 1 person · "
-                  f"{n('unsure_entities')} × 0 not sure (entities)"),
     ]
-    if counts["flagged"]:
-        summary.append(("flagged", f"{n('flagged')} records the engine is sure of against the flag: "
-                                   "matched as the engine says (gold: kind_flagged)"))
-    summary.append(("kinds from", "the file's flag, as it is (trust_flag)" if section["trust_flag"]
-                    else f"a written legal form, or a name {section['name_line']:.0%} sure; else the flag"))
     summary += [("note", placeholder_note(f, k, without[f], section["placeholder_min"]))
                 for f, k in placeholders if f in without]
     summary += [("note", f"{f} only {x:.1%} filled: check its mapping") for f, x in fill.items() if x < 0.05]
@@ -166,26 +166,32 @@ def report_unmapped(engine: Engine, c: dict, looks: dict[str, str]) -> list[str]
 def report_scores(engine: Engine, edges: list[float]) -> list[str]:
     """Return the SCORES section: the candidates scored, by bands of points between `edges`."""
     scored = dict(engine.rows("SELECT band, pairs FROM report_scores"))
-
-    def label(i: int) -> str:
-        if i == -1:
-            return "below 0"
-        if i == 0:
-            return f"below {edges[0]:g}"
-        if i == len(edges):
-            return f"{edges[-1]:g} and up"
-        return f"{edges[i - 1]:g} to {edges[i]:g}"
-
-    rows = [dict(points=label(i), candidates=f"{scored[i]:,}") for i in sorted(scored) if scored[i]]
+    rows = [dict(points=band_label(edges, i), candidates=f"{scored[i]:,}") for i in sorted(scored) if scored[i]]
     return ["SCORES  (the candidates scored, by points)", *text_table(pd.DataFrame(rows)), ""]
 
 
-def report_patterns(engine: Engine, floor: float, shown: int) -> list[str]:
+def band_label(edges: list[float], i: int) -> str:
+    """Return band i of points as people read it: band i holds the points at i of `edges` or more (band_sql)."""
+    if i == -1:
+        return "below 0"
+    if i == 0:
+        return f"below {edges[0]:g}"
+    if i == len(edges):
+        return f"{edges[-1]:g} and up"
+    return f"{edges[i - 1]:g} to {edges[i]:g}"
+
+
+def band_sql(edges: list[float]) -> str:
+    """Return a pair's band of points in DuckDB's SQL, as report.sql's report_scores gives it: the edges at or below."""
+    return " + ".join(f"(points >= {e!r})::INT" for e in edges)
+
+
+def report_patterns(engine: Engine, floor: float, shown: int, table: str = "report_patterns") -> list[str]:
     """Return the PATTERNS BY SCORE section: each band's `shown` most common patterns of levels, below and from
-    `floor`."""
+    `floor` (report.sql's report_patterns, or a table like it)."""
     label_of = {(comparison, gamma): label
                 for comparison, gamma, label in engine.rows("SELECT comparison, gamma, label FROM model")}
-    patterns = engine.frame("SELECT * FROM report_patterns ORDER BY up DESC, nth")
+    patterns = engine.frame(f"SELECT * FROM {table} ORDER BY up DESC, nth")
 
     def band(up: bool) -> str:
         return f"{floor:g} and up" if up else f"0 to {floor:g}"
@@ -221,8 +227,7 @@ def report_steps(counts, notes: dict, steps: dict[str, float]) -> list[str]:
     """Return the STEPS section: each stage's seconds, with what it made."""
     n = number_of(counts)
     facts = dict(
-        records=f"added {n('added')} · set_aside {n('set_aside')} · companies {n('companies')} · "
-                f"persons {n('persons')} · not sure {n('unsure')}",
+        records=f"added {n('added')} · set_aside {n('set_aside')}",
         fit=f"fit_records {notes['fit_records']:,}",
         score=f"candidates {n('candidates')} · scored {n('scored')} · rule pairs {n('ruled')} · "
               f"oversized_listed {n('oversized_listed')} · oversized_skipped {n('oversized_skipped')}",
@@ -317,3 +322,229 @@ def code_version() -> str:
         return (head or "unknown") + ("+" if dirty else "")
     except (OSError, subprocess.SubprocessError):
         return "unknown"
+
+
+# ---------- what helps make better keys: on DuckDB, counts alone ----------
+
+KEYED = {  # each field a key or a comparison reads: its column as records holds it, and as the keys read it
+    "name": ("person_name", "person_name__kana_fold"), "given": ("given_name", "given_name__kana_fold"),
+    "company": ("company_name", "company_name__nfkc_strip_legal_form_kana_fold"),
+    "address": ("address", "address__address"), "addr_code": ("address_code", "address_code"),
+    "postal": ("postal_code", "postal_code"), "phone": ("phone", "phone"), "cif": ("customer_id", "customer_id"),
+    "birth": ("birth_date", "birth_date")}
+KINDS = ("same", "same once folded", "missing, one", "missing, both", "1 replaced, start", "1 replaced, middle",
+         "1 replaced, end", "1 added or dropped, start", "1 added or dropped, middle", "1 added or dropped, end",
+         "2 neighbours swapped", "same letters, reordered", "one inside the other", "2 edits", "3 or more edits")
+WIDE = ("postal_code", "phone", "address_code", "birth_date")  # MISSED's probe: each field alone, wider than any key
+READ = 20_000  # DIFFERENCES reads this many matches, by hash: enough for each kind's share
+AT_LEAST = 20  # a shape or a confusion is shown only if this many values have it, so none can point to a record
+CHARACTER_KINDS = (("0", "9", "D"), ("０", "９", "Ｄ"), ("ァ", "ヺ", "K"), ("ｦ", "ﾝ", "ｋ"), ("ぁ", "ゖ", "H"),
+                   ("一", "鿿", "C"), ("㐀", "䶿", "C"), ("々", "々", "C"), ("A", "Z", "A"), ("a", "z", "A"),
+                   ("Ａ", "Ｚ", "Ａ"), ("ａ", "ｚ", "Ａ"), (" ", " ", "_"), ("　", "　", "＿"))
+
+
+def report_keys(engine: Engine, c: dict) -> list[list[str]]:
+    """Return the sections that help make better keys, after a build on DuckDB, in its session (score.sql's functions,
+    generators and level_bits): FILLED TOGETHER, SHAPES, KEYS, MISSED, DIFFERENCES and CONFUSED. A match is a pair
+    scored at [lookup] likely_from or more with a name compared, or a rule's pair."""
+    points = float(c["lookup"]["likely_from"])
+    engine.con.execute("CREATE OR REPLACE TEMP TABLE key_matches AS SELECT id_l, id_r, rule IS NOT NULL AS ruled, "
+                       "string_split(COALESCE(generators, ''), '+') AS generators FROM scored "
+                       "WHERE rule IS NOT NULL OR (points >= ? AND named)", [points])
+    sample = int(c["report"]["sample_records"])
+    return [report_filled(engine), report_shapes(engine, sample), report_key_table(engine, c),
+            report_missed(engine, sample, points), *report_differences(engine)]
+
+
+def report_filled(engine: Engine) -> list[str]:
+    """Return FILLED TOGETHER: the commonest sets of fields a record has filled. A key reaches only the records that
+    fill every field it reads."""
+    flags = ", ".join(f"{column} IS NOT NULL AS {k}" for k, (column, _) in KEYED.items())
+    sets = engine.con.execute(f"SELECT {flags}, COUNT(*) AS n FROM records GROUP BY ALL ORDER BY n DESC").df()
+    shown, total = sets.head(12), max(int(sets["n"].sum()), 1)
+    rows = [dict(records=number(r["n"]), share=percent(r["n"] / total), **{k: "x" if r[k] else "" for k in KEYED})
+            for _, r in shown.iterrows()]
+    rest = len(sets) - len(shown)
+    more = [f"  {rest:,} sets more, {total - int(shown['n'].sum()):,} records"] * (rest > 0)
+    return ["FILLED TOGETHER  (the commonest sets of fields filled, x a field filled)", *text_table(pd.DataFrame(rows)),
+            *more, ""]
+
+
+@functools.cache
+def character_kind(ch: str) -> str:
+    """Return a character's kind: D a digit, K katakana, H hiragana, C kanji, A a Latin letter, _ a space (in full
+    width: Ｄ, Ａ, ＿; ｋ half-width katakana); any other character itself."""
+    return next((kind for low, high, kind in CHARACTER_KINDS if low <= ch <= high), ch)
+
+
+def shape(value: str) -> str:
+    """Return a value's shape: each run of one kind of character, with the run's length past one (03-1234 → D2-D4)."""
+    runs = ((kind, len(list(run))) for kind, run in itertools.groupby(map(character_kind, value)))
+    return "".join(kind + (str(n) if n > 1 else "") for kind, n in runs)
+
+
+def report_shapes(engine: Engine, sample: int) -> list[str]:
+    """Return SHAPES: each input column's commonest shapes, mapped or not, on the input's first `sample` rows."""
+    frame = engine.con.execute(f"SELECT CAST(COLUMNS(*) AS VARCHAR) FROM input LIMIT {sample}").df()
+    rows = []
+    for column in frame.columns:
+        values = [v for v in frame[column].dropna() if v.strip(BLANK)]
+        shapes = collections.Counter(map(shape, values))
+        top = [f"{s} {n / len(values):.0%}" for s, n in shapes.most_common(4) if n >= AT_LEAST]
+        rows.append(dict(column=column, filled=percent(len(values) / max(len(frame), 1)), shapes=number(len(shapes)),
+                         commonest=" · ".join(top)))
+    return [f"SHAPES  (each input column's commonest shapes, on its first {sample:,} rows: D a digit, K katakana, "
+            f"H hiragana, C kanji, A a letter, _ a space, Ｄ Ａ ＿ ｋ full or half width; {AT_LEAST}+ values a shape)",
+            *text_table(pd.DataFrame(rows)), ""]
+
+
+def report_key_table(engine: Engine, c: dict) -> list[str]:
+    """Return KEYS: each generator's candidates, its matches, those only it finds, its index rows, its biggest block
+    and its blocks of [score] oversized records or more (gated); then the generators that can go together losing no
+    match. O(C + K) for C candidates and K index rows."""
+    con = engine.con
+    table = con.execute(f"""
+      WITH listed AS (SELECT g, COUNT(*) AS candidates
+                      FROM (SELECT UNNEST(string_split(generators, '+')) AS g FROM cands) GROUP BY g),
+      found AS (SELECT g, COUNT(*) AS matches, COUNT(CASE WHEN NOT ruled AND len(generators) = 1 THEN 1 END) AS only_it
+                FROM (SELECT UNNEST(generators) AS g, generators, ruled FROM key_matches) GROUP BY g),
+      blocks AS (SELECT g, SUM(n) AS index_rows, MAX(n) AS largest,
+                        COUNT(CASE WHEN n >= {int(c['score']['oversized'])} THEN 1 END) AS gated
+                 FROM (SELECT g, COUNT(*) AS n FROM every_key GROUP BY g, key) GROUP BY g)
+      SELECT name AS generator, COALESCE(candidates, 0) AS candidates, COALESCE(matches, 0) AS matches,
+             COALESCE(only_it, 0) AS only_it, COALESCE(index_rows, 0) AS index_rows, COALESCE(largest, 0) AS largest,
+             COALESCE(gated, 0) AS gated
+      FROM generators AS n LEFT JOIN listed ON listed.g = n.name LEFT JOIN found ON found.g = n.name
+      LEFT JOIN blocks ON blocks.g = n.g WHERE n.used ORDER BY only_it DESC, candidates DESC, name""").df()
+
+    def lost(drop: list[str]) -> int:  # the matches each of whose generators would go, which no rule finds
+        return con.execute("SELECT COUNT(*) FROM key_matches WHERE NOT ruled AND generators <> [''] "
+                           "AND list_has_all(?, generators)", [drop]).fetchone()[0] if drop else 0
+    drop = list(table.loc[table["only_it"] == 0, "generator"])
+    while lost(drop):
+        drop.remove(min(drop, key=lambda k: lost([x for x in drop if x != k])))
+    only, every = con.execute("SELECT COUNT(CASE WHEN list_has_all(?, string_split(generators, '+')) THEN 1 END), "
+                              "COUNT(*) FROM cands", [drop]).fetchone()
+    index = int(table.loc[table["generator"].isin(drop), "index_rows"].sum()), int(table["index_rows"].sum())
+    shown = table.assign(share=[percent(m / n) if n else "—" for m, n in zip(table["matches"], table["candidates"])])
+    counted = ["candidates", "matches", "only_it", "index_rows", "largest", "gated"]
+    shown[counted] = shown[counted].map(number)
+    return ["KEYS  (each generator: the pairs its keys list, the matches among them and those only it finds, its index "
+            "rows, its biggest block and its gated blocks)",
+            *text_table(shown[["generator", *counted[:2], "share", *counted[2:]]]),
+            f"  can go together, losing no match: {', '.join(sorted(drop)) or 'none'}; their index rows "
+            f"{index[0]:,} of {index[1]:,}, the candidates only they list {only:,} of {every:,}", ""]
+
+
+def report_missed(engine: Engine, sample: int, points: float) -> list[str]:
+    """Return MISSED: the matches a probe finds that the keys and rules didn't list. The probe pairs `sample` records
+    by hash with every record sharing a field of WIDE, and levels and scores the pairs as score.sql does. A missed
+    match a key holds sits in a block the gate skipped; the others no key holds, by their levels. O(S·B) for B
+    records a WIDE block."""
+    keys = " UNION ALL ".join(f"SELECT '{f}' AS wide, {f} AS key, id FROM records WHERE {f} IS NOT NULL" for f in WIDE)
+    engine.run(f"""CREATE OR REPLACE TEMP TABLE probe AS
+      WITH k AS ({keys}), s AS (SELECT id FROM records ORDER BY er_hash(id) LIMIT @sample),
+      p AS (SELECT LEAST(a.id, b.id) AS l, GREATEST(a.id, b.id) AS r,
+                   STRING_AGG(DISTINCT a.wide, '+' ORDER BY a.wide) AS wide
+            FROM k AS a JOIN s USING (id) JOIN k AS b ON b.wide = a.wide AND b.key = a.key AND b.id <> a.id
+            GROUP BY 1, 2),
+      levelled AS (
+        SELECT l, r, wide, name_level(x, y, name_score(x, y)) AS gamma_name, gamma_company(x, y) AS gamma_company,
+               gamma_address(x, y) AS gamma_address, gamma_phone(x, y) AS gamma_phone, gamma_cif(x, y) AS gamma_cif,
+               gamma_birth(x, y) AS gamma_birth
+        FROM p JOIN compared AS x ON x.id = p.l JOIN compared AS y ON y.id = p.r CROSS JOIN level_bits AS w
+        WHERE could_reach(bound_of(x, y, w), @points)),
+      weighed AS (
+        SELECT lv.*,
+               points_of(gamma_name, gamma_company, gamma_address, gamma_phone, gamma_cif, gamma_birth, w) AS points
+        FROM levelled AS lv CROSS JOIN level_bits AS w WHERE gamma_name >= 0 OR gamma_company >= 0)
+      SELECT m.*, s.id_l IS NOT NULL AS listed FROM weighed AS m LEFT JOIN scored AS s ON s.id_l = m.l AND s.id_r = m.r
+      WHERE m.points >= @points""", {"sample": sample, "points": points})
+    con = engine.con
+    con.execute("""CREATE OR REPLACE TEMP TABLE missed_pairs AS WITH m AS (SELECT * FROM probe WHERE NOT listed),
+      keyed AS (SELECT DISTINCT m.l, m.r FROM m JOIN every_key AS a ON a.id = m.l
+                JOIN every_key AS b ON b.id = m.r AND b.g = a.g AND b.key = a.key)
+      SELECT m.*, k.l IS NOT NULL AS keyed FROM m LEFT JOIN keyed AS k USING (l, r)""")
+    found, keyed, lost = con.execute("SELECT (SELECT COUNT(*) FROM probe), COUNT(CASE WHEN keyed THEN 1 END), "
+                                     "COUNT(CASE WHEN NOT keyed THEN 1 END) FROM missed_pairs").fetchone()
+    by_key = con.execute("SELECT wide AS probe_key, COUNT(*) AS pairs FROM missed_pairs WHERE NOT keyed "
+                         "GROUP BY wide ORDER BY pairs DESC, wide").df()
+    engine.run(nayose.statement_making("report", "report_patterns").replace("report_patterns", "missed_patterns")
+               .replace("batch_scored", "(SELECT * FROM missed_pairs WHERE NOT keyed)"),
+               {"floor": points, "patterns_shown": 20})
+    return [f"MISSED  ({sample:,} records by hash, each paired with every record sharing its {', '.join(WIDE)}: "
+            f"the matches among them)",
+            f"  {found:,} matches; the run listed {found - keyed - lost:,}; a key holds {keyed:,} but its block was "
+            f"gated; no key or rule: {lost:,}",
+            "  no key or rule, by the probe's key that found them:", *text_table(by_key),
+            "  no key or rule, by their levels:", *report_patterns(engine, points, 20, "missed_patterns")[1:]]
+
+
+def difference(a, b, x, y) -> tuple[str, tuple[str, str] | None]:
+    """Return how two records' values of a field differ, as standardized (a, b) and as the keys read them (x, y, ''
+    for none), one of KINDS; and the two characters where one replaced the other."""
+    if missing := pd.isna(a) + pd.isna(b):
+        return ("missing, one", "missing, both")[missing - 1], None
+    if a == b:
+        return "same", None
+    if x == y:
+        return "same once folded", None
+    if sorted(x) == sorted(y):
+        return ("same letters, reordered", "2 neighbours swapped")[OSA.distance(x, y) == 1], None
+    ops = Levenshtein.editops(x, y)
+    if len(ops) == 1:
+        op = ops[0]
+        at = op.dest_pos if op.tag == "insert" else op.src_pos
+        where = "start" if at == 0 else "end" if at == max(len(x), len(y)) - 1 else "middle"
+        if op.tag == "replace":
+            return f"1 replaced, {where}", (x[op.src_pos], y[op.dest_pos])
+        return f"1 added or dropped, {where}", None
+    if x in y or y in x:
+        return "one inside the other", None
+    return ("2 edits" if len(ops) == 2 else "3 or more edits"), None
+
+
+def report_differences(engine: Engine) -> list[list[str]]:
+    """Return DIFFERENCES: how the two records of a match differ, field by field (READ matches by hash, and the missed
+    matches no key holds); and CONFUSED: the characters that replace each other in them, as the keys read them."""
+    columns = ", ".join(f"x.{a} AS {k}_a, y.{a} AS {k}_b, COALESCE(x.{b}, '') AS {k}_x, COALESCE(y.{b}, '') AS {k}_y"
+                        for k, (a, b) in KEYED.items())
+    pairs = engine.con.execute(f"""
+      SELECT 'matches' AS among, {columns}
+      FROM (SELECT id_l, id_r FROM key_matches ORDER BY hash(id_l, id_r) LIMIT {READ}) AS p
+      JOIN records AS x ON x.id = p.id_l JOIN records AS y ON y.id = p.id_r
+      UNION ALL
+      SELECT 'missed, no key', {columns}
+      FROM missed_pairs AS p JOIN records AS x ON x.id = p.l JOIN records AS y ON y.id = p.r WHERE NOT p.keyed""").df()
+    kinds, confused = collections.Counter(), collections.Counter()
+    for row in pairs.to_dict("records"):
+        for k in KEYED:
+            kind, swapped = difference(row[f"{k}_a"], row[f"{k}_b"], row[f"{k}_x"], row[f"{k}_y"])
+            kinds[row["among"], k, kind] += 1
+            confused.update([(k, *sorted(swapped))] if swapped else [])
+    lines = ["DIFFERENCES  (how the two records of a match differ, field by field, as the keys read them: "
+             "a share of the pairs)"]
+    for among, n in pairs["among"].value_counts().items():
+        rows = [dict(kind=kind, **{k: percent(kinds[among, k, kind] / n) if kinds[among, k, kind] else ""
+                                   for k in KEYED}) for kind in KINDS if any(kinds[among, k, kind] for k in KEYED)]
+        lines += [f"  {among} ({n:,} pairs)", *text_table(pd.DataFrame(rows))]
+    top = [dict(field=k, one=one, other=other, times=number(n))
+           for (k, one, other), n in confused.most_common(20) if n >= AT_LEAST]
+    return [[*lines, ""], [f"CONFUSED  (the characters that replace each other in a one-character difference above, "
+                           f"as the keys read them: {AT_LEAST}+ times)", *text_table(pd.DataFrame(top)), ""]]
+
+
+def report_reviewed(engine: Engine) -> list[str]:
+    """Return REVIEWED, report.txt's last section: people's latest decisions on the scored pairs, by the pair's band of
+    points, so each band's share of true matches is measured, not the model's."""
+    edges = nayose.values_of("report")["edges"]
+    rows = [dict(points=band_label(edges, band), decided=number(n), match=number(m), no_match=number(n - m),
+                 match_share=percent(m / n))
+            for band, n, m in engine.con.execute(
+                f"SELECT {band_sql(edges)} AS band, COUNT(*), COUNT(CASE WHEN d.decision = 'match' THEN 1 END) "
+                "FROM decisions AS d JOIN scored AS s USING (id_l, id_r) WHERE d.latest GROUP BY band ORDER BY band")
+            .fetchall()]
+    none = ["  none yet: python -m nayose match --out RUN --threshold 0 --sample 400 lists pairs across the bands for "
+            "people to decide; python -m nayose decide FILE --out RUN reads them back"]
+    return ["REVIEWED  (people's latest decisions on the scored pairs, by their points)",
+            *(text_table(pd.DataFrame(rows)) if rows else none), ""]

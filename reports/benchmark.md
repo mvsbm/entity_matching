@@ -31,22 +31,6 @@ The first scenario's test split, as a match run at each threshold lists its pair
 | 12 points | 350 | 341 | 9 | 0 | 0.1457 |
 | every pair the keys or rules found | 2717 | 1882 | 208 | 627 | 0.8161 |
 
-## Person or company: end to end
-
-Populations with one name column for every kind (`design.generate.kind_problems`): real company names from the registry, held out of the name model's training and written as banks write them; companies with records under their representative's name, the representative a person of the file (half at that person's address and phone); sole traders named like a shop; company dates; and a flag good, medium or poor. Each resolved three ways: names routed by the truth (the flag replaced by it, taken as it is); by the flag alone; by the kind step (a written legal form, or a name the model is sure of, never a person's against a company flag; else the flag). `person_company_entities` hold a true person and a true company; `sure_*` is the share of true companies called 2 and of true persons called 1; `wrong_*` the records called 2 that are persons and called 1 that are companies.
-
-| flag | routed_by | recall | false_merges | person_company_entities | sure_companies | wrong_companies | sure_persons | wrong_persons | seconds |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| good (1% wrong at random, 20% on representatives) | the truth | 0.5018 | 5 | 0 | 100.0% | 0 | 100.0% | 0 | 5.0 |
-| good (1% wrong at random, 20% on representatives) | the flag alone | 0.4911 | 38 | 27 | 97.9% | 306 | 98.5% | 102 | 5.0 |
-| good (1% wrong at random, 20% on representatives) | the kind step | 0.4899 | 33 | 26 | 98.7% | 554 | 97.4% | 63 | 5.1 |
-| medium (3%, 50%) | the truth | 0.5018 | 5 | 0 | 100.0% | 0 | 100.0% | 0 | 5.1 |
-| medium (3%, 50%) | the flag alone | 0.4712 | 79 | 61 | 94.8% | 886 | 95.8% | 256 | 5.1 |
-| medium (3%, 50%) | the kind step | 0.4723 | 73 | 59 | 96.9% | 1091 | 94.8% | 153 | 5.0 |
-| poor (10%, 80%) | the truth | 0.5018 | 5 | 0 | 100.0% | 0 | 100.0% | 0 | 5.0 |
-| poor (10%, 80%) | the flag alone | 0.4046 | 121 | 93 | 86.9% | 2533 | 87.9% | 644 | 5.2 |
-| poor (10%, 80%) | the kind step | 0.4146 | 111 | 86 | 93.6% | 2690 | 87.2% | 314 | 5.0 |
-
 ## Cost: files of growing size (time grows like N^0.37)
 
 Each file is resolved by `python -m nayose build` in a process of its own, fitted on the file itself; DuckDB memory limit: 8GB. Peak memory is the process's, Python included. Each stage's seconds: its own column. `fit` (on 100,000 records) and the u sample of the file inside it (10,000,000 pairs) grow far slower than the file (the fit's sample is fixed; only u's exact counts read every record), so at these sizes the total grows far slower than N. Above 60,000 entities personas repeat, so those rows measure cost only.

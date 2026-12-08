@@ -4,6 +4,7 @@
     python -m nayose build records.parquet --out runs/main          a run's first batch: records, model, scores
     python -m nayose update batch.parquet --out runs/main           a batch added to the run
     python -m nayose match --out runs/main --threshold 8            the pairs at 8 points or more, as a table for people
+    python -m nayose match --out runs/main --threshold 0 --sample 400   400 of them spread over the bands of points
     python -m nayose decide decided.parquet --out runs/main         people's decisions applied (a match table filled in)
     python -m nayose lookup --out runs/main --record 1234           a stored record looked up, as if it were new
     python -m nayose lookup --out runs/main FULL_NAME_KANA=ヤマダタロウ PHONE_NUM_4=1234
@@ -35,6 +36,7 @@ import pyarrow.parquet as pq
 import nayose
 from nayose import InputError
 from nayose.engines import DuckDB
+from nayose.reporting import band_sql, report_reviewed
 
 RUN = "run.duckdb"
 
@@ -206,6 +208,9 @@ def decide(a: argparse.Namespace) -> dict:
         stored, matches, entities = engine.rows(
             "SELECT (SELECT COUNT(*) FROM decisions), COUNT(CASE WHEN latest AND decision = 'match' THEN 1 END), "
             "(SELECT COUNT(DISTINCT entity) FROM gold) FROM decisions")[0]
+        if (a.out / "report.txt").is_file():  # its last section, REVIEWED, made again with these decisions
+            kept = (a.out / "report.txt").read_text(encoding="utf-8").partition("REVIEWED  (")[0]
+            (a.out / "report.txt").write_text(kept + "\n".join(report_reviewed(engine)) + "\n", encoding="utf-8")
     seconds = round(time.perf_counter() - t, 2)
     return dict(decisions=stored - before, matches=matches, entities=entities, seconds=seconds)
 
@@ -218,8 +223,12 @@ def match(a: argparse.Namespace) -> dict:
     with reading(a.out) as engine:
         nayose.unchanged(engine, nayose.build_again("match", a.out))
         nayose.match(engine, a.threshold)
-        engine.con.execute(f"COPY (SELECT * FROM matched) TO '{into}' (FORMAT parquet)")
-        pairs = engine.value("SELECT COUNT(*) FROM matched")
+        band = band_sql(nayose.values_of("report")["edges"])  # a sample: as many pairs from each band, by hash
+        bands = engine.con.execute(f"SELECT COUNT(DISTINCT {band}) FROM matched").fetchone()[0]
+        spread = (f"QUALIFY ROW_NUMBER() OVER (PARTITION BY {band} ORDER BY hash(id_l, id_r)) "
+                  f"<= {max(1, a.sample // max(bands, 1))}") if a.sample else ""
+        pairs = engine.con.execute(f"COPY (SELECT * FROM matched {spread} ORDER BY points DESC, id_l, id_r) "
+                                   f"TO '{into}' (FORMAT parquet)").fetchone()[0]
     return dict(pairs=pairs, threshold=a.threshold, into=str(into), seconds=round(time.perf_counter() - t, 2))
 
 
@@ -292,6 +301,9 @@ def parser() -> argparse.ArgumentParser:
     match = job("match", "the pairs at a threshold, as a table for people", None)
     match.add_argument("--threshold", type=float, required=True, help="the fewest points a pair in the table has")
     match.add_argument("--into", type=Path, help="the table's file (default: <out>/matched/points-<threshold>.parquet)")
+    match.add_argument("--sample", type=int, default=0,
+                       help="at most this many pairs, as many from each band of points, for people to decide: "
+                            "report.txt's REVIEWED then measures each band")
     job("decide", "people's decisions applied to the run",
         "Parquet: id_l, id_r, decision, as a match table holds them filled in")
     lookup = job("lookup", "records looked up in the run", "COLUMN=VALUE of one record, by the input's column names",

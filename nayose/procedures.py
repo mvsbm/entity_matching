@@ -33,7 +33,7 @@ from nayose.engines import BUILT_IN, FUNCTIONS, STRINGS, bigquery_literal, bigqu
 
 def stubs(dataset: str) -> list[str]:
     """Return a procedure for each job that only refuses (UNFINISHED). A deploy makes them first and the jobs'
-    procedures last, so one stopped partway leaves no job calling functions or a name model of another version."""
+    procedures last, so one stopped partway leaves no job calling functions of another version."""
     return [f"CREATE OR REPLACE PROCEDURE `{dataset}`.{job}("
             + ", ".join(f"v_{k} {kind}" for k, kind in ARGUMENTS.get(job, {}).items())
             + f")\nBEGIN\nSELECT ERROR({bigquery_literal(UNFINISHED)});\nEND" for job in JOBS]
