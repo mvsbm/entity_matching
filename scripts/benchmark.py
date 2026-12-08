@@ -210,7 +210,7 @@ def main() -> None:
     parser.add_argument("--memory-limit", default="", help="DuckDB's, e.g. 8GB (default: DuckDB's own, 80%% of RAM)")
     args = parser.parse_args()
     robust, curve = scenarios(), cost(args.entities, args.memory_limit)
-    limit, c = args.memory_limit or "nayose's default (half the machine's memory)", nayose.config()
+    limit, c = args.memory_limit or "nayose's default (a quarter of the machine's memory)", nayose.config()
     report = ["# Benchmark", "",
               f"Written by `{shlex.join(['scripts/benchmark.py', *sys.argv[1:]])}`: the method (`nayose/sql/`, `nayose/config.toml`) through nayose's build, the run "
               "without labels on DuckDB, on generated populations. Nothing is re-tuned. A run merges nothing by itself; each is "
