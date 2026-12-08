@@ -39,9 +39,9 @@ def report_text(engine: Engine, steps: dict[str, float], job: str) -> str:
 
     `steps` holds each stage's seconds. The page has a section each: what ran, the summary, each field's fill and look,
     the input's columns no field reads, the batch's candidates by points and each band's commonest patterns, the
-    entities' sizes, each stage, each generator's pairs, the model and the largest blocks; on DuckDB, after a build,
-    what helps make better keys (report_keys), and last people's decisions by points (report_reviewed). O(F + C) over
-    the report's tables.
+    entities' sizes, each stage and the slowest statements, each generator's pairs, the model and the largest blocks;
+    on DuckDB, after a build, what helps make better keys (report_keys), and last people's decisions by points
+    (report_reviewed). O(F + C) over the report's tables.
     """
     c, values = nayose.config(), nayose.values_of("report")
     counts = engine.frame("SELECT * FROM report_counts").iloc[0]
@@ -53,7 +53,8 @@ def report_text(engine: Engine, steps: dict[str, float], job: str) -> str:
                 report_fields(engine, fill), report_unmapped(engine, c, json.loads(values["looks"])),
                 report_scores(engine, values["edges"]),
                 report_patterns(engine, values["floor"], values["patterns_shown"]),
-                report_entities(engine), report_steps(counts, notes, steps), report_generators(generators),
+                report_entities(engine), report_steps(counts, notes, steps), report_slowest(),
+                report_generators(generators),
                 report_model(engine, c, notes), report_blocks(generators, counts),
                 *(report_keys(engine, c) if engine.name == "duckdb" and job == "build" else []),
                 *([report_reviewed(engine)] if engine.name == "duckdb" else [])]  # last: a decide makes it again
@@ -234,6 +235,18 @@ def report_steps(counts, notes: dict, steps: dict[str, float]) -> list[str]:
         decide=f"decided {n('decided')} · entities {n('entities')}")
     rows = [dict(step=s, seconds=f"{x:.2f}", facts=facts.get(s, "")) for s, x in steps.items()]
     return ["STEPS", *text_table(pd.DataFrame(rows)), ""]
+
+
+def report_slowest() -> list[str]:
+    """Return the SLOWEST STATEMENTS section: the job's statements that took longest, from nayose.TIMES.
+
+    None where the job's statements ran where its process doesn't see them (BigQuery's procedures).
+    """
+    slowest = sorted(nayose.TIMES.items(), key=lambda kv: -kv[1])[:10]  # shortcut: the 10 slowest
+    if not slowest:
+        return []
+    return ["SLOWEST STATEMENTS  (seconds · the stage file and the table the statement makes)",
+            *(f"  {seconds:7.2f}  {label}" for label, seconds in slowest), ""]
 
 
 def report_generators(generators: pd.DataFrame) -> list[str]:

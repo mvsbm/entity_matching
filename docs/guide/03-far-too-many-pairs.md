@@ -214,7 +214,7 @@ Three choices keep a million records within bounds:
 
 - **The tables stay in the engine.** A run is a set of tables, a DuckDB file or a BigQuery dataset, and each statement reads only the columns it needs (the fit's `compared` view holds only the columns the comparisons read). Python reads only small results: the counts EM learns from, the report's numbers. Copied into pandas with every compared field of both records, the scores would not fit.
 - **The lists merge in SQL.** Each generator sets one bit, and one query ORs them, so no Python code runs once per pair.
-- **Tables spill to disk.** On DuckDB, a table past the memory limit (half the machine's memory unless `--compute memory_limit=8GB` gives another) spills to disk, beside the run's database file unless `--compute temp_directory=…` names another folder. The file itself is read by DuckDB in place, straight from Parquet, never copied: a step reads only the columns it names, so a wide file's other columns cost no memory.
+- **Tables spill to disk.** On DuckDB, a table past the memory limit (a quarter of the machine's memory unless `--compute memory_limit=8GB` gives another) spills to disk, beside the run's database file unless `--compute temp_directory=…` names another folder. The file itself is read by DuckDB in place, straight from Parquet, never copied: a step reads only the columns it names, so a wide file's other columns cost no memory.
 
 The generator has 60,000 distinct personas. Beyond that it must reuse them, which creates clones no matcher can tell apart, so the million-record row measures cost only.
 

@@ -30,6 +30,7 @@ import json
 import math
 import os
 import re
+import time
 import tomllib
 import typing
 from pathlib import Path
@@ -48,6 +49,13 @@ KATAKANA_BLOCK = "".join(map(chr, range(0x30A0, 0x3100)))
 ONE_BYTE = "".join(map(chr, range(1, 0x61)))  # one byte for each character of the katakana block: 0x01–0x60
 NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")  # a column name config.toml may give
 MAPPED = ("input_rows", "mapped")  # the tables a mapping makes, for records.sql
+TIMES: dict[str, float] = {}  # each statement's seconds, by '<file>: <table it makes>': an entry a statement of the
+# stage files, whatever the jobs; a build starts it again (report_slowest)
+# The temporary tables of a build's stage files that nothing reads past the statement of that file naming them last:
+# run_file drops each there, as DuckDB holds it in memory, or spills it to disk, until the job ends. The tables of 1M
+# rows or more at 1.27M records (made_keys: 34.5M). A lookup's are kept: it reads made_keys (score_in_scratch).
+SPENT = {"records.sql": ("standardized", "sided"), "fit.sql": ("u_values", "fit_sample"),
+         "score.sql": ("made_rule_keys", "made_keys", "gate_pairs")}
 METHOD = "CREATE OR REPLACE TABLE method AS SELECT @fingerprint AS fingerprint"  # a build's last statement
 CHANGED = ("the method, its values or the mapping changed since the run was built: "
            "this code would read its tables, and score its batches, otherwise")
@@ -286,6 +294,8 @@ def records(engine: Engine, files: list | None, temp: set | None = None) -> None
         engine.run(f"CREATE OR REPLACE TEMP TABLE input_head AS SELECT * FROM input LIMIT {sample}")
         engine.run("DROP VIEW input")
         engine.run("ALTER TABLE input_head RENAME TO input")
+        for table in MAPPED:  # read by records.sql alone
+            engine.run(f"DROP TABLE {table}")
 
 
 def values_of(name: str, refit: bool = True, lookup: bool = False, given: bool = True) -> dict:
@@ -625,6 +635,7 @@ def build(engine: Engine, files: list, model: str | None = None, timed=run_stage
     is run by `timed(name, stage, *arguments)`. O(N·L + n + S·K + ΣP + C·K·L²): P a block's pairs, C the
     candidates, L a value's length.
     """
+    TIMES.clear()
     timed("records", records, engine, files)
     timed("fit", fit, engine, model)
     timed("score", score, engine)
@@ -718,10 +729,16 @@ def run_file(engine: Engine, path: Path, temp: set | None = None, until: str | N
     doesn't read. A statement whose leading comments say `-- when: <condition>` runs only where the condition holds;
     in a deployed procedure, the condition becomes an IF (nayose.procedures). With `temp`, a lookup's temporary
     tables, each statement first goes through for_lookup, so that it writes temporary tables alone. With `until`, the
-    file stops after the statement that makes that table, whether or not it ran.
+    file stops after the statement that makes that table, whether or not it ran. On a DuckDB build, each of the file's
+    SPENT tables is dropped after the statement that names it last.
     """
-    for sql in statements(path.read_text(encoding="utf-8")):
+    sqls = statements(path.read_text(encoding="utf-8"))
+    spent = SPENT[path.name] if path.name in SPENT and temp is None and engine.name == "duckdb" else ()
+    last = {t: max(i for i, s in enumerate(sqls) if re.search(rf"\b{t}\b", NOT_CODE.sub("", s))) for t in spent}
+    for i, sql in enumerate(sqls):
         run_statement(engine, sql, values, temp, path.name)
+        for table in (t for t in spent if last[t] == i):
+            engine.run(f"DROP TABLE IF EXISTS {table}")
         if until is not None and table_made(sql) == until:
             return
 
@@ -738,7 +755,10 @@ def run_statement(engine: Engine, sql: str, values: dict, temp: set | None, file
     runnable = sql if temp is None else for_lookup(sql, temp)
     if runnable is None:  # a table the lookup holds already: for_lookup skips it
         return
+    started = time.perf_counter()
     engine.run(runnable, {k: values[k] for k in parameters})
+    label = f"{file}: {table_made(sql) or '(no table)'}"
+    TIMES[label] = TIMES.get(label, 0.0) + time.perf_counter() - started
 
 
 def table_made(sql: str) -> str | None:
