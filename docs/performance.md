@@ -132,14 +132,29 @@ A lookup reads the key index by its keys, and the records it touches by ID. Of a
 
 The run's tables are DuckDB's. Past `memory_limit` (`--compute memory_limit=8GB`), DuckDB spills to `temp_directory`. Python holds only small results: the fit's counts, the model and report.txt's numbers. Peak memory and `run.duckdb`'s size at 1M: 6.4 GB and 1.14 GB at 1,039,995 records, 0.75 GB of it the key index (`every_key`, `rule_keys`: 43.5M rows; about 1.7 TB at 1B in BigQuery's bytes). For files of growing size, `scripts/benchmark.py` builds each one in a process of its own and writes `reports/benchmark.md`: [reports/benchmark.md](../reports/benchmark.md): a build grows like N^0.37 between 13,019 and 1,039,995 records, 5.1 s to 24.1 s, 1.29 GB to 6.4 GB at peak. A small file's build is mostly the fit's u sample, about ten million pairs at any size.
 
-## Each generator's worth
+## Each generator's worth, and the matches no key finds
 
-`python scripts/generator_quality.py RUN [--truth TRUTH.parquet] [--points 6]` counts, for each generator of a build's run,
-the pairs its keys list (candidates), the matches among them (6 points or more with a name compared, or a rule's), and
-the matches it alone finds, which no other generator or rule does. It then names the generators that can go together
-losing no match, and what they cost: their index rows and the candidates only they list. Counts alone, so a run on real
-records can be read anywhere. On 1M generated records, 9 of the 22 generators can go together: 19% of `every_key`'s
-rows and 25% of the candidates.
+A build on DuckDB ends its report.txt with what helps make better keys (`nayose/reporting.py`'s `report_keys`), as
+counts alone, so a run on real records can be read anywhere. A match is a pair at 6 points or more with a name
+compared, or a rule's pair.
+
+- **FILLED TOGETHER:** the commonest sets of fields a record fills. A key reaches only the records that fill its fields.
+- **SHAPES:** each input column's commonest shapes (`D3-D4`, `K4＿K3`), mapped or not, each held by 20 values or more.
+- **KEYS:** each generator's candidates, its matches, those only it finds, its index rows, its biggest block and its
+  gated blocks (`oversized` records or more); then the generators that can go together losing no match. On 1M
+  generated records, 9 of the 22 can go together: 19% of `every_key`'s rows and 25% of the candidates.
+- **MISSED:** 10,000 records by hash (`[report] sample_records`), each paired with every record sharing its postal
+  code, phone, address code or birth date, scored as score.sql scores. The matches among them the run didn't list:
+  those a key holds whose block the gate skipped, and those no key holds, by their levels. On 1M generated records it
+  takes 4 s and finds none missed.
+- **DIFFERENCES:** how the two records of a match differ, field by field, as the keys read them: the same, the same
+  once folded, one character replaced, added or dropped (at the start, the middle or the end), two neighbours
+  swapped, one value inside the other, more. For 20,000 matches by hash, and the missed matches no key holds.
+- **CONFUSED:** the characters that replace each other in those one-character differences, 20 times or more.
+
+Every report on DuckDB ends with **REVIEWED**: people's latest decisions on the scored pairs, by band of points, so
+each band's share of true matches is measured. `python -m nayose match --threshold 0 --sample 400` lists as many pairs
+from each band for people to decide, and `decide` makes REVIEWED again.
 
 ## What keeps the cost down
 
@@ -153,6 +168,5 @@ Every speed-up keeps every table the same: `tests/test_parity.py` holds each job
 - **A bound before the comparisons:** a pair is compared in full only if the most points its equalities allow reach `keep_from`; every rule pair is compared whatever its bound.
 - **Cheap tests before a comparison call:** an edit distance is never less than the two lengths' difference, nor less than the distance between the values' `one_byte_hash` copies. A Jaro–Winkler is never more than the lengths and the common start allow (`jaro_winkler_most`), nor, for two katakana names, more than the letters both hold allow (`name_jw_most`, from each record's letter bits). Those are tested first, so many pairs never reach the JavaScript (or, on DuckDB, rapidfuzz).
 - **On DuckDB, its own functions** where both strings are one byte per character, and a comparison told its threshold stops once the answer is known (`cl_*_cut`). BigQuery computes it in full.
-- **Each distinct name scored once** by the name model, however many records share it.
 - **A row a function reads comes from a narrow table:** `compared`, or a match's own columns. BigQuery may bill a row passed whole as every column of its table (`records` has 35), so `tests/test_sql.py` refuses a row of `records` passed to a function.
 - **An update touches its batch:** only the pairs touching it are scored, with the model the build left (the fit doesn't run), and a batch that brings no new placeholder reads no record to make again: a 1% update at 1M bills about 3,460 MB, makes 35,584 comparison calls and takes 3.4 s on DuckDB. A statement an update needn't run says so (`-- when:`), and isn't run, since BigQuery bills a statement's scans whatever it returns.

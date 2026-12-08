@@ -10,7 +10,7 @@ The run's SQL files, its tables, its jobs and each job's data flow, all drawn fr
 |---|---|---|
 | `mapping.sql` | Turns the input's columns into the fields nayose works with. | Each column goes through `read_value`; a field takes its first fully filled source. Writes `input_rows` (each distinct row, with `nayose_id`) and `mapped`. The repository's maps the generated data; a deployment deploys its own (`deploy.py --mapping`; in prod, the secret `nayose-mapping`). |
 | `functions.sql` | The functions every job creates first. | The intake (`read_value`, `blank`, `trimmed`); the comparison levels (`name_level` with `name_score`, `gamma_company`, `gamma_address`, `gamma_phone`, `gamma_cif`, `gamma_birth`); the rules' fuzzy tests (`near_*`); a shared step (`pairs_of`). |
-| `records.sql` | Stage 1: adds a batch to the run's records, cleaned, each marked person or company. | (1) `set_aside`: no ID, an ID already in the run, or one ID with two contents. (2) Standardizes: `nfkc`, katakana, `strip_spaces`, `strip_separators`, `padded`, `strip_legal_form`, `kana_fold`. (3) `kind`: a written legal form; else the name model (logistic regression on character n-grams, `name_weights`) at `name_line`; else the file's flag. (4) Each name to its side's fields. (5) `placeholders` (`placeholder_min`, `spread`, `crowd`). (6) Writes `records` with each field's copies (`field__steps`); a run record holding a new placeholder is made again (`redone`). |
+| `records.sql` | Stage 1: adds a batch to the run's records, cleaned. | (1) `set_aside`: no ID, an ID already in the run, or one ID with two contents. (2) Standardizes: `nfkc`, katakana, `strip_spaces`, `strip_separators`, `padded`, `strip_legal_form`, `kana_fold`. (3) A name in a person field and the company field kept once: in the company field if it holds a legal form, else in the person fields. (4) `placeholders` (`placeholder_min`, `spread`, `crowd`). (5) Writes `records` with each field's copies (`field__steps`); a run record holding a new placeholder is made again (`redone`). |
 | `fit.sql` | Stage 2, a build only: estimates how many points each comparison level is worth, without labelled pairs. | Fellegi–Sunter. The sample: `fit_records` records, whole postal areas by `er_hash`. λ from the near-certain rules' pairs; m by EM (`fit_model`, `nayose/em.py`) on pairs blocked on phone, then address; u counted exactly where equality allows and sampled elsewhere, on the sample and on the file. Writes `model` and `fit`. |
 | `score.sql` | Stage 3: finds the pairs worth comparing and gives each its points. Nothing merges here. | The rules' pairs (`rule_keys`); the 22 generators' keys (`every_key`: exact, deletion and reading keys); the gate on blocks of `oversized` records (kept only if a sample holds a pair at `search_floor`); `bound_of`, an upper bound from cheap tests, so the costly comparisons run only where needed; then each comparison's level and `points_of` (the prior plus each level's bits). Writes `cands` and `scored` (the pairs from `keep_from` points up, and every rule pair). |
 | `decide.sql` | Stores people's decisions and groups records into entities from them. | Reads `given` (`given_text`, `said`) and refuses a wrong file with its fix (`ERROR`); adds to `decisions` each decision that changes its pair's latest; `gold` is the connected components of the latest-`match` pairs (`entities_of`, `nayose/entities.py`), each named by its smallest ID. A build and an update run it without `given`. |
@@ -23,9 +23,8 @@ The run's SQL files, its tables, its jobs and each job's data flow, all drawn fr
 | Table | In short | Key columns |
 |---|---|---|
 | `input` | The batch a job reads: a file `run.py` loads, or the table the mapping's `FROM` names. |  |
-| `name_weights` | The person-or-company name model, loaded by the deploy. | `term`, `coef` |
 | `given` | People's decisions, loaded for `decide`. |  |
-| `records` | Every record of the run, cleaned. | `id`, `kind`, `customer`, `batch` |
+| `records` | Every record of the run, cleaned. | `id`, `customer`, `batch` |
 | `set_aside` | The latest batch's rows that weren't added. | `reason` |
 | `placeholders` | Values too common to be evidence, read as missing. | `field`, `value`, `n` |
 | `fit` | The fit's result as a whole; an update scores with it. | `probability`, `fitted` |
@@ -77,11 +76,6 @@ erDiagram
     STRING id PK
     STRING entity
     STRING resolved_by
-    INT64 kind
-    FLOAT64 kind_p
-    STRING kind_by
-    BOOL kind_flagged
-    INT64 entity_kind
   }
   matched {
     STRING decision
@@ -140,10 +134,6 @@ erDiagram
     FLOAT64 file_u
     FLOAT64 bits
   }
-  name_weights {
-    STRING term
-    FLOAT64 coef
-  }
   placeholders {
     STRING field
     STRING value
@@ -162,10 +152,6 @@ erDiagram
     STRING phone
     STRING customer_id
     STRING birth_date
-    INT64 kind
-    FLOAT64 kind_p
-    STRING kind_by
-    BOOL kind_flagged
     STRING full_name
     STRING person_name
     STRING company_name
@@ -278,7 +264,7 @@ flowchart LR
 
 ## Each job's data flow
 
-A cylinder is one of the run's tables; a slanted box, a table loaded into the dataset (a file, or the deploy's name model). An arrow says that the stage it names writes its end from its start: a statement names the one to write the other, even one a build has just emptied. The temporary tables, views and WITHs between them are folded into the arrow. Not drawn: a table's reads of its own rows, report.sql (it writes only temporary report_ tables, which report.txt reads), and `method`, which the procedure writes after a build and checks first in every other job.
+A cylinder is one of the run's tables; a slanted box, a table loaded into the dataset (a file). An arrow says that the stage it names writes its end from its start: a statement names the one to write the other, even one a build has just emptied. The temporary tables, views and WITHs between them are folded into the arrow. Not drawn: a table's reads of its own rows, report.sql (it writes only temporary report_ tables, which report.txt reads), and `method`, which the procedure writes after a build and checks first in every other job.
 
 ### build
 
@@ -293,7 +279,6 @@ flowchart LR
   gold[(gold)]
   input[/input/]
   model[(model)]
-  name_weights[/name_weights/]
   placeholders[(placeholders)]
   records[(records)]
   rule_keys[(rule_keys)]
@@ -310,8 +295,6 @@ flowchart LR
   input -->|records| set_aside
   model -->|score| cands
   model -->|score| scored
-  name_weights -->|records| placeholders
-  name_weights -->|records| records
   placeholders -->|score| cands
   placeholders -->|score| every_key
   placeholders -->|records| records

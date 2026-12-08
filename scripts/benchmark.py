@@ -9,8 +9,6 @@ The report starts with the command that wrote it.
 Quality: each scenario generates a population with design.generate (config/generator.toml, varied), fits λ and m on
 its train split without labels, resolves its test split with u measured on it, and compares the entities at the
 method's design threshold (accepted) with the truth.
-Person or company: populations with every kind problem on (design.generate.kind_problems) and one name column, resolved
-with names routed by the truth, by the file's flag alone, and by the kind step.
 Cost: populations of growing size, each resolved by `python -m nayose build` in a process of its own, so the peak memory
 is that run's alone. Past the memory limit (--memory-limit) DuckDB spills to disk.
 """
@@ -24,7 +22,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -34,7 +31,7 @@ import pandas as pd
 
 import nayose
 from design.evaluate import entity_metrics, false_pairs, labelled, pair_metrics
-from design.generate import KindProblems, generate, kind_problems, load_reference, load_registry, load_spec, split_by_entity
+from design.generate import generate, load_reference, load_spec, split_by_entity
 from nayose import entities
 from nayose.engines import DuckDB
 
@@ -55,7 +52,7 @@ def population(spec) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 @contextlib.contextmanager
-def variant(**changed):  # config.toml with these values changed (records' trust_flag, fit's prior_recall, input's columns), for the runs inside
+def variant(**changed):  # config.toml with these values changed (fit's prior_recall, input's columns), for the runs inside
     text = (nayose.HERE / "config.toml").read_text(encoding="utf-8")
     for key, value in changed.items():
         lines = text.splitlines()
@@ -168,54 +165,6 @@ def scenarios() -> pd.DataFrame:
     return out
 
 
-FLAGS = {"good (1% wrong at random, 20% on representatives)": KindProblems(flag_wrong=0.01, flag_wrong_representative=0.2, sole_flagged_company=0.1),
-         "medium (3%, 50%)": KindProblems(),
-         "poor (10%, 80%)": KindProblems(flag_wrong=0.10, flag_wrong_representative=0.8, sole_flagged_company=0.5)}
-
-
-def kinds(entities: int) -> pd.DataFrame:
-    """Person or company, end to end: populations with one name column for every kind, representative-named companies,
-    sole traders, company dates and a flag good, medium or poor, each resolved three ways. The truth routes each name
-    (the flag replaced by the truth, taken as it is: the bound); the flag alone (taken as it is); the kind step
-    (records.sql: a written legal form, or a name the model is sure of; else the flag). A person–company entity holds
-    a true person and a true company."""
-    r, reg = nayose.config()["records"], load_registry(REFERENCE)
-    columns = [*nayose.config()["input"]["columns"], "NAME_KANA"]
-    os.environ["NAYOSE_MAPPING"] = str(ROOT / "design" / "shared_name_mapping.sql")
-    rows = []
-    try:
-        for i, (name, problems) in enumerate(FLAGS.items()):
-            g = kind_problems(generate(replace(SPEC, entities=entities), PERSONS, COMPANIES, TOWNS), problems, reg,
-                              r["legal_front"], r["legal_end"], SPEC.kana_confusions, SPEC.branches)
-            d = OUT / f"kinds_{i}"
-            shutil.rmtree(d, ignore_errors=True)
-            d.mkdir(parents=True)
-            g.df.to_parquet(d / "records.parquet", index=False)
-            g.df.assign(PERSON_ORG_CODE=np.where(g.truth["KIND"].eq("company"), "2", "1")).to_parquet(d / "truth_flag.parquet", index=False)
-            truth = g.truth.set_index(UID)
-            for how, trust, records in (("the truth", True, "truth_flag.parquet"), ("the flag alone", True, "records.parquet"),
-                                        ("the kind step", False, "records.parquet")):
-                with variant(trust_flag=trust, shared_name_column=True, columns=columns):
-                    engine, t = DuckDB(), time.perf_counter()
-                    nayose.build(engine, [d / records])
-                    seconds = round(time.perf_counter() - t, 1)
-                    gold = engine.frame("SELECT id, kind FROM gold").set_index("id").assign(engine_entity=accepted(engine)[0]).join(
-                        truth[["ENTITY_ID", "KIND", "HOUSEHOLD_ID"]].rename(columns={"ENTITY_ID": "true_entity"}))
-                    engine.close()
-                m = entity_metrics(gold["engine_entity"], gold["true_entity"], gold["HOUSEHOLD_ID"])
-                mixed = gold.assign(c=gold["KIND"].eq("company")).groupby("engine_entity")["c"].agg(["any", "all"])
-                company, person = gold["KIND"].eq("company"), gold["KIND"].eq("person")
-                rows.append(dict(flag=name, routed_by=how, recall=round(m["recall"], 4), false_merges=int(m["FP"]),
-                                 person_company_entities=int((mixed["any"] & ~mixed["all"]).sum()),
-                                 sure_companies=f"{(gold['kind'].eq(2) & company).sum() / company.sum():.1%}", wrong_companies=int((gold["kind"].eq(2) & person).sum()),
-                                 sure_persons=f"{(gold['kind'].eq(1) & person).sum() / person.sum():.1%}", wrong_persons=int((gold["kind"].eq(1) & company).sum()),
-                                 seconds=seconds))
-                print(rows[-1], flush=True)
-    finally:
-        os.environ.pop("NAYOSE_MAPPING", None)
-    return pd.DataFrame(rows)
-
-
 def cost(entities: list[int], memory_limit: str) -> pd.DataFrame:
     """Each population written to Parquet and resolved by `python -m nayose build`, fitted on the file itself, as a real
     run, in a process of its own: its peak memory is the process's."""
@@ -262,7 +211,7 @@ def main() -> None:
     parser.add_argument("--entities", type=int, nargs="+", default=[10_000, 20_000, 40_000, 60_000], help="population sizes of the cost curve")
     parser.add_argument("--memory-limit", default="", help="DuckDB's, e.g. 8GB (default: DuckDB's own, 80%% of RAM)")
     args = parser.parse_args()
-    robust, kind, curve = scenarios(), kinds(20_000), cost(args.entities, args.memory_limit)
+    robust, curve = scenarios(), cost(args.entities, args.memory_limit)
     limit, c = args.memory_limit or "DuckDB's default (80% of RAM)", nayose.config()
     report = ["# Benchmark", "",
               f"Written by `{shlex.join(['scripts/benchmark.py', *sys.argv[1:]])}`: the method (`nayose/sql/`, `nayose/config.toml`) through nayose's build, the run "
@@ -282,15 +231,6 @@ def main() -> None:
               f"scores lose below `keep_from` ({float(c['score']['keep_from']):g} points), where the run keeps no pair, and the "
               "most any threshold can reach; the rest of the true pairs no key or rule finds.", "",
               markdown(robust.attrs["by_threshold"]), "",
-              "## Person or company: end to end", "",
-              "Populations with one name column for every kind (`design.generate.kind_problems`): real company names from the registry, "
-              "held out of the name model's training and written as banks write them; companies with records under their representative's name, the representative a person of "
-              "the file (half at that person's address and phone); sole traders named like a shop; company dates; and a flag good, "
-              "medium or poor. Each resolved three ways: names routed by the truth (the flag replaced by it, taken as it is); by the "
-              "flag alone; by the kind step (a written legal form, or a name the model is sure of, never a person's against a company flag; else "
-              "the flag). `person_company_entities` hold "
-              "a true person and a true company; `sure_*` is the share of true companies called 2 and of true persons called 1; "
-              "`wrong_*` the records called 2 that are persons and called 1 that are companies.", "", markdown(kind), "",
               f"## Cost: files of growing size (time grows like N^{curve.attrs['alpha']})", "",
               f"Each file is resolved by `python -m nayose build` in a process of its own, fitted on the file itself; DuckDB memory limit: "
               f"{limit}. Peak memory is the process's, Python included. Each stage's seconds: its own column. `fit` (on {int(c['fit']['fit_records']):,} "

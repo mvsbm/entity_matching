@@ -5,7 +5,6 @@ duckdb==2.0.0  # the engine of every run on this machine
 pyarrow==26.0.0  # the input's column names read, every Parquet written
 scipy==1.18.1  # bounds on false rates (design.evaluate)
 rapidfuzz==3.14.6  # the comparisons' DuckDB twins (nayose.engines): characters where DuckDB's own read bytes
-scikit-learn==1.9.1  # the person-or-company name model's training (scripts/train_name_model.py)
 pytest==9.2.0  # tests/: engine self-checks
 pytest-xdist==3.8.0  # tests/: on every core at once (-n auto)
 mini-racer==0.14.1  # tests/test_functions.py: the comparison functions' JavaScript run in V8, against rapidfuzz

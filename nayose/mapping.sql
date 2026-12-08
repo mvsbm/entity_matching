@@ -56,6 +56,5 @@ SELECT
   ADDRESS_TWO AS city,
   PHONE_NUM_4 AS phone,
   CIF_ID AS customer_id,
-  BIRTH_DATE AS birth_date,
-  PERSON_ORG_CODE AS kind_flag
+  BIRTH_DATE AS birth_date
 FROM source;

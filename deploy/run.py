@@ -69,7 +69,6 @@ from nayose.procedures import JOBS as PROCEDURES, UNFINISHED
 JOBS = (*PROCEDURES, "update")  # the jobs that call a procedure: build, decide, match, and update
 PROCEDURE = {"update": "build"}  # an update calls the build's procedure, with new_run FALSE
 MARK, BEFORE = "job_running", "before__"  # the running job's table, and the prefix of its clones
-DEPLOYED = ("name_weights",)  # the deploy's tables, no job's: an undo never brings back one a deploy has since replaced
 # One of the SQL's own refusals (ERROR), as BigQuery says it: each names what it refuses first, given or config.toml,
 # then says what is wrong and, after the last "; ", what to do. What is wrong may quote people's values, a ; among
 # them; what to do holds none. A mistake in what the job was given: running it again won't do.
@@ -111,7 +110,7 @@ def script(engine: BigQuery, statements: list[str]) -> None:
 def tables(engine: BigQuery, dataset: str) -> list[str]:
     """Return the dataset's tables the jobs write: clones too, and tables made from them."""
     return [t for (t,) in engine.rows(f"SELECT table_name FROM `{dataset}`.INFORMATION_SCHEMA.TABLES "
-                                      "WHERE table_type IN ('BASE TABLE', 'CLONE') ORDER BY 1") if t not in DEPLOYED]
+                                      "WHERE table_type IN ('BASE TABLE', 'CLONE') ORDER BY 1")]
 
 
 def begin(engine: BigQuery, dataset: str, job: str) -> list[str] | None:

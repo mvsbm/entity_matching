@@ -16,7 +16,7 @@
 -- report_scores, report_patterns, report_generators, report_entities.
 
 
--- report_counts holds one row of counts about the run, its latest batch, its entities and kinds, its oversized
+-- report_counts holds one row of counts about the run, its latest batch, its entities, its oversized
 -- blocks, and each field's filled records.
 CREATE OR REPLACE TEMP TABLE report_counts AS
 SELECT
@@ -31,12 +31,6 @@ SELECT
   (SELECT COUNT(*) FROM gold WHERE resolved_by = 'review') AS by_people,
   (SELECT MAX(n) FROM (SELECT COUNT(*) AS n FROM gold GROUP BY entity)) AS largest,
   (SELECT COUNT(*) FROM decisions WHERE latest) AS decided,
-  (SELECT COUNT(*) FROM gold WHERE kind = 2) AS companies, (SELECT COUNT(*) FROM gold WHERE kind = 1) AS persons,
-  (SELECT COUNT(*) FROM gold WHERE kind = 0) AS unsure,
-  (SELECT COUNT(DISTINCT entity) FROM gold WHERE entity_kind = 2) AS company_entities,
-  (SELECT COUNT(DISTINCT entity) FROM gold WHERE entity_kind = 1) AS person_entities,
-  (SELECT COUNT(DISTINCT entity) FROM gold WHERE entity_kind = 0) AS unsure_entities,
-  (SELECT COUNT(*) FROM gold WHERE kind_flagged) AS flagged,
   (SELECT COUNT(*) FROM gated WHERE verdict = 'listed') AS oversized_listed,
   (SELECT COUNT(*) FROM gated WHERE verdict <> 'listed') AS oversized_skipped,
   COUNT(full_name) AS full_name, COUNT(person_name) AS person_name, COUNT(given_name) AS given_name,

@@ -1,8 +1,7 @@
 """Stage 1 (nayose/sql/functions.sql, nayose/mapping.sql, nayose/sql/records.sql): each value read as recorded
 (tests/fixtures/expected.json), what was fixed counted alike; a hand-made file's records as recorded, field by field,
-the kind and the copies too (their digest, floats to 9 decimals: BigQuery's SUM has no order)."""
+the copies too (their digest, floats to 9 decimals: BigQuery's SUM has no order)."""
 import json
-import math
 import os
 from pathlib import Path
 
@@ -38,8 +37,8 @@ def test_what_the_reader_fixes_sets_aside_and_reads_as_missing_is_as_recorded(tm
     rows += [
         row(300, FULL_NAME_KANA="　 ", O_PERSON_NAME_KANA="すずき はなこ", PHONE_NUM_4="０３-１２３４", POST_CD="100-0005"),  # blank: the next source wins; hiragana, full width
         row(301, LAST_NAME_KANA="ﾀﾅｶ", GIVEN_NAME_KANA="ｲﾁﾛｳ", ORIGINAL_ADDRESS="東京都港区六本木6丁目10番1号"),  # half-width parts, joined
-        row(302, NYS_CNV_P_NAME_KANA="株式会社ヤマダショウジ", PERSON_ORG_CODE="1"),  # a written legal form: company, against the flag
-        row(303, FULL_NAME_KANA="ヤマダタロウ", NYS_CNV_P_NAME_KANA="ヤマダタロウ", PERSON_ORG_CODE="２ "),  # a company flag: a person's name doesn't override it
+        row(302, FULL_NAME_KANA="株式会社ヤマダショウジ", NYS_CNV_P_NAME_KANA="株式会社ヤマダショウジ", PERSON_ORG_CODE="1"),  # one name twice, a legal form in it
+        row(303, FULL_NAME_KANA="ヤマダタロウ", NYS_CNV_P_NAME_KANA="ヤマダタロウ", PERSON_ORG_CODE="２ "),  # one name twice, none: the flag unread
         row(304, NYS_CNV_P_NAME_KANA="カ)サトウショウテン"),  # a bank abbreviation first
         row(305, FULL_NAME_KANA="イトウジロウ", BIRTH_DATE="19900101"),
         row(305, FULL_NAME_KANA="イトウジロウ", BIRTH_DATE="19900102"),  # one ID, two contents: both set aside
@@ -58,15 +57,14 @@ def test_what_the_reader_fixes_sets_aside_and_reads_as_missing_is_as_recorded(tm
         ("  ", "no ID"), ("00305", "the same ID with different content"), ("00305", "the same ID with different content")]
     by = new.set_index("id")
     assert by.loc["00300", "person_name"] == "スズキハナコ" and by.loc["00301", "person_name"] == "タナカイチロウ"
-    assert (by.loc["00302", "kind"], by.loc["00302", "kind_flagged"]) == (2, True) and by.loc["00303", "kind"] == 2
-    assert by.loc["00000", "address__address"] == "千代田区丸の内1-1-1" and not math.isnan(by.loc["00302", "kind_p"])
+    assert by.loc["00302", "company_name"] == "株式会社ヤマダショウジ" and pd.isna(by.loc["00302", "full_name"])  # the company field keeps it
+    assert by.loc["00303", "full_name"] == "ヤマダタロウ" and pd.isna(by.loc["00303", "company_name"])  # the person fields keep it
+    assert by.loc["00000", "address__address"] == "千代田区丸の内1-1-1"
 
 
-@pytest.mark.parametrize("path", [nayose.HERE / "mapping.sql", nayose.HERE.parent / "design" / "shared_name_mapping.sql"],
-                         ids=["mapping.sql", "shared_name_mapping.sql"])
-def test_the_mapping_parses_as_bigquery_and_translates(path):
+def test_the_mapping_parses_as_bigquery_and_translates():
     from nayose.engines import duckdb_sql
-    for sql in nayose.statements(path.read_text(encoding="utf-8")):
+    for sql in nayose.statements((nayose.HERE / "mapping.sql").read_text(encoding="utf-8")):
         duckdb_sql(sql)
 
 
