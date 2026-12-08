@@ -44,8 +44,8 @@ def functions(dataset: str) -> list[str]:
 
     They are: each comparison of FUNCTIONS, as cl_<name>, in JavaScript or over BigQuery's own function (BUILT_IN),
     and cl_<name>_cut over it (a JavaScript one's the same score, the threshold unread: its library is deployed once);
-    the portable hash er_hash; nfkc; one_byte_hash; and the Python UDFs, EM's fit_model (nayose/em.py) and decide's
-    entities_of (nayose/entities.py).
+    the portable hash er_hash; first_item and row_hash, for the mapping; nfkc; one_byte_hash; and the Python UDFs,
+    EM's fit_model (nayose/em.py) and decide's entities_of (nayose/entities.py).
     """
     library = STRINGS.read_text(encoding="utf-8")
     out = []
@@ -63,6 +63,9 @@ def functions(dataset: str) -> list[str]:
         out.append(f"{made}_cut(a STRING, b STRING, threshold FLOAT64) AS (`{dataset}`.cl_{name}(a, b))")
     out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.er_hash(x ANY TYPE) AS "
                "(CAST(CONCAT('0x', SUBSTR(TO_HEX(MD5(COALESCE(CAST(x AS STRING), ''))), 1, 15)) AS INT64))")
+    out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.first_item(a ANY TYPE) AS ((SELECT CAST(x AS STRING) "
+               "FROM UNNEST(a) AS x WITH OFFSET AS i WHERE x IS NOT NULL ORDER BY i LIMIT 1))")
+    out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.row_hash(r ANY TYPE) AS (FARM_FINGERPRINT(TO_JSON_STRING(r)))")
     out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.nfkc(x STRING) AS (NORMALIZE(x, NFKC))")
     out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.one_byte_hash(x STRING) AS "
                "(CODE_POINTS_TO_STRING(ARRAY(SELECT 33 + MOD(c, 94) "

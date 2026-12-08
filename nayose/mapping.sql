@@ -13,44 +13,35 @@
 -- short in E notation as missing.
 -- A column that isn't text is cast to text first. A float column of codes, for example, is cast as
 -- CAST(CAST(x AS INT64) AS STRING). A list column (config.toml's [input] lists: an array) gives its first item that
--- isn't NULL, as ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(c) AS x WITH OFFSET AS i WHERE x IS NOT NULL
--- ORDER BY i)[SAFE_OFFSET(0)] does. A bare list[1] is refused, as BigQuery reads it as OFFSET(1), the second item.
+-- isn't NULL, as text, through first_item: each engine's own (on DuckDB vectorized, where a subquery a row would hold
+-- every row's columns once for each list). A bare list[1] is refused, as BigQuery reads it as OFFSET(1), the second
+-- item.
 -- Each field takes the first of its sources, in order, whose columns are all filled. A source of two columns joins
 -- them, as LAST_NAME_KANA || GIVEN_NAME_KANA does.
 -- config.toml's [input] columns lists every column read here.
 
 -- input_rows holds each distinct input row as the file gave it, with its ID read as mapped reads it (nayose_id).
 -- records.sql sets aside rows from it as they were given, and counts its rows per ID to find an ID given with
--- different content. Rows identical in every column are one: their JSON is (BigQuery's DISTINCT refuses an array).
+-- different content. Rows identical in every column are one: their hash (row_hash) is (BigQuery's DISTINCT refuses an
+-- array). shortcut: two different rows of one 64-bit hash would be one, about one chance in 20 million at 1.3M rows.
 CREATE OR REPLACE TEMP TABLE input_rows AS
 SELECT read_value(CONT_ID, TRUE, @nulls) AS nayose_id, * FROM input AS given_row
-WHERE TRUE QUALIFY ROW_NUMBER() OVER (PARTITION BY TO_JSON_STRING(given_row)) = 1;
+WHERE TRUE QUALIFY ROW_NUMBER() OVER (PARTITION BY row_hash(given_row)) = 1;
 
--- firsts takes each list's first item that isn't NULL, as text, in a step of its own: read_value is a macro on
--- DuckDB, which would run a subquery given to it once for each place it reads its argument.
+-- firsts takes each list's first item, in a step of its own: read_value reads its argument in several places.
 CREATE OR REPLACE TEMP TABLE mapped AS
 WITH firsts AS (
   SELECT * REPLACE (
-    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(STD_ADDRESS_ADDRESS) AS x WITH OFFSET AS i
-          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS STD_ADDRESS_ADDRESS,
-    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(ORIGINAL_ADDRESS_ADDRESS) AS x WITH OFFSET AS i
-          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS ORIGINAL_ADDRESS_ADDRESS,
-    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(SOURCE_ADDR_CD_ADDRESS) AS x WITH OFFSET AS i
-          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS SOURCE_ADDR_CD_ADDRESS,
-    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(POST_CD_ADDRESS) AS x WITH OFFSET AS i
-          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS POST_CD_ADDRESS,
-    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(POST_CD_KANA_ADDRESS) AS x WITH OFFSET AS i
-          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS POST_CD_KANA_ADDRESS,
-    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(ADDRESS_ONE_ADDRESS) AS x WITH OFFSET AS i
-          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS ADDRESS_ONE_ADDRESS,
-    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(ADDR_CD_ADDRESS) AS x WITH OFFSET AS i
-          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS ADDR_CD_ADDRESS,
-    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(ADDRESS_TWO_ADDRESS) AS x WITH OFFSET AS i
-          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS ADDRESS_TWO_ADDRESS,
-    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(PHONE_NUM_PHONE) AS x WITH OFFSET AS i
-          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS PHONE_NUM_PHONE,
-    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(CIF_ID_IDENTIFIER) AS x WITH OFFSET AS i
-          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS CIF_ID_IDENTIFIER
+    first_item(STD_ADDRESS_ADDRESS) AS STD_ADDRESS_ADDRESS,
+    first_item(ORIGINAL_ADDRESS_ADDRESS) AS ORIGINAL_ADDRESS_ADDRESS,
+    first_item(SOURCE_ADDR_CD_ADDRESS) AS SOURCE_ADDR_CD_ADDRESS,
+    first_item(POST_CD_ADDRESS) AS POST_CD_ADDRESS,
+    first_item(POST_CD_KANA_ADDRESS) AS POST_CD_KANA_ADDRESS,
+    first_item(ADDRESS_ONE_ADDRESS) AS ADDRESS_ONE_ADDRESS,
+    first_item(ADDR_CD_ADDRESS) AS ADDR_CD_ADDRESS,
+    first_item(ADDRESS_TWO_ADDRESS) AS ADDRESS_TWO_ADDRESS,
+    first_item(PHONE_NUM_PHONE) AS PHONE_NUM_PHONE,
+    first_item(CIF_ID_IDENTIFIER) AS CIF_ID_IDENTIFIER
   )
   FROM input
 ),

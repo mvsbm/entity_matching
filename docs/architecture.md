@@ -365,6 +365,8 @@ sqlglot's transform goes into no node it replaced.
 | `cl_levenshtein` and its `_cut` | SQL UDFs over `EDIT_DISTANCE`, in characters (`BUILT_IN`; the staging smoke test checks it) | DuckDB's own where both strings are a byte a character, else rapidfuzz |
 | `cl_jaro_winkler`, `cl_damerau_levenshtein`, `cl_hamming`, and each `_cut` | JavaScript UDFs (`strings.js`) | DuckDB's own where both strings are a byte a character, else rapidfuzz; Jaro–Winkler as float32 |
 | `er_hash` (every draw and order by hash) | SQL UDF: MD5's first 15 hex digits as INT64 | a macro, the same |
+| `first_item` (the mapping's list columns) | SQL UDF: the first item that isn't NULL, by `UNNEST … WITH OFFSET` | a macro over `list_any_value`, vectorized: a subquery a row, as BigQuery's, would make DuckDB hold every row's columns once for each list |
+| `row_hash` (the mapping's duplicate rows) | SQL UDF: `FARM_FINGERPRINT` of the row's JSON | a macro over `hash` of the row: no JSON string a row. It is one for a NULL list, `[]` and `[NULL]`, as a BigQuery table holds no NULL array and the mapping reads all three as missing. Each engine's own hash, compared within a run only |
 | `nfkc` | `NORMALIZE(x, NFKC)` | Arrow's `utf8_normalize` |
 | `one_byte_hash` | SQL UDF over code points | numpy |
 | `fit_model` | Python UDF, `em.py` | `em.fit` |

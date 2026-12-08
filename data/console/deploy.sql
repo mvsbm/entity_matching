@@ -229,6 +229,10 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.cl_hamming_cut(a STRING, b STRI
 
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.er_hash(x ANY TYPE) AS (CAST(CONCAT('0x', SUBSTR(TO_HEX(MD5(COALESCE(CAST(x AS STRING), ''))), 1, 15)) AS INT64));
 
+CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.first_item(a ANY TYPE) AS ((SELECT CAST(x AS STRING) FROM UNNEST(a) AS x WITH OFFSET AS i WHERE x IS NOT NULL ORDER BY i LIMIT 1));
+
+CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.row_hash(r ANY TYPE) AS (FARM_FINGERPRINT(TO_JSON_STRING(r)));
+
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.nfkc(x STRING) AS (NORMALIZE(x, NFKC));
 
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.one_byte_hash(x STRING) AS (CODE_POINTS_TO_STRING(ARRAY(SELECT 33 + MOD(c, 94) FROM UNNEST(TO_CODE_POINTS(x)) AS c WITH OFFSET AS i ORDER BY i)));
@@ -1291,7 +1295,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '53110c36f4795eab4bda19ee5dbf9572743fe450add02b0418c3500f92cc2804', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '5b3b46ba723b7a35f17f3024902a8babe7ad7a1fde80d87759423b21f5bca70d', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 -- This file maps the input's columns to the fields that records.sql reads. It reads two inputs, each column a file
 -- lacks read as missing:
@@ -1308,44 +1312,35 @@ END IF;
 -- short in E notation as missing.
 -- A column that isn't text is cast to text first. A float column of codes, for example, is cast as
 -- CAST(CAST(x AS INT64) AS STRING). A list column (config.toml's [input] lists: an array) gives its first item that
--- isn't NULL, as ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(c) AS x WITH OFFSET AS i WHERE x IS NOT NULL
--- ORDER BY i)[SAFE_OFFSET(0)] does. A bare list[1] is refused, as BigQuery reads it as OFFSET(1), the second item.
+-- isn't NULL, as text, through first_item: each engine's own (on DuckDB vectorized, where a subquery a row would hold
+-- every row's columns once for each list). A bare list[1] is refused, as BigQuery reads it as OFFSET(1), the second
+-- item.
 -- Each field takes the first of its sources, in order, whose columns are all filled. A source of two columns joins
 -- them, as LAST_NAME_KANA || GIVEN_NAME_KANA does.
 -- config.toml's [input] columns lists every column read here.
 
 -- input_rows holds each distinct input row as the file gave it, with its ID read as mapped reads it (nayose_id).
 -- records.sql sets aside rows from it as they were given, and counts its rows per ID to find an ID given with
--- different content. Rows identical in every column are one: their JSON is (BigQuery's DISTINCT refuses an array).
+-- different content. Rows identical in every column are one: their hash (row_hash) is (BigQuery's DISTINCT refuses an
+-- array). shortcut: two different rows of one 64-bit hash would be one, about one chance in 20 million at 1.3M rows.
 CREATE OR REPLACE TEMP TABLE input_rows AS
 SELECT `YOUR_PROJECT.nayose`.read_value(CONT_ID, TRUE, v_nulls) AS nayose_id, * FROM `YOUR_PROJECT.nayose.synthetic_records` AS given_row
-WHERE TRUE QUALIFY ROW_NUMBER() OVER (PARTITION BY TO_JSON_STRING(given_row)) = 1;
+WHERE TRUE QUALIFY ROW_NUMBER() OVER (PARTITION BY `YOUR_PROJECT.nayose`.row_hash(given_row)) = 1;
 
--- firsts takes each list's first item that isn't NULL, as text, in a step of its own: read_value is a macro on
--- DuckDB, which would run a subquery given to it once for each place it reads its argument.
+-- firsts takes each list's first item, in a step of its own: read_value reads its argument in several places.
 CREATE OR REPLACE TEMP TABLE mapped AS
 WITH firsts AS (
   SELECT * REPLACE (
-    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(STD_ADDRESS_ADDRESS) AS x WITH OFFSET AS i
-          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS STD_ADDRESS_ADDRESS,
-    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(ORIGINAL_ADDRESS_ADDRESS) AS x WITH OFFSET AS i
-          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS ORIGINAL_ADDRESS_ADDRESS,
-    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(SOURCE_ADDR_CD_ADDRESS) AS x WITH OFFSET AS i
-          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS SOURCE_ADDR_CD_ADDRESS,
-    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(POST_CD_ADDRESS) AS x WITH OFFSET AS i
-          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS POST_CD_ADDRESS,
-    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(POST_CD_KANA_ADDRESS) AS x WITH OFFSET AS i
-          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS POST_CD_KANA_ADDRESS,
-    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(ADDRESS_ONE_ADDRESS) AS x WITH OFFSET AS i
-          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS ADDRESS_ONE_ADDRESS,
-    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(ADDR_CD_ADDRESS) AS x WITH OFFSET AS i
-          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS ADDR_CD_ADDRESS,
-    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(ADDRESS_TWO_ADDRESS) AS x WITH OFFSET AS i
-          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS ADDRESS_TWO_ADDRESS,
-    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(PHONE_NUM_PHONE) AS x WITH OFFSET AS i
-          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS PHONE_NUM_PHONE,
-    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(CIF_ID_IDENTIFIER) AS x WITH OFFSET AS i
-          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS CIF_ID_IDENTIFIER
+    `YOUR_PROJECT.nayose`.first_item(STD_ADDRESS_ADDRESS) AS STD_ADDRESS_ADDRESS,
+    `YOUR_PROJECT.nayose`.first_item(ORIGINAL_ADDRESS_ADDRESS) AS ORIGINAL_ADDRESS_ADDRESS,
+    `YOUR_PROJECT.nayose`.first_item(SOURCE_ADDR_CD_ADDRESS) AS SOURCE_ADDR_CD_ADDRESS,
+    `YOUR_PROJECT.nayose`.first_item(POST_CD_ADDRESS) AS POST_CD_ADDRESS,
+    `YOUR_PROJECT.nayose`.first_item(POST_CD_KANA_ADDRESS) AS POST_CD_KANA_ADDRESS,
+    `YOUR_PROJECT.nayose`.first_item(ADDRESS_ONE_ADDRESS) AS ADDRESS_ONE_ADDRESS,
+    `YOUR_PROJECT.nayose`.first_item(ADDR_CD_ADDRESS) AS ADDR_CD_ADDRESS,
+    `YOUR_PROJECT.nayose`.first_item(ADDRESS_TWO_ADDRESS) AS ADDRESS_TWO_ADDRESS,
+    `YOUR_PROJECT.nayose`.first_item(PHONE_NUM_PHONE) AS PHONE_NUM_PHONE,
+    `YOUR_PROJECT.nayose`.first_item(CIF_ID_IDENTIFIER) AS CIF_ID_IDENTIFIER
   )
   FROM `YOUR_PROJECT.nayose.synthetic_records`
 ),
@@ -2752,14 +2747,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT '53110c36f4795eab4bda19ee5dbf9572743fe450add02b0418c3500f92cc2804' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT '5b3b46ba723b7a35f17f3024902a8babe7ad7a1fde80d87759423b21f5bca70d' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '53110c36f4795eab4bda19ee5dbf9572743fe450add02b0418c3500f92cc2804', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '5b3b46ba723b7a35f17f3024902a8babe7ad7a1fde80d87759423b21f5bca70d', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -2856,7 +2851,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '53110c36f4795eab4bda19ee5dbf9572743fe450add02b0418c3500f92cc2804', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '5b3b46ba723b7a35f17f3024902a8babe7ad7a1fde80d87759423b21f5bca70d', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.
