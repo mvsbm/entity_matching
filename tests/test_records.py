@@ -149,8 +149,9 @@ def test_the_reader_names_each_column_its_own_and_refuses_text_that_isn_t_utf8(t
     assert [n for n, _ in engine.columns("input")] == ["id", "TEL", "tel_2", "column_4", "CIF_ID"]
     bad = pa.Array.from_buffers(pa.string(), 1, [None, pa.py_buffer(np.array([0, 6], np.int32).tobytes()), pa.py_buffer("ヤマダ".encode("cp932"))])
     pq.write_table(pa.table({"id": ["a"], "name": bad}), tmp_path / "x.parquet")
+    engine.read_parquet("input", [tmp_path / "x.parquet"])  # read in place: refused where it is read
     with pytest.raises(Exception, match="(?i)utf-?8"):  # BigQuery's load refuses it too: what it said is gone either way
-        engine.read_parquet("input", [tmp_path / "x.parquet"])
+        engine.rows("SELECT * FROM input")
 
 
 def test_records_without_an_id_are_set_aside_and_the_rest_of_the_batch_kept(tmp_path):

@@ -70,7 +70,7 @@ def edges(job: str) -> list[tuple[str, str, str]]:
 FILES = {  # each SQL file: in short, and in the code
     "mapping.sql": ("Turns the input's columns into the fields nayose works with.",
                     "Each column goes through `read_value`; a field takes its first fully filled source. Writes "
-                    "`input_rows` (each distinct row, with `nayose_id`) and `mapped`. The repository's reads the "
+                    "`input_rows` (each distinct row's hash, with `nayose_id`) and `mapped`. The repository's reads the "
                     "real file (its list columns' first items) and the generated data; a deployment may deploy its "
                     "own (`deploy.py --mapping`; in prod, the secret `nayose-mapping`)."),
     "functions.sql": ("The functions every job creates first.",

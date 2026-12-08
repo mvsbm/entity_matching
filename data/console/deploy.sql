@@ -1295,7 +1295,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '5b3b46ba723b7a35f17f3024902a8babe7ad7a1fde80d87759423b21f5bca70d', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'a4da04c50bfb139f1bd4876714b83c20fb0719eeaa4857dfd313db3b6f7a77b5', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 -- This file maps the input's columns to the fields that records.sql reads. It reads two inputs, each column a file
 -- lacks read as missing:
@@ -1319,13 +1319,13 @@ END IF;
 -- them, as LAST_NAME_KANA || GIVEN_NAME_KANA does.
 -- config.toml's [input] columns lists every column read here.
 
--- input_rows holds each distinct input row as the file gave it, with its ID read as mapped reads it (nayose_id).
--- records.sql sets aside rows from it as they were given, and counts its rows per ID to find an ID given with
--- different content. Rows identical in every column are one: their hash (row_hash) is (BigQuery's DISTINCT refuses an
--- array). shortcut: two different rows of one 64-bit hash would be one, about one chance in 20 million at 1.3M rows.
+-- input_rows holds each distinct input row's hash (row_hash), with its ID read as mapped reads it (nayose_id): two
+-- small columns, whatever the input's width. records.sql counts the hashes per ID to find an ID given with different
+-- content, and reads the rows it sets aside FROM `YOUR_PROJECT.nayose.synthetic_records` by their hash. Rows identical in every column are one hash.
+-- shortcut: two different rows of one 64-bit hash would be one, about one chance in 20 million at 1.3M rows.
 CREATE OR REPLACE TEMP TABLE input_rows AS
-SELECT `YOUR_PROJECT.nayose`.read_value(CONT_ID, TRUE, v_nulls) AS nayose_id, * FROM `YOUR_PROJECT.nayose.synthetic_records` AS given_row
-WHERE TRUE QUALIFY ROW_NUMBER() OVER (PARTITION BY `YOUR_PROJECT.nayose`.row_hash(given_row)) = 1;
+SELECT DISTINCT `YOUR_PROJECT.nayose`.read_value(CONT_ID, TRUE, v_nulls) AS nayose_id, `YOUR_PROJECT.nayose`.row_hash(given_row) AS row_hash
+FROM `YOUR_PROJECT.nayose.synthetic_records` AS given_row;
 
 -- firsts takes each list's first item, in a step of its own: read_value reads its argument in several places.
 CREATE OR REPLACE TEMP TABLE mapped AS
@@ -1449,16 +1449,21 @@ CREATE OR REPLACE TEMP TABLE this_batch AS SELECT COALESCE(MAX(batch) + 1, 0) AS
 --    The list of IDs held twice leaves out a missing ID, because a NULL in a NOT IN list fails the test for every row.
 
 CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.set_aside AS
-SELECT * EXCEPT (nayose_id),
-  CASE WHEN nayose_id IS NULL OR `YOUR_PROJECT.nayose`.blank(nayose_id) THEN 'no ID'
-       WHEN nayose_id IN (SELECT id FROM `YOUR_PROJECT.nayose`.records) THEN 'already in the run'
-       ELSE 'the same ID with different content' END AS reason
-FROM input_rows
-WHERE nayose_id IS NULL
-   OR `YOUR_PROJECT.nayose`.blank(nayose_id)
-   OR nayose_id IN (SELECT id FROM `YOUR_PROJECT.nayose`.records)
-   OR nayose_id IN (SELECT nayose_id FROM input_rows WHERE nayose_id IS NOT NULL
-                    GROUP BY nayose_id HAVING COUNT(*) > 1);
+WITH flagged AS (  -- the hashes of the rows set aside: DuckDB reads input only if there is one, BigQuery scans it
+  SELECT row_hash,
+    CASE WHEN nayose_id IS NULL OR `YOUR_PROJECT.nayose`.blank(nayose_id) THEN 'no ID'
+         WHEN nayose_id IN (SELECT id FROM `YOUR_PROJECT.nayose`.records) THEN 'already in the run'
+         ELSE 'the same ID with different content' END AS reason
+  FROM input_rows
+  WHERE nayose_id IS NULL
+     OR `YOUR_PROJECT.nayose`.blank(nayose_id)
+     OR nayose_id IN (SELECT id FROM `YOUR_PROJECT.nayose`.records)
+     OR nayose_id IN (SELECT nayose_id FROM input_rows WHERE nayose_id IS NOT NULL
+                      GROUP BY nayose_id HAVING COUNT(*) > 1)
+)
+SELECT given_row.*, flagged.reason
+FROM `YOUR_PROJECT.nayose`.input AS given_row JOIN flagged ON `YOUR_PROJECT.nayose`.row_hash(given_row) = flagged.row_hash
+WHERE TRUE QUALIFY ROW_NUMBER() OVER (PARTITION BY flagged.row_hash) = 1;
 
 
 -- 2. Each field is standardized by its chain of steps, in order. A value that its chain leaves empty is missing.
@@ -2747,14 +2752,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT '5b3b46ba723b7a35f17f3024902a8babe7ad7a1fde80d87759423b21f5bca70d' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT 'a4da04c50bfb139f1bd4876714b83c20fb0719eeaa4857dfd313db3b6f7a77b5' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '5b3b46ba723b7a35f17f3024902a8babe7ad7a1fde80d87759423b21f5bca70d', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'a4da04c50bfb139f1bd4876714b83c20fb0719eeaa4857dfd313db3b6f7a77b5', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -2851,7 +2856,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '5b3b46ba723b7a35f17f3024902a8babe7ad7a1fde80d87759423b21f5bca70d', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'a4da04c50bfb139f1bd4876714b83c20fb0719eeaa4857dfd313db3b6f7a77b5', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

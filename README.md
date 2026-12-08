@@ -61,14 +61,15 @@ procedures of the run's dataset, and Jenkins calls them ([operations](docs/opera
 ## A run on your own records, and what to share
 
 ```bash
-.venv/bin/python -m nayose build records/ --out runs/prod --compute memory_limit=12GB temp_directory=runs/spill
+.venv/bin/python -m nayose build records/ --out runs/prod --compute temp_directory=runs/spill
 .venv/bin/python -m nayose match --out runs/prod --threshold 0 --sample 400   # pairs from every band, for people
 .venv/bin/python -m nayose decide decided.parquet --out runs/prod             # their decisions: report.txt's REVIEWED
 ```
 
 `records/` is a Parquet file or a folder of them, with the columns `nayose/config.toml` `[input]` lists (PERSON_ORG_CODE
-is read by no step: every record is matched alike). Past the memory limit DuckDB spills to `temp_directory`, so leave
-it free space of a few times the input. `report.txt` holds counts alone, never a record's value: share it to work on
+is read by no step: every record is matched alike). The files are read in place, never copied. Past the memory limit
+(half the machine's memory, unless `--compute memory_limit=8GB` gives another) DuckDB spills to `temp_directory`, so
+leave it free space of a few times the input. `report.txt` holds counts alone, never a record's value: share it to work on
 the keys. Past the run's own sections, it gives the fields filled together, each input column's shapes, each key's
 candidates, matches and biggest blocks, the matches no key finds (a sample's records paired with every record sharing
 a postal code, phone, address code or birth date), how the two records of a match differ field by field, the
