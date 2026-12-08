@@ -1236,15 +1236,27 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.could_reach(bound ANY TYPE, flo
 -- a phone, and they differ in their given name (two edits or more), in the last three characters of their name's
 -- reading (three edits or more) or in their birth date (two edits or more). A difference counts only if both sides
 -- are filled. household is a label only, and it changes no score.
+-- Each test has its own CASE branch, as functions.sql's gamma_birth does, so the edit distance (JavaScript on
+-- BigQuery) is computed only where the shared fields, the equalities and may_be_one_edit leave the answer open.
+-- two_edits_apart is TRUE if a and b are both filled and two edits apart or more.
+CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.two_edits_apart(a STRING, b STRING) AS (
+  CASE WHEN a IS NULL OR b IS NULL OR a = b THEN FALSE
+       WHEN NOT `YOUR_PROJECT.nayose`.may_be_one_edit(a, b) THEN TRUE
+       ELSE `YOUR_PROJECT.nayose`.cl_damerau_levenshtein_cut(a, b, 1) > 1 END
+);
+
+
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.household(x ANY TYPE, y ANY TYPE) AS (
-  COALESCE(x.address_code = y.address_code OR x.address__address = y.address__address OR x.phone = y.phone, FALSE)
-  AND ((x.given_name__kana_fold IS NOT NULL AND y.given_name__kana_fold IS NOT NULL
-        AND `YOUR_PROJECT.nayose`.cl_damerau_levenshtein_cut(x.given_name__kana_fold, y.given_name__kana_fold, 1) > 1)
-    OR (x.person_name__kana_fold_long_vowel_last3 IS NOT NULL AND y.person_name__kana_fold_long_vowel_last3 IS NOT NULL
-        AND `YOUR_PROJECT.nayose`.cl_damerau_levenshtein_cut(x.person_name__kana_fold_long_vowel_last3,
-                                       y.person_name__kana_fold_long_vowel_last3, 2) > 2)
-    OR (x.birth_date IS NOT NULL AND y.birth_date IS NOT NULL
-        AND `YOUR_PROJECT.nayose`.cl_damerau_levenshtein_cut(x.birth_date, y.birth_date, 1) > 1))
+  CASE
+    WHEN NOT COALESCE(x.address_code = y.address_code OR x.address__address = y.address__address
+                      OR x.phone = y.phone, FALSE) THEN FALSE
+    WHEN `YOUR_PROJECT.nayose`.two_edits_apart(x.given_name__kana_fold, y.given_name__kana_fold) THEN TRUE
+    WHEN `YOUR_PROJECT.nayose`.two_edits_apart(x.birth_date, y.birth_date) THEN TRUE
+    WHEN x.person_name__kana_fold_long_vowel_last3 IS NULL OR y.person_name__kana_fold_long_vowel_last3 IS NULL
+         OR x.person_name__kana_fold_long_vowel_last3 = y.person_name__kana_fold_long_vowel_last3 THEN FALSE
+    ELSE `YOUR_PROJECT.nayose`.cl_damerau_levenshtein_cut(x.person_name__kana_fold_long_vowel_last3,
+                                    y.person_name__kana_fold_long_vowel_last3, 2) > 2
+  END
 );
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.build(v_new_run BOOL) OPTIONS (strict_mode = FALSE)
@@ -1295,7 +1307,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'a4da04c50bfb139f1bd4876714b83c20fb0719eeaa4857dfd313db3b6f7a77b5', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'e69c403dec6833249567aa8cacd492ce8927ad9df86639c489beb3dc87de542c', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 -- This file maps the input's columns to the fields that records.sql reads. It reads two inputs, each column a file
 -- lacks read as missing:
@@ -2404,6 +2416,10 @@ WHERE (t.held > 1 OR v_lookup)  -- records holds two of the block's records or m
   AND (COALESCE(u.n, t.held) > 1 OR t.id IN (SELECT id FROM batch_records));
 END IF;
 
+-- big_blocks holds key_blocks' rows of the blocks of v_oversized records or more, which only the gate (section 4) and
+-- the candidates read. They read them here, since BigQuery bills a scan of key_blocks whole whatever its WHERE keeps.
+CREATE OR REPLACE TEMP TABLE big_blocks AS SELECT * FROM key_blocks WHERE n >= v_oversized;
+
 -- listed holds every pair that touches the batch and shares a block of fewer than v_oversized records. mask has one
 -- bit set for each generator whose keys list the pair.
 CREATE OR REPLACE TEMP TABLE listed AS
@@ -2459,7 +2475,7 @@ WITH ranked AS (  -- nth_in_block is a record's place in its block by hash, and 
   SELECT g, key, id, in_batch,
          ROW_NUMBER() OVER (PARTITION BY g, key ORDER BY `YOUR_PROJECT.nayose`.er_hash(id)) AS nth_in_block,
          IF(in_batch, ROW_NUMBER() OVER (PARTITION BY g, key, in_batch ORDER BY `YOUR_PROJECT.nayose`.er_hash(id)), NULL) AS nth_in_batch
-  FROM key_blocks WHERE n >= v_oversized
+  FROM big_blocks
 )
 SELECT DISTINCT a.g, a.key, LEAST(a.id, b.id) AS l, GREATEST(a.id, b.id) AS r
 FROM ranked AS a JOIN ranked AS b ON a.g = b.g AND a.key = b.key AND a.id <> b.id
@@ -2489,7 +2505,7 @@ SELECT z.g, z.key, z.n AS records, `YOUR_PROJECT.nayose`.pairs_of(z.n) AS pairs,
        COALESCE(s.sampled, 0) AS sampled, s.best, COALESCE(s.hits, 0) AS hits,
        CASE WHEN COALESCE(s.hits, 0) > 0 THEN 'listed' WHEN COALESCE(s.sampled, 0) = 0 THEN 'skipped: other keys list its sampled pairs'
             ELSE 'skipped: no sampled pair reaches the floor' END AS verdict
-FROM (SELECT DISTINCT g, key, n FROM key_blocks WHERE n >= v_oversized) AS z
+FROM (SELECT DISTINCT g, key, n FROM big_blocks) AS z
 LEFT JOIN stats AS s ON s.g = z.g AND s.key = z.key;
 
 
@@ -2500,8 +2516,8 @@ WITH listed_or_gated AS (
   SELECT l, r, mask FROM listed
   UNION ALL
   SELECT LEAST(a.id, b.id), GREATEST(a.id, b.id), 1 << a.g
-  FROM key_blocks AS a
-  JOIN key_blocks AS b ON a.g = b.g AND a.key = b.key AND a.id <> b.id AND (NOT b.in_batch OR a.id < b.id)
+  FROM big_blocks AS a  -- a gated block is a big one
+  JOIN big_blocks AS b ON a.g = b.g AND a.key = b.key AND a.id <> b.id AND (NOT b.in_batch OR a.id < b.id)
   JOIN gated AS z ON z.g = a.g AND z.key = a.key
   WHERE a.in_batch AND z.verdict = 'listed'
 ),
@@ -2752,14 +2768,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT 'a4da04c50bfb139f1bd4876714b83c20fb0719eeaa4857dfd313db3b6f7a77b5' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT 'e69c403dec6833249567aa8cacd492ce8927ad9df86639c489beb3dc87de542c' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'a4da04c50bfb139f1bd4876714b83c20fb0719eeaa4857dfd313db3b6f7a77b5', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'e69c403dec6833249567aa8cacd492ce8927ad9df86639c489beb3dc87de542c', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -2856,7 +2872,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'a4da04c50bfb139f1bd4876714b83c20fb0719eeaa4857dfd313db3b6f7a77b5', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'e69c403dec6833249567aa8cacd492ce8927ad9df86639c489beb3dc87de542c', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.
