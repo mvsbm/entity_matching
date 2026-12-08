@@ -36,9 +36,10 @@ CREATE TABLE IF NOT EXISTS fit (probability FLOAT64, fit_records INT64, records 
 
 
 -- 1. compared holds the columns that the comparisons, the near-certain rules and EM's keys read. Only these columns
---    are read, so only these are billed. The sample takes postal areas whole, in the order of their hash, until it
---    holds @fit_records records, and cuts the last area by its records' hash. So a household's records stay together,
---    but in that last area, and a smaller sample is part of a bigger one.
+--    are read, so only these are billed. The sample takes groups whole, in the order of their hash, until it holds
+--    @fit_records records, and cuts the last group by its records' hash. A record's group is its postal area, else
+--    (no postal code) its folded name, else its company's. So a household's records stay together, and a person's
+--    where postal codes are rare, but in that last group, and a smaller sample is part of a bigger one.
 CREATE OR REPLACE VIEW compared AS
 SELECT
   id, person_name, full_name, given_name__kana_fold, person_name__kana_fold, person_name__kana_fold_long_vowel,
@@ -51,7 +52,10 @@ FROM records;
 -- A build given a model (@refit false) learns none, so its sample is empty.
 CREATE OR REPLACE TEMP TABLE fit_sample AS
 SELECT compared.* FROM compared
-JOIN (SELECT id FROM records WHERE @refit ORDER BY er_hash(postal_code__first3), er_hash(id) LIMIT @fit_records)
+JOIN (SELECT id FROM records WHERE @refit
+      ORDER BY er_hash(COALESCE(postal_code__first3, person_name__kana_fold,
+                                company_name__nfkc_strip_legal_form_kana_fold)), er_hash(id)
+      LIMIT @fit_records)
   USING (id);
 
 
@@ -300,51 +304,48 @@ levels AS (
     STRUCT(6, 'birth', 0, 'else', 'else')
   ])
 ),
--- λ is how likely two random records are one entity. fit_model estimates it from prior_pairs, the pairs that
--- any of the near-certain rules find in the sample, each pair counted once. Each rule's own count is kept too,
--- because a rule that finds no pair in the sample is skipped, and the report names it.
--- The near-certain rules are score.sql's X1, X2 and X4. X3 (customer ID and phone) and X5 (company name, address
--- code and phone) are left out, because [fit] prior_recall is the share of all matches that X1, X2 and X4 find,
--- as measured on labelled data, and λ divides prior_pairs by it.
+-- λ is how likely two random records are one entity. fit_model estimates it from anchors, counted on the file whole:
+-- the person's name with the birth date, and with the phone. For each, the pairs equal on both (…_pairs), among the
+-- pairs of the records that fill both (…_anchored). Two different people rarely share both, so the pairs beyond what
+-- chance gives (each level's u) are matches, and λ is those matches over the share m of matches that agree on both.
+-- No constant measured on other data enters it: a file whose customer IDs join more or fewer of its matches gives
+-- the same λ.
 fit_prior AS (
   SELECT
     (SELECT COUNT(*) FROM fit_sample) AS records,
-    (SELECT COUNT(*) FROM (
-       SELECT x.id AS l, y.id AS r FROM fit_sample AS x JOIN fit_sample AS y  -- X1, customer ID and full name
-         ON x.customer_id = y.customer_id AND x.full_name = y.full_name AND x.id < y.id
-       UNION DISTINCT
-       SELECT x.id, y.id FROM fit_sample AS x JOIN fit_sample AS y  -- X2, customer ID and company name
-         ON x.customer_id = y.customer_id AND x.company_name = y.company_name AND x.id < y.id
-       UNION DISTINCT
-       SELECT x.id, y.id FROM fit_sample AS x JOIN fit_sample AS y  -- X4, full name, address code and phone
-         ON x.full_name = y.full_name AND x.address_code = y.address_code AND x.phone = y.phone AND x.id < y.id
-    )) AS prior_pairs,
-    (SELECT COALESCE(SUM(pairs_of(n)), 0) FROM (SELECT COUNT(*) AS n FROM fit_sample  -- X1's pairs
-       WHERE customer_id IS NOT NULL AND full_name IS NOT NULL GROUP BY customer_id, full_name)) AS cif_name,
-    (SELECT COALESCE(SUM(pairs_of(n)), 0) FROM (SELECT COUNT(*) AS n FROM fit_sample  -- X2's pairs
-       WHERE customer_id IS NOT NULL AND company_name IS NOT NULL GROUP BY customer_id, company_name)) AS cif_company,
-    (SELECT COALESCE(SUM(pairs_of(n)), 0) FROM (SELECT COUNT(*) AS n FROM fit_sample  -- X4's pairs
-       WHERE full_name IS NOT NULL AND address_code IS NOT NULL AND phone IS NOT NULL
-       GROUP BY full_name, address_code, phone)) AS name_code_phone
+    (SELECT COUNT(*) FROM compared) AS file_records,
+    (SELECT COUNT(*) FROM compared WHERE person_name IS NOT NULL AND birth_date IS NOT NULL) AS birth_anchored,
+    (SELECT COALESCE(SUM(pairs_of(n)), 0) FROM (SELECT COUNT(*) AS n FROM compared
+       WHERE person_name IS NOT NULL AND birth_date IS NOT NULL GROUP BY person_name, birth_date)) AS birth_pairs,
+    (SELECT COUNT(*) FROM compared WHERE person_name IS NOT NULL AND phone IS NOT NULL) AS phone_anchored,
+    (SELECT COALESCE(SUM(pairs_of(n)), 0) FROM (SELECT COUNT(*) AS n FROM compared
+       WHERE person_name IS NOT NULL AND phone IS NOT NULL GROUP BY person_name, phone)) AS phone_pairs
 ),
--- EM learns in sessions, one for each field it pairs records by ([fit] em_sessions). The phone session's pairs are
--- the sample's pairs that share a phone, and the address session's share an address. Each pattern of levels is
--- stored once, with its count of pairs. A session can't learn the comparison its field chose the pairs by, as
--- every pair agrees on it, so that comparison is NULL in its session.
+-- EM learns in sessions, one for each field it pairs records by ([fit] em_sessions): the sample's pairs that share
+-- a phone, an address, a birth date or a name. Each pattern of levels is stored once, with its count of pairs. A
+-- session can't learn the comparison its field chose the pairs by, as every pair agrees on it, so that comparison is
+-- NULL in its session.
 em_pairs AS (  -- a pair keeps its two records whole, and name_score runs once a pair for name_level
   SELECT 'phone' AS session, x, y, name_score(x, y) AS s_name
   FROM fit_sample AS x JOIN fit_sample AS y ON x.phone = y.phone AND x.id < y.id
   UNION ALL
   SELECT 'address', x, y, name_score(x, y)
   FROM fit_sample AS x JOIN fit_sample AS y ON x.address__address = y.address__address AND x.id < y.id
+  UNION ALL
+  SELECT 'birth', x, y, name_score(x, y)
+  FROM fit_sample AS x JOIN fit_sample AS y ON x.birth_date = y.birth_date AND x.id < y.id
+  UNION ALL
+  SELECT 'name', x, y, CAST(NULL AS FLOAT64)  -- its name level is NULL: no name_score
+  FROM fit_sample AS x JOIN fit_sample AS y ON x.person_name = y.person_name AND x.id < y.id
 ),
 em_patterns AS (
   SELECT session, name, company, address, phone, cif, birth, COUNT(*) AS pairs
   FROM (
-    SELECT session, name_level(x, y, s_name) AS name, gamma_company(x, y) AS company,
+    SELECT session, IF(session = 'name', CAST(NULL AS INT64), name_level(x, y, s_name)) AS name,
+           gamma_company(x, y) AS company,
            IF(session = 'address', CAST(NULL AS INT64), gamma_address(x, y)) AS address,
            IF(session = 'phone', CAST(NULL AS INT64), gamma_phone(x, y)) AS phone, gamma_cif(x, y) AS cif,
-           gamma_birth(x, y) AS birth
+           IF(session = 'birth', CAST(NULL AS INT64), gamma_birth(x, y)) AS birth
     FROM em_pairs
   )
   GROUP BY session, name, company, address, phone, cif, birth

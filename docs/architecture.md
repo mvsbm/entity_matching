@@ -188,9 +188,10 @@ counted over the run's records and the batch's together, which is the `O(N)` ter
 and comparisons read are made, among them `one_byte_hash`, which bounds an edit distance cheaply.
 
 **fit.sql · `O(n + P·K)` on the sample, `O(N + max_pairs·K)` on the file.** The model is Fellegi–Sunter, fitted
-without labels, as Splink 5.0 fits it. The sample is whole postal areas by hash, `fit_records` records, so the cost of
-learning does not grow with the file. λ comes from the pairs the near-certain rules find. m comes from EM sessions on
-the sample's pairs that share a phone, then an address (`fit_model`). u is counted exactly where equality allows, from
+without labels, as Splink 5.0 fits it, with m smoothed by one match. The sample is whole postal areas (else names) by
+hash, `fit_records` records, so the cost of learning does not grow with the file. λ comes from the file's pairs equal on
+a name and a birth date or phone, beyond chance. m comes from EM sessions on the sample's pairs that share a phone,
+then an address, a birth date and a name (`fit_model`). u is counted exactly where equality allows, from
 how many records hold each value, and is sampled elsewhere. It is measured once on the sample and once on the file,
 because in a bigger file a field agrees by chance less often. The `model` table gives each level its bits,
 `log2(file_m / file_u)`.
@@ -200,7 +201,7 @@ all of the run's.
 
 1. The rules, in order, give the certain pairs (`rule_pairs`, in `batch_pairs`). A rule ignores a key value held by `oversized` records
    or more.
-2. The 22 generators' keys list the pairs worth comparing (`every_key`). Some match a value exactly, some a value with
+2. The 23 generators' keys list the pairs worth comparing (`every_key`). Some match a value exactly, some a value with
    one character deleted, and some a name's reading.
 3. The model's bits (`level_bits`), and an exact upper bound on each pair's points from its equalities and lengths
    alone (`bound_of`). The costly fuzzy comparisons run only on the pairs that could reach `keep_from`.

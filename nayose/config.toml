@@ -44,24 +44,25 @@ columns = ["CONT_ID", "FULL_NAME_KANA", "O_PERSON_NAME_KANA", "LAST_NAME_KANA", 
            "PHONE_NUM_4", "CIF_ID", "BIRTH_DATE", "PERSON_ORG_CODE"]
 
 [fit]  # sql/fit.sql, nayose/em.py
-fit_records = 100000          # the sample the model is learned on: whole postal areas by hash, the last one cut
-prior_recall = 0.0217         # the share of all matches the near-certain rules are thought to find
+fit_records = 125000          # the sample the model is learned on: whole postal areas (else names) by hash, the last cut
 fit_u_max_pairs = 1000000     # u sampled on the fit's sample: about this many pairs
 u_max_pairs = 10000000        # u sampled on the file to be scored: about this many pairs
 rebuild_after = 0.1           # report.txt says to build again once the run has grown this much since its build
 seed = 0                      # the sample's hash seed
 # the EM sessions, in order: each learns from the sample's pairs that share its field (fit.sql em_patterns); `start`:
 # the exact levels the field guarantees, whose evidence λ among its pairs starts from
-em_sessions = [{ field = "phone", start = [["phone", "exact"]] }, { field = "address", start = [] }]
+em_sessions = [{ field = "phone", start = [["phone", "exact"]] }, { field = "address", start = [] },
+               { field = "birth", start = [["birth", "exact"]] }, { field = "name", start = [["name", "exact"]] }]
 
 [score]  # sql/score.sql
 # the generators and rules a run uses, by the names score.sql gives them (each written once there; its order sets a
 # generator's bit in a pair's mask and a rule's rank): leave one out to run without it
-generators = ["customer_id", "phone_prefecture", "phone_postal_area", "phone_name_initial", "person_name", "company_name",
+generators = ["customer_id", "phone_prefecture", "phone_postal_area", "phone_name_initial", "company_name",
               "company_name_deletions", "person_name_deletions_postal_area", "given_name_postal", "address_phone",
               "address_code_phone", "address_name_initial", "address_code_name_initial", "given_name_address_code",
               "customer_id_deletions", "birth_date", "given_name_phone", "birth_date_deletions_prefecture", "name_reading",
-              "phone_name_tail", "postal_name_tail", "postal_area_name_tail"]
+              "phone_name_tail", "postal_name_tail", "postal_area_name_tail", "name_birth_date_deletions",
+              "given_name_birth_date"]
 rules = ["X1_CIF_FULL_NAME", "X2_CIF_COMPANY_NAME", "X3_CIF_PHONE", "X4_FULL_NAME_ADDRCD_PHONE", "X5_COMPANY_NAME_ADDRCD_PHONE",
          "F1_NAME~_ADDRCD_PHONE", "F2_NAME~_ADDRESS~_PHONE", "F3_NAME~_CIF", "F4_NAME_ADDRCD_PHONE~", "F5_COMPANY~_PHONE_POSTAL",
          "F6_COMPANY~_ADDRCD_PHONE", "X6_GIVEN_ADDRCD_PHONE"]

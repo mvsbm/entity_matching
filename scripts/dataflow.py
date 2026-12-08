@@ -87,12 +87,12 @@ FILES = {  # each SQL file: in short, and in the code
                     "(`redone`)."),
     "fit.sql": ("Stage 2, a build only: estimates how many points each comparison level is worth, without labelled "
                 "pairs.",
-                "Fellegi–Sunter. The sample: `fit_records` records, whole postal areas by `er_hash`. λ from the "
-                "near-certain rules' pairs; m by EM (`fit_model`, `nayose/em.py`) on pairs blocked on phone, then "
-                "address; u counted exactly where equality allows and sampled elsewhere, on the sample and on the "
+                "Fellegi–Sunter. The sample: `fit_records` records, whole postal areas (else names) by `er_hash`. "
+                "λ from the file's pairs equal on name and birth date or phone, beyond chance; m by EM (`fit_model`, "
+                "`nayose/em.py`) on pairs blocked on phone, then address, birth date and name; u counted exactly where equality allows and sampled elsewhere, on the sample and on the "
                 "file. Writes `model` and `fit`."),
     "score.sql": ("Stage 3: finds the pairs worth comparing and gives each its points. Nothing merges here.",
-                  "The rules' pairs (`rule_keys`); the 22 generators' keys (`every_key`: exact, deletion and reading "
+                  "The rules' pairs (`rule_keys`); the 23 generators' keys (`every_key`: exact, deletion and reading "
                   "keys); the gate on blocks of `oversized` records (kept only if a sample holds a pair at "
                   "`search_floor`); `bound_of`, an upper bound from cheap tests, so the costly comparisons run only "
                   "where needed; then each comparison's level and `points_of` (the prior plus each level's bits). "

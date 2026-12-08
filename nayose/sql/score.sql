@@ -85,7 +85,8 @@ SELECT g, name, name IN UNNEST(@generators) AS used FROM UNNEST([
   'customer_id', 'phone_prefecture', 'phone_postal_area', 'phone_name_initial', 'person_name', 'company_name', 'company_name_deletions',
   'person_name_deletions_postal_area', 'given_name_postal', 'address_phone', 'address_code_phone', 'address_name_initial',
   'address_code_name_initial', 'given_name_address_code', 'customer_id_deletions', 'birth_date', 'given_name_phone',
-  'birth_date_deletions_prefecture', 'name_reading', 'phone_name_tail', 'postal_name_tail', 'postal_area_name_tail'
+  'birth_date_deletions_prefecture', 'name_reading', 'phone_name_tail', 'postal_name_tail', 'postal_area_name_tail',
+  'name_birth_date_deletions', 'given_name_birth_date'
 ]) AS name WITH OFFSET AS g;
 
 CREATE OR REPLACE TEMP TABLE rules AS
@@ -194,6 +195,12 @@ SELECT generators.g, key, id FROM (
   UNION ALL SELECT 'postal_name_tail', postal_code || CHR(31) || person_name__kana_fold_long_vowel_last3, id FROM changed_records
   UNION ALL SELECT 'postal_area_name_tail', postal_code__first3 || CHR(31) || person_name__kana_fold_long_vowel_last3, id
     FROM changed_records
+  UNION ALL SELECT 'name_birth_date_deletions', SUBSTR(x, 1, i - 1) || SUBSTR(x, i + 1), id  -- one typo in either
+    FROM (SELECT person_name__kana_fold || CHR(31) || birth_date AS x, id FROM changed_records
+          WHERE person_name__kana_fold IS NOT NULL AND birth_date IS NOT NULL),
+      UNNEST(GENERATE_ARRAY(1, LENGTH(x) + 1)) AS i
+    WHERE i = 1 OR i > LENGTH(x) OR SUBSTR(x, i - 1, 1) <> SUBSTR(x, i, 1)
+  UNION ALL SELECT 'given_name_birth_date', given_name__kana_fold || CHR(31) || birth_date, id FROM changed_records
 ) JOIN generators USING (name)
 WHERE key IS NOT NULL AND generators.used;
 

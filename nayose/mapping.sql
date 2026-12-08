@@ -7,7 +7,8 @@
 -- second argument is TRUE, for a column of numbers, it also reads 12345.0 as 12345 and a number cut short in E
 -- notation as missing.
 -- A column that isn't text is cast to text first. A float column of codes, for example, is cast as
--- CAST(CAST(x AS INT64) AS STRING).
+-- CAST(CAST(x AS INT64) AS STRING). A list column (an array) gives an item as list[SAFE_OFFSET(0)], the first; a
+-- bare list[1] is refused, as BigQuery reads it as OFFSET(1), the second.
 -- Each field takes the first of its sources, in order, whose columns are all filled. A source of two columns joins
 -- them, as LAST_NAME_KANA || GIVEN_NAME_KANA does.
 -- config.toml's [input] columns lists every column read here. A column that the file lacks is read as missing.
