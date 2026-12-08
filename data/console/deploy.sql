@@ -1307,7 +1307,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'e69c403dec6833249567aa8cacd492ce8927ad9df86639c489beb3dc87de542c', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'fa96e9a631dbd824c439c7283c51b9b407b2790ed59f684ea5a607e64819d8b7', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 -- This file maps the input's columns to the fields that records.sql reads. It reads two inputs, each column a file
 -- lacks read as missing:
@@ -2009,10 +2009,19 @@ WHERE share >= 1 OR MOD(`YOUR_PROJECT.nayose`.er_hash(id || '_' || v_seed), 1000
 
 -- Each pattern of levels that the drawn pairs make is counted as the pairs are made, so no pair is stored. A
 -- comparison that u_plan doesn't sample is NULL.
+-- pairs groups the pairs' IDs before they are compared, so that the comparisons are spread over many workers. u_drawn
+-- holds a few thousand records, so BigQuery would otherwise make and compare all its ~10^7 pairs on one worker: on a
+-- sandbox, 146 s against 21 s, the same slot time and bytes.
 CREATE OR REPLACE TEMP TABLE u_patterns AS
-WITH paired AS (  -- a pair keeps its two records whole, and name_score runs once a pair for name_level
-  SELECT x.scope, x, y, `YOUR_PROJECT.nayose`.name_score(x, y) AS s_name
+WITH pairs AS (
+  SELECT x.scope, x.id AS l, y.id AS r
   FROM u_drawn AS x JOIN u_drawn AS y ON x.scope = y.scope AND x.id < y.id
+  GROUP BY x.scope, x.id, y.id
+),
+paired AS (  -- a pair keeps its two records whole, and name_score runs once a pair for name_level
+  SELECT p.scope, x, y, `YOUR_PROJECT.nayose`.name_score(x, y) AS s_name
+  FROM pairs AS p JOIN u_drawn AS x ON x.scope = p.scope AND x.id = p.l
+  JOIN u_drawn AS y ON y.scope = p.scope AND y.id = p.r
 )
 SELECT scope, name, company, address, phone, cif, birth, COUNT(*) AS pairs
 FROM (  -- a subquery, so that the GROUP BY's phone, cif and birth name the levels, not u_plan's columns of those names
@@ -2768,14 +2777,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT 'e69c403dec6833249567aa8cacd492ce8927ad9df86639c489beb3dc87de542c' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT 'fa96e9a631dbd824c439c7283c51b9b407b2790ed59f684ea5a607e64819d8b7' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'e69c403dec6833249567aa8cacd492ce8927ad9df86639c489beb3dc87de542c', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'fa96e9a631dbd824c439c7283c51b9b407b2790ed59f684ea5a607e64819d8b7', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -2872,7 +2881,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'e69c403dec6833249567aa8cacd492ce8927ad9df86639c489beb3dc87de542c', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'fa96e9a631dbd824c439c7283c51b9b407b2790ed59f684ea5a607e64819d8b7', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

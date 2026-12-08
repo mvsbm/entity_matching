@@ -181,6 +181,7 @@ class Recorded:  # a BigQuery client that records what it is sent
         return SimpleNamespace(result=lambda: None)
 
     def load_table_from_uri(self, uris, table, job_config=None):
+        assert listed(job_config)
         self.loaded.append((table, list(uris)))
         return SimpleNamespace(result=lambda: None)
 
@@ -188,9 +189,25 @@ class Recorded:  # a BigQuery client that records what it is sent
         return SimpleNamespace(schema=[SimpleNamespace(name="PHONE_NUM_PHONE", field_type="STRING", mode="NULLABLE")])
 
 
+class LoadJobConfig(SimpleNamespace):
+    """As BigQuery's: parquet_options keeps a copy of what it's given and gives a copy: a field set on it is lost."""
+    @property
+    def parquet_options(self):
+        return SimpleNamespace(**vars(self.__dict__.get("given_options", SimpleNamespace())))
+
+    @parquet_options.setter
+    def parquet_options(self, options):
+        self.__dict__["given_options"] = SimpleNamespace(**vars(options))
+
+
+def listed(job_config) -> bool:
+    """A load reads a Parquet list as an array (list inference), as a real file's list columns need."""
+    return getattr(job_config.parquet_options, "enable_list_inference", False)
+
+
 MODULE = SimpleNamespace(QueryJobConfig=lambda **k: SimpleNamespace(**k), ConnectionProperty=lambda key, value: SimpleNamespace(key=key, value=value),
-                         LoadJobConfig=lambda **k: SimpleNamespace(**k), ScalarQueryParameter=lambda *a: a, ArrayQueryParameter=lambda *a: a,
-                         ParquetOptions=SimpleNamespace)
+                         LoadJobConfig=LoadJobConfig, ScalarQueryParameter=lambda *a: a,
+                         ArrayQueryParameter=lambda *a: a, ParquetOptions=SimpleNamespace)
 
 
 def test_data_console_holds_what_scripts_console_files_writes(tmp_path):  # docs/console.md's first test, never stale
@@ -355,6 +372,7 @@ class Tables(Recorded):  # a dataset's tables, each a version and a type, as Big
         return SimpleNamespace(result=lambda rows=rows: rows, session_info=SimpleNamespace(session_id=session))
 
     def load_table_from_uri(self, uris, table, job_config=None):
+        assert listed(job_config)
         self.loaded.append((table, list(uris)))
         self.tables[table.split(".")[-1]], self.kind[table.split(".")[-1]] = "loaded", "BASE TABLE"
         return SimpleNamespace(result=lambda: None)

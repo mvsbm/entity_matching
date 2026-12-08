@@ -493,8 +493,9 @@ class BigQuery:
         """
         config = self.bigquery.LoadJobConfig(source_format="PARQUET", write_disposition="WRITE_TRUNCATE",
                                              labels=self.labels)
-        config.parquet_options = self.bigquery.ParquetOptions()
-        config.parquet_options.enable_list_inference = True
+        options = self.bigquery.ParquetOptions()
+        options.enable_list_inference = True  # set before it is given: config.parquet_options returns a copy
+        config.parquet_options = options
         self.client.load_table_from_uri(list(files), f"{self.dataset}.{table}", job_config=config).result()
         if columns:  # in one statement: BigQuery takes about five changes to a table in ten seconds
             listed = {c.casefold() for c in lists}

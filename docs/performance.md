@@ -110,8 +110,12 @@ a job's cost hardly depends on its size: it is the fixed cost of each statement.
   slot-seconds). On-demand billing charges bytes, not slots.
 - **A Python function takes 13–15 s** to start: the fit (`learned`, in a build) and the entities (`joined`, in a
   build, an update and a decide).
-- **The fit's u sample** (`u_patterns`) is the longest statement, 36 s: it compares each sampled pair at every
-  level, about 10 ms a pair. The sample's size is fixed (`[fit] fit_records`), so this cost doesn't grow with N.
+- **The fit's u sample** (`u_patterns`) was the longest statement, 36–59 s: BigQuery made and compared all its pairs
+  on one worker, as it gives a stage that reads a small table one worker (the query plan's parallel inputs). Its
+  pairs are now grouped before they are compared, so the comparisons spread over about 10 workers: 146 s against
+  21 s on a sample of 5,876 records, the same slot time and bytes, and 59 s against 14 s in a build of 250,000
+  prod-shaped records (its procedure 282 s against 230 s, the same 2,740 MB billed and the same tables). The
+  sample's size is fixed (`[fit] fit_records`), so this cost doesn't grow with N.
 - **Bytes billed are mostly BigQuery's 10 MB minimum** a table read: 49 of the build's 52 billing statements billed a
   multiple of it at 37,619 records, 1,318 MB billed for 333 MB processed.
 - **`scripts/estimate_cost.py` is calibrated:** for that build it estimates 1,198 MB billed for records, fit, score
