@@ -1,33 +1,82 @@
--- This file maps the input's columns to the fields that records.sql reads. It is the mapping of the generated data,
--- whose columns design/generate.py writes. A deployment keeps its own mapping, in the same form, outside the
--- repository (in Secret Manager).
+-- This file maps the input's columns to the fields that records.sql reads. It reads two inputs, each column a file
+-- lacks read as missing:
+-- - the real file: a wide table whose related tables' columns are lists (STD_ADDRESS_ADDRESS, PHONE_NUM_PHONE,
+--   CIF_ID_IDENTIFIER, …), with a person's name in NYS_CNV_P_NAME_KANA and an organization's in NYS_CNV_O_NAME_KANA or
+--   ORG_NAME_KANA, its phone the whole number and its birth date BIRTH_DT;
+-- - the generated data, whose plain columns design/generate.py writes (STD_ADDRESS, PHONE_NUM_4, CIF_ID, …).
+-- A field takes the real file's columns first. A deployment may keep its own mapping, in the same form, in Secret
+-- Manager.
 --
 -- Every column is read through read_value (functions.sql). It reads damaged values and null tokens (@nulls, from
--- config.toml's [input] nulls) as missing, takes a list's first filled item and removes control characters. If its
--- second argument is TRUE, for a column of numbers, it also reads 12345.0 as 12345 and a number cut short in E
--- notation as missing.
+-- config.toml's [input] nulls) as missing, takes the first filled item of a list written as text, and removes control
+-- characters. If its second argument is TRUE, for a column of numbers, it also reads 12345.0 as 12345 and a number cut
+-- short in E notation as missing.
 -- A column that isn't text is cast to text first. A float column of codes, for example, is cast as
--- CAST(CAST(x AS INT64) AS STRING). A list column (an array) gives an item as list[SAFE_OFFSET(0)], the first; a
--- bare list[1] is refused, as BigQuery reads it as OFFSET(1), the second.
+-- CAST(CAST(x AS INT64) AS STRING). A list column (config.toml's [input] lists: an array) gives its first item that
+-- isn't NULL, as ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(c) AS x WITH OFFSET AS i WHERE x IS NOT NULL
+-- ORDER BY i)[SAFE_OFFSET(0)] does. A bare list[1] is refused, as BigQuery reads it as OFFSET(1), the second item.
 -- Each field takes the first of its sources, in order, whose columns are all filled. A source of two columns joins
 -- them, as LAST_NAME_KANA || GIVEN_NAME_KANA does.
--- config.toml's [input] columns lists every column read here. A column that the file lacks is read as missing.
+-- config.toml's [input] columns lists every column read here.
 
 -- input_rows holds each distinct input row as the file gave it, with its ID read as mapped reads it (nayose_id).
 -- records.sql sets aside rows from it as they were given, and counts its rows per ID to find an ID given with
--- different content.
+-- different content. Rows identical in every column are one: their JSON is (BigQuery's DISTINCT refuses an array).
 CREATE OR REPLACE TEMP TABLE input_rows AS
-SELECT DISTINCT read_value(CONT_ID, TRUE, @nulls) AS nayose_id, * FROM input;
+SELECT read_value(CONT_ID, TRUE, @nulls) AS nayose_id, * FROM input AS given_row
+WHERE TRUE QUALIFY ROW_NUMBER() OVER (PARTITION BY TO_JSON_STRING(given_row)) = 1;
 
+-- firsts takes each list's first item that isn't NULL, as text, in a step of its own: read_value is a macro on
+-- DuckDB, which would run a subquery given to it once for each place it reads its argument.
 CREATE OR REPLACE TEMP TABLE mapped AS
-WITH source AS (
+WITH firsts AS (
+  SELECT * REPLACE (
+    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(STD_ADDRESS_ADDRESS) AS x WITH OFFSET AS i
+          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS STD_ADDRESS_ADDRESS,
+    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(ORIGINAL_ADDRESS_ADDRESS) AS x WITH OFFSET AS i
+          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS ORIGINAL_ADDRESS_ADDRESS,
+    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(SOURCE_ADDR_CD_ADDRESS) AS x WITH OFFSET AS i
+          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS SOURCE_ADDR_CD_ADDRESS,
+    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(POST_CD_ADDRESS) AS x WITH OFFSET AS i
+          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS POST_CD_ADDRESS,
+    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(POST_CD_KANA_ADDRESS) AS x WITH OFFSET AS i
+          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS POST_CD_KANA_ADDRESS,
+    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(ADDRESS_ONE_ADDRESS) AS x WITH OFFSET AS i
+          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS ADDRESS_ONE_ADDRESS,
+    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(ADDR_CD_ADDRESS) AS x WITH OFFSET AS i
+          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS ADDR_CD_ADDRESS,
+    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(ADDRESS_TWO_ADDRESS) AS x WITH OFFSET AS i
+          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS ADDRESS_TWO_ADDRESS,
+    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(PHONE_NUM_PHONE) AS x WITH OFFSET AS i
+          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS PHONE_NUM_PHONE,
+    ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(CIF_ID_IDENTIFIER) AS x WITH OFFSET AS i
+          WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)] AS CIF_ID_IDENTIFIER
+  )
+  FROM input
+),
+source AS (
   SELECT
     read_value(CONT_ID, TRUE, @nulls)              AS id,
     read_value(FULL_NAME_KANA, FALSE, @nulls)      AS FULL_NAME_KANA,
     read_value(O_PERSON_NAME_KANA, FALSE, @nulls)  AS O_PERSON_NAME_KANA,
     read_value(LAST_NAME_KANA, FALSE, @nulls)      AS LAST_NAME_KANA,
     read_value(GIVEN_NAME_KANA, FALSE, @nulls)     AS GIVEN_NAME_KANA,
-    read_value(NYS_CNV_P_NAME_KANA, FALSE, @nulls) AS NYS_CNV_P_NAME_KANA,
+    read_value(NYS_CNV_P_NAME_KANA, FALSE, @nulls) AS NYS_CNV_P_NAME_KANA,  -- a person's (P)
+    read_value(NYS_CNV_O_NAME_KANA, FALSE, @nulls) AS NYS_CNV_O_NAME_KANA,  -- an organization's (O)
+    read_value(ORG_NAME_KANA, FALSE, @nulls)       AS ORG_NAME_KANA,
+    -- the real file's lists, each its first item (firsts)
+    read_value(STD_ADDRESS_ADDRESS, FALSE, @nulls)        AS STD_ADDRESS_ADDRESS,
+    read_value(ORIGINAL_ADDRESS_ADDRESS, FALSE, @nulls)   AS ORIGINAL_ADDRESS_ADDRESS,
+    read_value(SOURCE_ADDR_CD_ADDRESS, TRUE, @nulls)     AS SOURCE_ADDR_CD_ADDRESS,
+    read_value(POST_CD_ADDRESS, TRUE, @nulls)            AS POST_CD_ADDRESS,
+    read_value(POST_CD_KANA_ADDRESS, TRUE, @nulls)       AS POST_CD_KANA_ADDRESS,
+    read_value(ADDRESS_ONE_ADDRESS, FALSE, @nulls)        AS ADDRESS_ONE_ADDRESS,
+    read_value(ADDR_CD_ADDRESS, TRUE, @nulls)            AS ADDR_CD_ADDRESS,
+    read_value(ADDRESS_TWO_ADDRESS, FALSE, @nulls)        AS ADDRESS_TWO_ADDRESS,
+    read_value(PHONE_NUM_PHONE, TRUE, @nulls)            AS PHONE_NUM_PHONE,
+    read_value(CIF_ID_IDENTIFIER, TRUE, @nulls)          AS CIF_ID_IDENTIFIER,
+    read_value(BIRTH_DT, TRUE, @nulls)             AS BIRTH_DT,
+    -- the generated data's
     read_value(STD_ADDRESS, FALSE, @nulls)         AS STD_ADDRESS,
     read_value(ORIGINAL_ADDRESS, FALSE, @nulls)    AS ORIGINAL_ADDRESS,
     read_value(SOURCE_ADDR_CD, TRUE, @nulls)       AS SOURCE_ADDR_CD,
@@ -40,22 +89,23 @@ WITH source AS (
     read_value(CIF_ID, TRUE, @nulls)               AS CIF_ID,
     read_value(BIRTH_DATE, TRUE, @nulls)           AS BIRTH_DATE,
     read_value(PERSON_ORG_CODE, TRUE, @nulls)      AS PERSON_ORG_CODE
-  FROM input
+  FROM firsts
 )
 SELECT
   id,
   FULL_NAME_KANA AS full_name,
-  COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA) AS person_name,
+  COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA, NYS_CNV_P_NAME_KANA) AS person_name,
   GIVEN_NAME_KANA AS given_name,
-  NYS_CNV_P_NAME_KANA AS company_name,
-  COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA, NYS_CNV_P_NAME_KANA) AS any_name,
-  COALESCE(STD_ADDRESS, ORIGINAL_ADDRESS) AS address,
-  SOURCE_ADDR_CD AS address_code,
-  COALESCE(POST_CD, POST_CD_KANA) AS postal_code,
-  ADDRESS_ONE AS prefecture,
-  ADDR_CD AS town_code,
-  ADDRESS_TWO AS city,
-  PHONE_NUM_4 AS phone,
-  CIF_ID AS customer_id,
-  BIRTH_DATE AS birth_date
+  COALESCE(NYS_CNV_O_NAME_KANA, ORG_NAME_KANA) AS company_name,
+  COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA, NYS_CNV_P_NAME_KANA,
+           NYS_CNV_O_NAME_KANA, ORG_NAME_KANA) AS any_name,
+  COALESCE(STD_ADDRESS_ADDRESS, ORIGINAL_ADDRESS_ADDRESS, STD_ADDRESS, ORIGINAL_ADDRESS) AS address,
+  COALESCE(SOURCE_ADDR_CD_ADDRESS, SOURCE_ADDR_CD) AS address_code,
+  COALESCE(POST_CD_ADDRESS, POST_CD_KANA_ADDRESS, POST_CD, POST_CD_KANA) AS postal_code,
+  COALESCE(ADDRESS_ONE_ADDRESS, ADDRESS_ONE) AS prefecture,
+  COALESCE(ADDR_CD_ADDRESS, ADDR_CD) AS town_code,
+  COALESCE(ADDRESS_TWO_ADDRESS, ADDRESS_TWO) AS city,
+  COALESCE(PHONE_NUM_PHONE, PHONE_NUM_4) AS phone,  -- the whole number (the real file), else its last four digits
+  COALESCE(CIF_ID_IDENTIFIER, CIF_ID) AS customer_id,
+  COALESCE(BIRTH_DT, BIRTH_DATE) AS birth_date
 FROM source;

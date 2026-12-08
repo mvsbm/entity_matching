@@ -93,7 +93,7 @@ kind = "person"
 digits = 8
 rate = 0.15                       # its own fill rate, missing independently of every other column
 [[population.columns]]
-name = "NYS_CNV_P_NAME_KANA"
+name = "NYS_CNV_O_NAME_KANA"
 kind = "company"
 [[population.columns]]
 name = "SOURCE_ADDR_CD"

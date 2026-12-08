@@ -28,6 +28,24 @@ def nayose_records(path: Path) -> tuple[pd.DataFrame, DuckDB]:
     return engine.con.execute("SELECT * FROM records").df(), engine
 
 
+def test_the_real_file_s_lists_give_their_first_item_and_its_names_their_own_fields(tmp_path):
+    pd.DataFrame({
+        "CONT_ID": ["1", "2", "3"],
+        "NYS_CNV_P_NAME_KANA": ["ヤマダタロウ", None, None],  # a person's name
+        "NYS_CNV_O_NAME_KANA": [None, "ヤマダショウジ", None],  # an organization's
+        "PHONE_NUM_PHONE": [[None, "09012345678"], ["0312345678", "0398765432"], None],  # the first item not NULL
+        "CIF_ID_IDENTIFIER": [[12345678901], None, [None]],  # numbers, read as text
+        "POST_CD_ADDRESS": ["1000005", None, None],  # a list column given plain: a list of that one item
+        "BIRTH_DT": ["19900102", None, None],
+    }).to_parquet(tmp_path / "real.parquet", index=False)  # every other column lacking, STD_ADDRESS_ADDRESS among them
+    records, _ = nayose_records(tmp_path / "real.parquet")
+    got = records.set_index("id")[["person_name", "company_name", "phone", "customer_id", "postal_code", "birth_date"]]
+    got = got.astype(object).where(got.notna(), None)
+    assert got.loc["1"].tolist() == ["ヤマダタロウ", None, "09012345678", "12345678901", "1000005", "19900102"]
+    assert got.loc["2"].tolist() == [None, "ヤマダショウジ", "0312345678", None, None, None]
+    assert got.loc["3"].isna().all()
+
+
 def test_what_the_reader_fixes_sets_aside_and_reads_as_missing_is_as_recorded(tmp_path):
     rows = []
     row = lambda i, **k: {c: None for c in COLUMNS} | {"CONT_ID": f"{i:05d}"} | k
@@ -37,9 +55,9 @@ def test_what_the_reader_fixes_sets_aside_and_reads_as_missing_is_as_recorded(tm
     rows += [
         row(300, FULL_NAME_KANA="　 ", O_PERSON_NAME_KANA="すずき はなこ", PHONE_NUM_4="０３-１２３４", POST_CD="100-0005"),  # blank: the next source wins; hiragana, full width
         row(301, LAST_NAME_KANA="ﾀﾅｶ", GIVEN_NAME_KANA="ｲﾁﾛｳ", ORIGINAL_ADDRESS="東京都港区六本木6丁目10番1号"),  # half-width parts, joined
-        row(302, FULL_NAME_KANA="株式会社ヤマダショウジ", NYS_CNV_P_NAME_KANA="株式会社ヤマダショウジ", PERSON_ORG_CODE="1"),  # one name twice, a legal form in it
-        row(303, FULL_NAME_KANA="ヤマダタロウ", NYS_CNV_P_NAME_KANA="ヤマダタロウ", PERSON_ORG_CODE="２ "),  # one name twice, none: the flag unread
-        row(304, NYS_CNV_P_NAME_KANA="カ)サトウショウテン"),  # a bank abbreviation first
+        row(302, FULL_NAME_KANA="株式会社ヤマダショウジ", NYS_CNV_O_NAME_KANA="株式会社ヤマダショウジ", PERSON_ORG_CODE="1"),  # one name twice, a legal form in it
+        row(303, FULL_NAME_KANA="ヤマダタロウ", NYS_CNV_O_NAME_KANA="ヤマダタロウ", PERSON_ORG_CODE="２ "),  # one name twice, none: the flag unread
+        row(304, NYS_CNV_O_NAME_KANA="カ)サトウショウテン"),  # a bank abbreviation first
         row(305, FULL_NAME_KANA="イトウジロウ", BIRTH_DATE="19900101"),
         row(305, FULL_NAME_KANA="イトウジロウ", BIRTH_DATE="19900102"),  # one ID, two contents: both set aside
         row(306, FULL_NAME_KANA="カトウケン"), row(306, FULL_NAME_KANA="カトウケン"),  # identical rows: kept once
@@ -97,8 +115,10 @@ def test_a_mapping_in_the_documented_form_is_accepted(tmp_path):
     text = (nayose.HERE / "mapping.sql").read_text(encoding="utf-8").replace("TEMP TABLE mapped", "TEMPORARY TABLE mapped")
     given = tmp_path / "mapping.sql"
     given.write_text(text + "\nSELECT IF(COUNT(*) = 0, ERROR('no records'), 0) FROM mapped;  -- a check of its own\n"
-                     "/* the customer's ID, see #3 @x */ SELECT read_value(CONT_ID, TRUE, @nulls) AS id, 'a' AS w FROM input;\n", encoding="utf-8")
-    assert len(nayose.mapping_statements(given)) == len(nayose.statements(text)) + 2
+                     "/* the customer's ID, see #3 @x */ SELECT read_value(CONT_ID, TRUE, @nulls) AS id, 'a' AS w FROM input;\n"
+                     "SELECT [1, 2][SAFE_OFFSET(0)] AS a, [1][OFFSET(0)] AS b, [1][ORDINAL(1)] AS c, PARSE_JSON('{}')['k'] AS d;\n",
+                     encoding="utf-8")  # an item taken by its offset or ordinal, a JSON key by its name
+    assert len(nayose.mapping_statements(given)) == len(nayose.statements(text)) + 3
     build = next(s for s in procedures("p.run", given) if "PROCEDURE `p.run`.build(" in s)  # past the apostrophe, @nulls declared
     assert "TRUE, v_nulls) AS id, 'a' AS w FROM `p.run`.input" in build and "@nulls" not in build
 
@@ -145,7 +165,7 @@ def test_records_without_an_id_are_set_aside_and_the_rest_of_the_batch_kept(tmp_
 
 
 def test_a_space_nfkc_makes_is_stripped_from_every_name_copy(tmp_path):  # U+00A0, U+2000-200A: a space only once read
-    row = {c: None for c in COLUMNS} | {"CONT_ID": "00001", "FULL_NAME_KANA": "ヤマダ タロウ", "NYS_CNV_P_NAME_KANA": "ヤマダ タロウ"}
+    row = {c: None for c in COLUMNS} | {"CONT_ID": "00001", "FULL_NAME_KANA": "ヤマダ タロウ", "NYS_CNV_O_NAME_KANA": "ヤマダ タロウ"}
     pd.DataFrame([row], columns=COLUMNS).astype("string").to_parquet(tmp_path / "in.parquet", index=False)
     new, _ = nayose_records(tmp_path / "in.parquet")
     assert " " not in new.loc[0, "person_name"] and " " not in new.loc[0, "any_name"]
@@ -189,10 +209,10 @@ def test_an_update_finds_the_placeholders_a_build_of_the_same_records_finds_and_
 
 def test_a_company_placeholder_leaves_a_person_s_name_and_an_empty_value_or_one_format_compares_as_it_should(tmp_path):
     row = lambda i, **k: {c: None for c in COLUMNS} | {"CONT_ID": f"{i:05d}"} | k
-    rows = [row(i, NYS_CNV_P_NAME_KANA=f"カブシキガイシャヤマダ{i}") for i in range(300)]  # companies, each its own name
-    rows += [row(i, FULL_NAME_KANA=f"スズキ{i}", NYS_CNV_P_NAME_KANA="ダミーショウジ") for i in range(300, 380)]  # one trade name
-    rows += [row(901, NYS_CNV_P_NAME_KANA="株式会社", STD_ADDRESS="東京都", BIRTH_DATE="1990-01-02"),  # a legal form alone
-             row(902, NYS_CNV_P_NAME_KANA="トヨタショウジ", STD_ADDRESS="東京都千代田区丸の内1-1", PHONE_NUM_4="1234",
+    rows = [row(i, NYS_CNV_O_NAME_KANA=f"カブシキガイシャヤマダ{i}") for i in range(300)]  # companies, each its own name
+    rows += [row(i, FULL_NAME_KANA=f"スズキ{i}", NYS_CNV_O_NAME_KANA="ダミーショウジ") for i in range(300, 380)]  # one trade name
+    rows += [row(901, NYS_CNV_O_NAME_KANA="株式会社", STD_ADDRESS="東京都", BIRTH_DATE="1990-01-02"),  # a legal form alone
+             row(902, NYS_CNV_O_NAME_KANA="トヨタショウジ", STD_ADDRESS="東京都千代田区丸の内1-1", PHONE_NUM_4="1234",
                  BIRTH_DATE="19900102"),
              row(903, BIRTH_DATE="１９９０／０１／０２"), row(904, BIRTH_DATE="1990/1/2"),
              row(905, BIRTH_DATE="1990/1/12"), row(906, BIRTH_DATE="1990/11/2")]  # one-digit parts, padded

@@ -55,7 +55,7 @@ Measured at design time on train, for the 6,355 true pairs the rules missed. Eac
 | + TF-IDF (person, company) | 33,126 | 86.1% |
 | + the scalable generators, the name's reading and last sounds, and the birth date (below) | 96,672 | 89.2% |
 
-The folded names find the most for the pairs they make; the sorted windows make the most pairs. When these were measured, the method listed pairs by 22 of these 30 generators, all of which make keys. It has since added two keys on the name and the birth date (`name_birth_date_deletions`, and `given_name_birth_date` for a family name that changed), for files whose birth dates are well filled, and its default list leaves out `person_name`, as `name_reading` finds every pair it finds. It leaves out the phone, the address and the address code alone, which grow with the square of the file, TF-IDF, which compares every name with every other, and the sorted windows, whose reach shrinks as the file grows (next sections). On validation it lists **2,869 candidates holding 79.6% of the 2,198 true pairs the rules missed**, while skipping 99.995% of all pairs. On train, every true pair that could reach the threshold shares one of its keys, at train's size and at a million records ([below](#keeping-every-potential-match)), so the pairs it leaves out lack the evidence to reach the threshold.
+The folded names find the most for the pairs they make; the sorted windows make the most pairs. When these were measured, the method listed pairs by 22 of these 30 generators, all of which make keys. It has since added two keys on the name and the birth date (`name_birth_date_deletions`, and `given_name_birth_date` for a family name that changed), for files whose birth dates are well filled. It leaves out the phone, the address and the address code alone, which grow with the square of the file, TF-IDF, which compares every name with every other, and the sorted windows, whose reach shrinks as the file grows (next sections). On validation it lists **2,869 candidates holding 79.6% of the 2,198 true pairs the rules missed**, while skipping 99.995% of all pairs. On train, every true pair that could reach the threshold shares one of its keys, at train's size and at a million records ([below](#keeping-every-potential-match)), so the pairs it leaves out lack the evidence to reach the threshold.
 
 **In short:** a few cheap generators find most duplicates; the extra ones buy the last few percentage points.
 
@@ -81,7 +81,7 @@ The labelled files hold 10,000 to 30,000 records, and the method must run on fil
 
 Each generator's pairs on train split into pairs of one entity, P_same, which grow like N, and chance pairs between two entities, P_chance, which grow like N². Their mix gives a **growth exponent** at train's size, α = (P_same + 2·P_chance) / (P_same + P_chance), with work ∝ N^α. At α = 1 the work is linear: ten times the records, ten times the work. At α = 2 it is quadratic: ten times the records, a hundred times the work. A run has four stages, each a SQL file; the rules, the keys and the scores are parts of the third. The times are from a whole build on 1,039,995 records ([below](#measured-a-whole-run-up-to-a-million-records)).
 
-| Step | Cost | Grows like | At a million records |
+| Step | Cost | Grows like | At a million records (measured before #274) |
 |---|---|---|---|
 | `records.sql`: read, standardize, persons and companies | O(N·L) | N | 9.83 s |
 | `fit.sql`: the model on its sample, then u on the file | O(n + S·K + P_em·K) + O(N + S·K) | a fixed sample, plus O(N) counts | 6.03 s |
@@ -207,8 +207,8 @@ Without labels, only the patterns can be checked: every combination of compariso
 
 `scripts/benchmark.py` generates files of growing size and resolves each with `python -m nayose build`, in a process of its own, as a real run: on DuckDB tables, fitted on the file itself, without labels, under an 8 GB memory limit ([reports/benchmark.md](../../reports/benchmark.md)). Each stage's seconds:
 
-Its measured times, stage by stage, and peak memory, up to a million records, are in
-[the benchmark](../../reports/benchmark.md).
+Its measured times, stage by stage, and peak memory are in [the benchmark](../../reports/benchmark.md), up to 77,926
+records; up to a million records, as measured before #274, in [performance](../performance.md#a-build-at-a-million-records).
 
 Three choices keep a million records within bounds:
 
@@ -231,8 +231,8 @@ Up to 78,000 records, every entity is still a distinct persona, so quality can b
 
 On train, every true pair that could reach the threshold shares a key, at its size and at a million records. Two things change as the file grows:
 
-- **False pairs appear.** A bigger file holds more pairs of different entities that look alike. Taken at 6 points, the pairs join 2 false pairs at 13,019 records, through 1 false link, 2 at 52,115, through 2, and 6 at 77,926, through 5. Each is a model link between 6.8 and 12.0 points (the threshold is 6), between two people who share an address or a phone, most of them a family name too. The model expects at least as many: the sum of 1 − match probability over its links, which needs no labels, is 1.61 at 13,019 records, 2.33 at 25,947, 4.82 at 52,115 and 8.07 at 77,926; at a million, where personas repeat as clones, 54.54 of 44,065 links. The bound on the false-merge rate is 0.44% at 13,019 records, above the 0.26% reported for test, and 0.11–0.14% at the larger sizes.
-- **Recall stays within two percentage points,** between 47.5% and 49.2%. u is measured on each scored file, so an agreement on a field whose values grow with the file, such as the address or the CIF ID, earns the credit it has at that size. On the labelled splits, which are no bigger than train, this choice costs true pairs: 700 on cross-validated train and 92 on val (adopted as "chosen", [chapter 1](01-entity-resolution-and-our-task.md#a-rule-for-every-choice)).
+- **False pairs appear.** A bigger file holds more pairs of different entities that look alike. Taken at 6 points, the pairs join 2 false pairs at 13,019 records, through 1 false link, 5 at 52,115, through 4, and 6 at 77,926, through 5. Before #274 (λ from the file, four EM sessions) they joined 2, 2 and 6, and each was a model link between 6.8 and 12.0 points (the threshold is 6), between two people who share an address or a phone, most of them a family name too. The model expects at least as many: the sum of 1 − match probability over its links, which needs no labels, is 1.61 at 13,019 records, 2.33 at 25,947, 4.82 at 52,115 and 8.07 at 77,926; at a million, where personas repeat as clones, 54.54 of 44,065 links. The bound on the false-merge rate is 0.44% at 13,019 records, above the 0.26% reported for test, and 0.11–0.14% at the larger sizes.
+- **Recall stays within two percentage points,** between 47.7% and 49.5%. u is measured on each scored file, so an agreement on a field whose values grow with the file, such as the address or the CIF ID, earns the credit it has at that size. On the labelled splits, which are no bigger than train, this choice costs true pairs: 700 on cross-validated train and 92 on val (adopted as "chosen", [chapter 1](01-entity-resolution-and-our-task.md#a-rule-for-every-choice)).
 
 **In short:** two sorts of step grow with the square of the file: generators whose keys come from a fixed pool (the phone digits, the address), and all-against-all similarity. Compound generators, no TF-IDF and a narrower F2 join keep both in check. A sorted window reaches fewer pairs as the file grows, so five more generators make sure no potential match depends on one, and the method uses no window at all. A million records take 30.9 seconds, with peak memory 6.69 GB under an 8 GB limit, on DuckDB tables that spill to disk past it.
 

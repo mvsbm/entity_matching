@@ -6,7 +6,7 @@
 - deploy.sql: deploy/deploy.py --sql, with nayose/mapping.sql reading the table TABLE of the
   dataset (synthetic_records), not the table input;
 - synthetic_first.parquet: a generated population's records, for a build, every column the mapping reads among them
-  (a column the generator doesn't fill is empty), as text;
+  (a column the generator doesn't fill is empty), as text, or as a list of text for [input] lists;
 - synthetic_batch.parquet: the 5% held back from it, for an update.
 With --sql-only, deploy.sql alone: what data/console/'s must equal (tests/test_deploy.py).
 """
@@ -56,11 +56,22 @@ def main(argv: list[str] | None = None) -> int:
     records = generate(population, *load_reference(ROOT / "data" / "reference")).df
     records = records.reindex(columns=nayose.config()["input"]["columns"]).astype("string")
     later = records["CONT_ID"].map(lambda x: int(hashlib.md5(x.encode()).hexdigest(), 16) % 100 < 5)
-    records[~later].to_parquet(a.out / "synthetic_first.parquet", index=False)
-    records[later].to_parquet(a.out / "synthetic_batch.parquet", index=False)
+    write(records[~later], a.out / "synthetic_first.parquet")
+    write(records[later], a.out / "synthetic_batch.parquet")
     print(f"wrote {a.out}: deploy.sql, synthetic_first.parquet ({(~later).sum():,} records), "
           f"synthetic_batch.parquet ({later.sum():,})")
     return 0
+
+
+def write(records, path: Path) -> None:
+    """Write records as Parquet: a column of [input] lists as a list of text (the generator fills none), any other as
+    text, so that BigQuery makes the table the mapping reads."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    lists = set(nayose.config()["input"]["lists"])
+    plain = pa.Table.from_pandas(records.drop(columns=list(lists)), preserve_index=False)
+    columns = [pa.nulls(len(records), pa.list_(pa.string())) if c in lists else plain[c] for c in records.columns]
+    pq.write_table(pa.table(columns, names=list(records.columns)), path)
 
 
 if __name__ == "__main__":

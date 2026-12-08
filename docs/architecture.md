@@ -201,7 +201,7 @@ all of the run's.
 
 1. The rules, in order, give the certain pairs (`rule_pairs`, in `batch_pairs`). A rule ignores a key value held by `oversized` records
    or more.
-2. The 23 generators' keys list the pairs worth comparing (`every_key`). Some match a value exactly, some a value with
+2. The 24 generators' keys list the pairs worth comparing (`every_key`). Some match a value exactly, some a value with
    one character deleted, and some a name's reading.
 3. The model's bits (`level_bits`), and an exact upper bound on each pair's points from its equalities and lengths
    alone (`bound_of`). The costly fuzzy comparisons run only on the pairs that could reach `keep_from`.

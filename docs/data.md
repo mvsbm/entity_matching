@@ -18,23 +18,23 @@ Records as Parquet. Locally, a file, a folder of them or a quoted glob, joined b
 
 ## The mapping: columns to fields
 
-`nayose/mapping.sql` turns the input's columns into the fields the method reads. The repository's maps the generated data. Each deployment has its own, in the same form, kept out of the repository: in prod the secret `nayose-mapping`, locally the file `NAYOSE_MAPPING` names. It makes two temporary tables: `input_rows`, every distinct row as given with its ID, and `mapped`, one row a record. Each of its statements is a query or a `CREATE TEMP TABLE`, one to a line ending in `;`; each table it makes has a name the method doesn't use, case aside; and its comments start with `--`, as in the method's files (a `/* */` comment with a line ending in `;` is refused: nayose would end the statement there). Any other statement is refused before anything runs, by the deploy and by a job: a write to any other table, a temporary table named like one of the method's, or a function of its own. A build makes every table it writes again; a temporary table hides the run's table of its name; and a function of its own would replace one of the method's on BigQuery but not on DuckDB. Each column is read through `read_value(column, numeric, @nulls)`; a column that isn't text is cast first. A list column (an array, not text that looks like one) gives its first filled item as `ARRAY(SELECT x FROM UNNEST(column) AS x WHERE x IS NOT NULL)[SAFE_OFFSET(0)]`, or on DuckDB alone `list_filter(column, x -> x IS NOT NULL)[SAFE_OFFSET(0)]`. A bare `[1]` is refused: BigQuery reads it as `OFFSET(1)`, the second item, and sqlglot carries that to DuckDB, so a list of one item reads as missing. A field with several sources takes the first whose columns are all filled (`A || B` is missing when either part is).
+`nayose/mapping.sql` turns the input's columns into the fields the method reads. The repository's reads two inputs: the real file, a wide table whose related tables' columns are lists, and the generated data, whose plain columns `design/generate.py` writes. Each column a file lacks is read as missing, so the same mapping reads either. A deployment may keep its own, in the same form: in prod the secret `nayose-mapping`, locally the file `NAYOSE_MAPPING` names. It makes two temporary tables: `input_rows`, every distinct row as given with its ID (rows identical in every column, as JSON, are one), and `mapped`, one row a record. Each of its statements is a query or a `CREATE TEMP TABLE`, one to a line ending in `;`; each table it makes has a name the method doesn't use, case aside; and its comments start with `--`, as in the method's files (a `/* */` comment with a line ending in `;` is refused: nayose would end the statement there). Any other statement is refused before anything runs, by the deploy and by a job: a write to any other table, a temporary table named like one of the method's, or a function of its own. A build makes every table it writes again; a temporary table hides the run's table of its name; and a function of its own would replace one of the method's on BigQuery but not on DuckDB. Each column is read through `read_value(column, numeric, @nulls)`; a column that isn't text is cast first. A list column (an array, not text that looks like one; `config.toml` `[input] lists`) gives its first item that isn't NULL as `ARRAY(SELECT CAST(x AS STRING) FROM UNNEST(column) AS x WITH OFFSET AS i WHERE x IS NOT NULL ORDER BY i)[SAFE_OFFSET(0)]`, in a step before `read_value` (`firsts`): on DuckDB `read_value` is a macro, which would run the subquery once for each place it reads its argument. A list column a file lacks is an empty list, and a value given plain (as a lookup types one) a list of that one item. A bare `[1]` is refused: BigQuery reads it as `OFFSET(1)`, the second item, and sqlglot carries that to DuckDB, so a list of one item reads as missing. A field with several sources takes the first whose columns are all filled (`A || B` is missing when either part is).
 
-| Field | The generated data's columns | Read by |
+| Field | The real file's columns (lists: their first item), then the generated data's | Read by |
 |---|---|---|
-| `full_name` | FULL_NAME_KANA | rules, the prior |
-| `person_name` | FULL_NAME_KANA, else O_PERSON_NAME_KANA, else LAST_NAME_KANA and GIVEN_NAME_KANA joined | the name comparison, rules, generators |
+| `full_name` | FULL_NAME_KANA | rules |
+| `person_name` | FULL_NAME_KANA, else O_PERSON_NAME_KANA, else LAST_NAME_KANA and GIVEN_NAME_KANA joined, else NYS_CNV_P_NAME_KANA (a person's) | the name comparison, rules, generators, the prior, the fit's sample |
 | `given_name` | GIVEN_NAME_KANA | the name comparison, rules, generators, the household label |
-| `company_name` | NYS_CNV_P_NAME_KANA | the company comparison, rules, generators |
-| `any_name` | person_name's columns, else NYS_CNV_P_NAME_KANA | the name-initial generators |
-| `address` | STD_ADDRESS, else ORIGINAL_ADDRESS | the address comparison, rules, generators |
-| `address_code` | SOURCE_ADDR_CD | the address comparison, rules, generators |
-| `postal_code` | POST_CD, else POST_CD_KANA | the address comparison, rules, generators, the fit's sample |
-| `prefecture` | ADDRESS_ONE | generators |
-| `town_code`, `city` | ADDR_CD, ADDRESS_TWO | report.txt only |
-| `phone` | PHONE_NUM_4 | the phone comparison, rules, generators |
-| `customer_id` | CIF_ID | the cif comparison, rules, generators |
-| `birth_date` | BIRTH_DATE | the birth comparison, generators, the household label |
+| `company_name` | NYS_CNV_O_NAME_KANA (an organization's), else ORG_NAME_KANA | the company comparison, rules, generators |
+| `any_name` | person_name's columns, else company_name's | the name-initial generators |
+| `address` | STD_ADDRESS_ADDRESS, else ORIGINAL_ADDRESS_ADDRESS, else STD_ADDRESS, else ORIGINAL_ADDRESS | the address comparison, rules, generators |
+| `address_code` | SOURCE_ADDR_CD_ADDRESS, else SOURCE_ADDR_CD | the address comparison, rules, generators |
+| `postal_code` | POST_CD_ADDRESS, else POST_CD_KANA_ADDRESS, else POST_CD, else POST_CD_KANA | the address comparison, rules, generators, the fit's sample |
+| `prefecture` | ADDRESS_ONE_ADDRESS, else ADDRESS_ONE | generators |
+| `town_code`, `city` | ADDR_CD_ADDRESS, ADDRESS_TWO_ADDRESS, else ADDR_CD, ADDRESS_TWO | report.txt only |
+| `phone` | PHONE_NUM_PHONE (the whole number), else PHONE_NUM_4 (its last four digits) | the phone comparison, rules, generators, the prior |
+| `customer_id` | CIF_ID_IDENTIFIER, else CIF_ID | the cif comparison, rules, generators |
+| `birth_date` | BIRTH_DT, else BIRTH_DATE | the birth comparison, generators, the household label, the prior |
 
 **One name, one field.** PERSON_ORG_CODE (person or company) is in the file but nayose reads nothing of it: every record is matched alike. A name held by a person field and by `company_name` (as when one column is mapped to both) is kept once: in `company_name` if it holds a written legal form, else in the person fields.
 
