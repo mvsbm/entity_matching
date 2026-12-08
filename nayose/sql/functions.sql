@@ -132,8 +132,8 @@ CREATE OR REPLACE TEMP FUNCTION jaro_winkler_of(a STRING, b STRING, one_byte_a S
      cl_jaro_winkler_cut(a, b, threshold))
 );
 
--- The next eight functions bound a Jaro–Winkler score from above: if a bound is below a threshold, so is the score.
--- winkler's and jaro_most's parameters are ANY TYPE, as read_value's steps' are, because their arguments nest.
+-- The next five functions bound a Jaro–Winkler score from above: if a bound is below a threshold, so is the score.
+-- winkler's parameters are ANY TYPE, as read_value's steps' are, because its arguments nest.
 -- common_start returns the number of leading characters that two strings share, up to 4.
 CREATE OR REPLACE TEMP FUNCTION common_start(a STRING, b STRING) AS (
   IF(LEFT(a, 1) = LEFT(b, 1),
