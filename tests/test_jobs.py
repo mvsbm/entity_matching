@@ -40,6 +40,13 @@ def test_a_run_is_built_updated_matched_decided_and_looked_up_in_its_folder(tmp_
     table.head(3).assign(decision="match")[["id_l", "id_r", "decision"]].to_parquet(tmp_path / "decided.parquet", index=False)
     code, said = job("decide", tmp_path / "decided.parquet", "--out", run)
     assert code == 0 and said["decisions"] == 3 and said["entities"] < len(g.df)
+    code, said = job("match", "--out", run, "--threshold", 6)  # again: no pair decided, nor any pair now one entity
+    again, decided = pd.read_parquet(said["into"]), set(zip(table["id_l"].head(3), table["id_r"].head(3)))
+    gold = DuckDB(run / "run.duckdb")
+    entity = dict(gold.rows("SELECT id, entity FROM gold"))
+    gold.close()
+    assert code == 0 and 0 < len(again) < len(table) and not decided & set(zip(again["id_l"], again["id_r"]))
+    assert all(entity[left] != entity[right] for left, right in zip(again["id_l"], again["id_r"]))
     older = DuckDB(run / "run.duckdb")  # as a run built before decisions named their round holds them: as batch
     older.con.execute("ALTER TABLE decisions RENAME COLUMN round TO batch")
     older.close()

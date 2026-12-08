@@ -16,6 +16,21 @@ Each population's test split, with λ and m fitted on its train split without la
 | prior_recall halved (λ ×2) | 0.096 | 0.4975 | 0.477–0.518 | 0 | 0.26% | 47 | 1150 | 0.94 | 0 |
 | prior_recall ×1.5 (λ ×⅔) | 0.096 | 0.4771 | 0.457–0.497 | 0 | 0.27% | 27 | 1091 | 1.17 | 0 |
 
+## Quality: by threshold
+
+The first scenario's test split, as a match run at each threshold lists its pairs (every scored pair at it or above), decided by reviewers who take each true pair it lists and no other. `pairs` is what they review: `true` pairs, `household` pairs (two people of one household) and `false` ones. `recall` is what their decisions give, by transitive closure. The last row takes every true pair the keys or the rules found, whatever its points: what the scores lose below `keep_from` (0 points), where the run keeps no pair, and the most any threshold can reach; the rest of the true pairs no key or rule finds.
+
+| listed | pairs | true | household | false | recall |
+| --- | --- | --- | --- | --- | --- |
+| 0 points | 1453 | 1313 | 125 | 15 | 0.582 |
+| 2 points | 1367 | 1263 | 98 | 6 | 0.5612 |
+| 4 points | 1168 | 1135 | 32 | 1 | 0.5042 |
+| 6 points | 1127 | 1095 | 31 | 1 | 0.4877 |
+| 8 points | 1082 | 1064 | 18 | 0 | 0.472 |
+| 10 points | 672 | 657 | 15 | 0 | 0.285 |
+| 12 points | 350 | 341 | 9 | 0 | 0.1457 |
+| every pair the keys or rules found | 2717 | 1882 | 208 | 627 | 0.8161 |
+
 ## Person or company: end to end
 
 Populations with one name column for every kind (`design.generate.kind_problems`): real company names from the registry, held out of the name model's training and written as banks write them; companies with records under their representative's name, the representative a person of the file (half at that person's address and phone); sole traders named like a shop; company dates; and a flag good, medium or poor. Each resolved three ways: names routed by the truth (the flag replaced by it, taken as it is); by the flag alone; by the kind step (a written legal form, or a name the model is sure of, never a person's against a company flag; else the flag). `person_company_entities` hold a true person and a true company; `sure_*` is the share of true companies called 2 and of true persons called 1; `wrong_*` the records called 2 that are persons and called 1 that are companies.

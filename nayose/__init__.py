@@ -8,7 +8,7 @@ The jobs:
     build(engine, files)            make a run from its first batch: records, fit, score, decide
     update(engine, files)           add a batch: its records, its pairs scored with the build's model, decide
     decide(engine, files)           store people's decisions and make the entities from them (decide.sql)
-    match(engine, threshold)        list the pairs at a threshold for people, less those they said differ (match.sql)
+    match(engine, threshold)        list the pairs at a threshold for people, less those decided or joined (match.sql)
     lookup(engine, record|values)   find the entities a record would join, as an update of it alone, writing nothing
 
 The stages the jobs run:

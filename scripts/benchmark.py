@@ -83,11 +83,36 @@ def accepted(engine: DuckDB) -> tuple[pd.Series, pd.Series, pd.DataFrame]:
     model = scored[scored["generators"].notna() & scored["named"] & (scored["points"] >= LINE)]
     rules = scored.loc[scored["rule"].notna(), ["id_l", "id_r"]]
     ids = engine.frame("SELECT id FROM records ORDER BY id")["id"]
+    return closure(pd.concat([rules, model[["id_l", "id_r"]]], ignore_index=True), ids), closure(rules, ids), model
 
-    def closure(edges: pd.DataFrame) -> pd.Series:  # each record's entity, these pairs taken
-        joined = {x["id"]: x["entity"] for x in json.loads(entities.of(json.dumps({"pairs": [dict(l=a, r=b) for a, b in edges.itertuples(index=False)]})))}
-        return pd.Series([joined.get(x, x) for x in ids], index=ids.to_numpy())
-    return closure(pd.concat([rules, model[["id_l", "id_r"]]], ignore_index=True)), closure(rules), model
+
+def closure(edges: pd.DataFrame, ids: pd.Series) -> pd.Series:
+    """Each record of `ids` with its entity, the pairs `edges` (id_l, id_r) taken, by transitive closure (nayose.entities)."""
+    joined = {x["id"]: x["entity"] for x in json.loads(entities.of(json.dumps({"pairs": [dict(l=a, r=b) for a, b in edges[["id_l", "id_r"]].itertuples(index=False)]})))}
+    return pd.Series([joined.get(x, x) for x in ids], index=ids.to_numpy())
+
+
+THRESHOLDS = (0, 2, 4, 6, 8, 10, 12)  # points: match runs from keep_from up
+
+
+def by_threshold(engine: DuckDB, truth: pd.DataFrame) -> pd.DataFrame:
+    """Each threshold's match run (every scored pair at it or above, as match.sql lists them), decided by reviewers who
+    take each true pair it lists and no other: the pairs they review, true, of two people of one household, or false, and
+    the recall their decisions give, by transitive closure. The last row takes every true pair the keys or the rules
+    found, whatever its points: what the scores lose below keep_from, and the most any threshold can reach."""
+    true_entity, household = labelled(truth.reset_index(), DATA)
+    ids = engine.frame("SELECT id FROM records ORDER BY id")["id"]
+    e, h = true_entity.reindex(ids.to_numpy()), household.reindex(ids.to_numpy()) if household is not None else None
+    scored = engine.frame("SELECT id_l, id_r, points, rule FROM scored")
+    found = pd.concat([engine.frame("SELECT l AS id_l, r AS id_r FROM cands"), scored.loc[scored["rule"].notna(), ["id_l", "id_r"]]]).drop_duplicates()
+    listed = {f"{t:g} points": scored[scored["points"] >= t] for t in THRESHOLDS} | {"every pair the keys or rules found": found}
+    rows = []
+    for name, pairs in listed.items():
+        same = pairs["id_l"].map(true_entity).to_numpy() == pairs["id_r"].map(true_entity).to_numpy()
+        false = false_pairs(pairs["id_l"], pairs["id_r"], true_entity, household)
+        rows.append(dict(listed=name, pairs=len(pairs), true=int(same.sum()), household=int((~same & ~false).sum()), false=int(false.sum()),
+                         recall=round(entity_metrics(closure(pairs[same], ids), e, h)["recall"], 4)))
+    return pd.DataFrame(rows)
 
 
 def links(model: pd.DataFrame) -> dict:
@@ -132,10 +157,15 @@ def scenarios() -> pd.DataFrame:
             nayose.build(train, [d / "train.parquet"])  # the model fitted on train, as a run fits it
             nayose.build(test, [d / "test.parquet"], model=train.value("SELECT fitted FROM fit"))
             rows.append(dict(scenario=name, **quality(test, truth)))
+            if len(rows) == 1:  # the first scenario's, by threshold
+                thresholds = by_threshold(test, truth)
+                print(thresholds, flush=True)
             train.close()
             test.close()
         print(rows[-1], flush=True)
-    return pd.DataFrame(rows)
+    out = pd.DataFrame(rows)
+    out.attrs["by_threshold"] = thresholds
+    return out
 
 
 FLAGS = {"good (1% wrong at random, 20% on representatives)": KindProblems(flag_wrong=0.01, flag_wrong_representative=0.2, sole_flagged_company=0.1),
@@ -244,6 +274,14 @@ def main() -> None:
               "records in one of the run's entities that are two true entities; `false_links` are the model's links between two true entities, and "
               "`expected_false` the false links the model expects among its own (the sum of 1 − match probability), known "
               "without labels.", "", markdown(robust), "",
+              "## Quality: by threshold", "",
+              "The first scenario's test split, as a match run at each threshold lists its pairs (every scored pair at it or above), "
+              "decided by reviewers who take each true pair it lists and no other. `pairs` is what they review: `true` pairs, "
+              "`household` pairs (two people of one household) and `false` ones. `recall` is what their decisions give, by "
+              "transitive closure. The last row takes every true pair the keys or the rules found, whatever its points: what the "
+              f"scores lose below `keep_from` ({float(c['score']['keep_from']):g} points), where the run keeps no pair, and the "
+              "most any threshold can reach; the rest of the true pairs no key or rule finds.", "",
+              markdown(robust.attrs["by_threshold"]), "",
               "## Person or company: end to end", "",
               "Populations with one name column for every kind (`design.generate.kind_problems`): real company names from the registry, "
               "held out of the name model's training and written as banks write them; companies with records under their representative's name, the representative a person of "
