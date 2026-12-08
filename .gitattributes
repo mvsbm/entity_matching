@@ -2,3 +2,5 @@
 # byte for byte to what the code writes
 * text=auto eol=lf
 data/console/** linguist-generated
+# but deploy.sql's diff is shown: it is what a pull request changes on BigQuery, the part reviewers read
+data/console/deploy.sql -linguist-generated

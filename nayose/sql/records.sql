@@ -101,8 +101,10 @@ SELECT
   NULLIF(city, '') AS city,
   NULLIF(REGEXP_REPLACE(nfkc(phone), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS phone,
   NULLIF(REGEXP_REPLACE(nfkc(customer_id), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS customer_id,
-  NULLIF(REGEXP_REPLACE(padded(nfkc(birth_date)), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '')
-    AS birth_date,
+  -- padded: twice, as one pass leaves a part whose separator before it the last match took
+  NULLIF(REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(nfkc(birth_date), r'([^0-9])([0-9])([^0-9]|$)', r'\10\2\3'),
+                                       r'([^0-9])([0-9])([^0-9]|$)', r'\10\2\3'),
+                        r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS birth_date,
   NULLIF(kind_flag, '') AS kind_flag,
   any_name AS kind_name  -- Section 3 looks for a legal form in this name as written.
 FROM admitted;
@@ -312,10 +314,9 @@ WHERE k.field IS NULL;
 --    written, and so is every run's record that holds a placeholder this batch found. That record is made again with
 --    the placeholder read as missing, and so are its copies.
 --    These are the steps section 2 doesn't list:
---    address applies NFKC, writes 丁目, 番 or 番地 after a number as a dash, and drops 号 after a number
---    (numbers_dashed, functions.sql). It then keeps the address up to the first space after the street number
---    (up_to_street_number), which drops the building and room. Last, it removes every space and cuts the address's
---    own prefecture off its start. So 東京都千代田区丸の内1丁目2番3号
+--    address applies NFKC, writes 丁目, 番 or 番地 after a number as a dash, and drops 号 after a number. It then
+--    keeps the address up to the first space after the street number, which drops the building and room. Last, it
+--    removes every space and cuts the address's own prefecture off its start. So 東京都千代田区丸の内1丁目2番3号
 --    ABCビル5F becomes 千代田区丸の内1-2-3.
 --    first3 and last3 keep a value's first or last three characters, and initial keeps its first character.
 --    long_vowel writes a long vowel one way, so サトウ, サトオ and サトー read alike (kana_fold has made ー into ウ).
@@ -392,8 +393,9 @@ copies AS (
     NULLIF(TRANSLATE(person_name, @kana_fold_from, @kana_fold_to), '') AS person_name__kana_fold,
     NULLIF(TRANSLATE(REGEXP_REPLACE(nfkc(company_name), @legal_regex, ''), @kana_fold_from, @kana_fold_to), '')
       AS company_name__nfkc_strip_legal_form_kana_fold,
-    NULLIF(REGEXP_REPLACE(REPLACE(up_to_street_number(trimmed(numbers_dashed(nfkc(address)))), ' ', ''),
-                          @prefecture_regex, ''), '') AS address__address,
+    NULLIF(REGEXP_REPLACE(REPLACE(REGEXP_REPLACE(trimmed(
+      REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(nfkc(address), r'(\d+)丁目', r'\1-'), r'(\d+)番地?', r'\1-'), r'(\d+)号', r'\1')),
+      r'^(.*?[0-9][^ ]*) .*$', r'\1'), ' ', ''), @prefecture_regex, ''), '') AS address__address,
     NULLIF(SUBSTR(postal_code, 1, 3), '') AS postal_code__first3,
     NULLIF(SUBSTR(any_name, 1, 1), '') AS any_name__initial,
     NULLIF(TRANSLATE(given_name, @kana_fold_from, @kana_fold_to), '') AS given_name__kana_fold

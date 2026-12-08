@@ -58,7 +58,7 @@ another fingerprint, so a run built with one is built again (step 4) after insta
    `term:STRING,coef:FLOAT64`. Under *Advanced options*: *Write preference* *Overwrite table*, and *Header rows to
    skip* `1`. Click *Create table*.
 3. **Install.** Click *+* (a new query), paste all of `deploy.sql`, and click *Run*. It takes about a minute. Then
-   the dataset holds nayose's functions and four procedures: `build`, `update`, `decide` and `match`.
+   the dataset holds nayose's functions and three procedures: `build`, `decide` and `match`.
 
 Each time your technical contact sends new files, run steps 2 and 3 again with them, one right after the other and no
 job between them, then step 4: a run built before can't be updated by the new version.
@@ -72,7 +72,7 @@ stops two, and two at once can lose people's decisions.
 4. **Build** (the first time, or to start again from all your records). In a new query:
 
    ```sql
-   CALL `YOUR_PROJECT.nayose`.build();
+   CALL `YOUR_PROJECT.nayose`.build(TRUE);
    SELECT * FROM report_counts;
    ```
 
@@ -111,11 +111,12 @@ stops two, and two at once can lose people's decisions.
 9. **New records later.** Replace the contents of `nayose_batch` with only the new records, then:
 
    ```sql
-   CALL `YOUR_PROJECT.nayose`.update();
+   CALL `YOUR_PROJECT.nayose`.build(FALSE);
    SELECT * FROM report_counts;
    ```
 
-   and review again from step 6.
+   `build(FALSE)` is the update: it adds the batch to the run and scores it with the model the build learned.
+   Then review again from step 6.
 
 ## When something goes wrong
 
@@ -144,8 +145,8 @@ that runs a `CALL`, open *More* → *Query settings* → *Advanced options*, and
 
   | Job | the first test (13,019 records) | a million records |
   |---|---|---|
-  | `build()` | about 1 GB | about 11 GB |
-  | `update()` | under 1 GB | about 3.3 GB |
+  | `build(TRUE)` | about 1 GB | about 11 GB |
+  | `build(FALSE)` | under 1 GB | about 3.3 GB |
   | `match(8.0)` | about 0.04 GB | about 0.2 GB |
 
 - **For the first test**, 10 GB (`10737418240`) for every job: ten times a build.
