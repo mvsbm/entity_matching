@@ -39,8 +39,9 @@ You need the roles *BigQuery User* on the project and *BigQuery Data Editor* on 
       the PC's model and makes the entities;
    4. shows the run's counts, and the model it scored with: `the PC model, from given_model`, with `fit_records`
       125,000, the PC's sample;
-   5. lists the pairs from 8 points up for people to review, best first, both records side by side (their CIF IDs in
-      `customer_id_l` and `customer_id_r`). *Save results* → *Google Sheets* keeps them.
+   5. lists every pair the run kept, from −7 points up (config.toml's `keep_from`), best first, both records side
+      by side (their CIF IDs in `customer_id_l` and `customer_id_r`). They stay in the table `matched` of
+      `nayose_poc`. To list fewer, raise the number in `match(-7.0)`: it lists the pairs from that many points up.
 
    Each statement's result is under *Results*: click *View results* on it. It bills about 1.5 GB for 100,000
    records, plus its read of the columns it names of the whole external tables. To take more records, raise the
@@ -97,10 +98,10 @@ open *More* → *Query settings* → *Advanced options*, and set *Maximum bytes 
 - **The cap is one budget for the whole tab's run.** A `CALL` runs a few hundred statements, and the cap counts them
   all together: the statement that would pass it is refused, unbilled, and the run stops there. What ran before it is
   billed and stays. So set the cap well above what the job needs: as a guard against surprises, not as a tight fit.
-- **What the jobs bill:** a build of 100,000 prod-shaped records about 1.5 GB, given the PC's model or not (most of
-  the model's cost there is measuring its u on these records, which a build given the model still does); as measured
-  before #274, a build of a million records about 11 GB, an update of a million about 3.3 GB, `match(8.0)` about
-  0.2 GB.
+- **What the jobs bill:** for 100,000 prod-shaped records, a build about 1.4 GB, given the PC's model or not (most of
+  the model's cost there is measuring its u on these records, which a build given the model still does), and
+  `match(-7.0)` about 0.05 GB; as measured before #274, a build of a million records about 11 GB and an update of a
+  million about 3.3 GB.
 - **A first cap:** ten times what the job bills, 15 GB (`16106127360`) for `smoke_run.sql` without its read of the
   external tables. After a job, its *Job information* shows *Bytes billed*; from then on, cap it at about twice that.
 - **For the whole project**, an administrator can set BigQuery's *Query usage per day* quota (*IAM & Admin* →

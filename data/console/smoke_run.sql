@@ -105,7 +105,8 @@ SELECT records, fit_records,
           'the PC model, from given_model', 'learned here') AS model
 FROM `YOUR_PROJECT.nayose_poc`.fit;
 
--- 6. The pairs for people to review, from 8 points up, best first: both records' values side by side, their CIF IDs
---    (customer_id_l, customer_id_r) among them. Save results, Google Sheets, to review them.
-CALL `YOUR_PROJECT.nayose_poc`.match(8.0);
+-- 6. Every pair the run kept, from -7 points up (config.toml's keep_from), best first: both records' values side by
+--    side, their CIF IDs (customer_id_l, customer_id_r) among them. They stay in the table matched. To list fewer,
+--    give match a higher number: it lists the pairs from that many points up.
+CALL `YOUR_PROJECT.nayose_poc`.match(-7.0);
 SELECT * FROM `YOUR_PROJECT.nayose_poc`.matched ORDER BY points DESC, id_l, id_r;
