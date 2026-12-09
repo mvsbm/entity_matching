@@ -404,7 +404,11 @@ once done. A run is therefore never half written, and a job that fails leaves th
 (match, lookup) never waits and writes nothing back: match works on a copy of the run, a lookup on the run itself, read-only (on a copy on Windows, where an open file can't be replaced). `build --overwrite`
 replaces the run and keeps people's decisions. An update with nothing new changes nothing and says `added: 0`.
 
-Each job prints one JSON object on stdout, and one JSON line on stderr as each stage ends. The exit code is 0 on
+Each job prints one JSON object on stdout, and one JSON line on stderr as each stage ends. In a terminal, a build and
+an update also keep a progress line on stderr (`__main__.Progress`): the share done, the time so far and the time
+left, and the statement running. Each statement weighs the seconds it took the last time the job ran in the folder
+(`timings.json`), else a profile of a 1.27M-record build; the time left is the weight left at the job's own pace, and
+DuckDB's own progress of a running statement, where it gives one. The exit code is 0 on
 success. It is 2 for a mistake people fix, where the JSON says what is wrong and how to fix it, including a refusal
 raised by the SQL. It is 75 when another job is writing the run, so try again later. `--compute memory_limit=8GB
 threads=4` sets DuckDB's limits for one build or update.

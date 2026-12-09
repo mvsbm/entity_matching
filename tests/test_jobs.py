@@ -36,6 +36,8 @@ def test_a_run_is_built_updated_matched_decided_and_looked_up_in_its_folder(tmp_
     told = (run / "report.txt").read_text(encoding="utf-8")
     assert code == 0 and said["added"] == len(g.df) - half and "· update of " in told
     assert "fit" not in said["steps"] and "build again" in told  # the build's model, and the run has grown past it
+    timings = json.loads((run / "timings.json").read_text(encoding="utf-8"))  # each job's seconds: its next progress line's
+    assert "fit.sql: learned" in timings["build"] and "report" in timings["update"] and "fit.sql: learned" not in timings["update"]
     assert job("update", tmp_path / "batch.parquet", "--out", run)[1]["added"] == 0  # given twice: nothing new, nothing written
     code, said = job("match", "--out", run, "--threshold", 6)
     table = pd.read_parquet(said["into"])
@@ -73,6 +75,16 @@ def test_a_run_is_built_updated_matched_decided_and_looked_up_in_its_folder(tmp_
     g.df.head(30).to_parquet(tmp_path / "few.parquet", index=False)
     code, said = job("build", tmp_path / "few.parquet", "--out", tmp_path / "few")
     assert code == 2 and "than chance gives" in said["error"] and not (tmp_path / "few" / "run.duckdb").exists()  # a fit refused: no run made
+
+
+def test_the_progress_line_s_time_left_is_the_weight_left_at_the_job_s_own_pace():
+    from nayose.__main__ import clock, estimate
+    weights = {"a": 1.0, "b": 3.0}  # each statement's seconds the last time: this time a took 2, the machine half as fast
+    assert estimate(weights, set(), "a", 0.5, 0.5, -1) == (0.0, None, False)  # nothing done yet: no pace
+    assert estimate(weights, {"a"}, "b", 1.0, 3.0, -1) == pytest.approx((0.375, 5.0, False))  # b: 6 s at that pace
+    assert estimate(weights, {"a"}, "b", 3.0, 5.0, 50.0) == pytest.approx((0.625, 3.0, False))  # DuckDB: half, as long again
+    assert estimate(weights, {"a"}, "b", 10.0, 12.0, -1) == pytest.approx((0.9625, 0.0, True))  # b 4 s past its 6: said
+    assert estimate(weights, {"a", "b"}, None, 0.0, 8.0, -1) == (1.0, 0.0, False) and clock(3725) == "1:02:05"
 
 
 def test_a_second_writer_is_told_to_try_again_later(tmp_path, population):
