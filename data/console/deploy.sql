@@ -1905,13 +1905,14 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '9838938ff9431d15994c9a1e941f90e68b52ae8c27d033c4e3240a00db6f9a5d', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'cccf06e4f4b3ae557c91e0ec66b6da5a6f8be1aef2c1291feab368670134c828', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 -- This file maps the input's columns to the fields that records.sql reads. It reads two inputs, each column a file
 -- lacks read as missing:
 -- - the real file: a wide table whose related tables' columns are lists (STD_ADDRESS_ADDRESS, PHONE_NUM_PHONE,
---   CIF_ID_IDENTIFIER, …), with a person's name in NYS_CNV_P_NAME_KANA and an organization's in NYS_CNV_O_NAME_KANA or
---   ORG_NAME_KANA, its phone the whole number and its birth date BIRTH_DT;
+--   CIF_ID_IDENTIFIER, …), whose name columns hold a person's name or an organization's alike (NYS_CNV_P_NAME_KANA
+--   among them), with an organization's also in NYS_CNV_O_NAME_KANA or ORG_NAME_KANA, its phones whole numbers and
+--   its birth date BIRTH_DT;
 -- - the generated data, whose plain columns design/generate.py writes (STD_ADDRESS, PHONE_NUM_4, CIF_ID, …).
 -- A field takes the real file's columns first. A deployment may keep its own mapping, in the same form, in Secret
 -- Manager.
@@ -1930,7 +1931,9 @@ END IF;
 -- config.toml's [input] columns lists every column read here, and its id the column a record's ID is read from, as
 -- `YOUR_PROJECT.nayose`.read_value(<id>, TRUE, v_nulls): records.sql reads it so to find the rows it sets aside.
 
--- firsts takes each list's first item, in a step of its own: read_value reads its argument in several places.
+-- firsts takes each list's first item, in a step of its own: read_value reads its argument in several places. It
+-- also takes PHONE_NUM_PHONE's last (other_phone), as a phone list often holds two numbers.
+-- shortcut: a list's middle numbers are not read; take them as well if lists of three numbers are common.
 CREATE OR REPLACE TEMP TABLE mapped AS
 WITH firsts AS (
   SELECT * REPLACE (
@@ -1944,7 +1947,8 @@ WITH firsts AS (
     `YOUR_PROJECT.nayose`.first_item(ADDRESS_TWO_ADDRESS) AS ADDRESS_TWO_ADDRESS,
     `YOUR_PROJECT.nayose`.first_item(PHONE_NUM_PHONE) AS PHONE_NUM_PHONE,
     `YOUR_PROJECT.nayose`.first_item(CIF_ID_IDENTIFIER) AS CIF_ID_IDENTIFIER
-  )
+  ),
+  `YOUR_PROJECT.nayose`.first_item(ARRAY_REVERSE(PHONE_NUM_PHONE)) AS PHONE_NUM_PHONE_LAST
   FROM `YOUR_PROJECT.nayose.synthetic_records`
 ),
 source AS (
@@ -1967,6 +1971,7 @@ source AS (
     `YOUR_PROJECT.nayose`.read_value(ADDR_CD_ADDRESS, TRUE, v_nulls)            AS ADDR_CD_ADDRESS,
     `YOUR_PROJECT.nayose`.read_value(ADDRESS_TWO_ADDRESS, FALSE, v_nulls)        AS ADDRESS_TWO_ADDRESS,
     `YOUR_PROJECT.nayose`.read_value(PHONE_NUM_PHONE, TRUE, v_nulls)            AS PHONE_NUM_PHONE,
+    `YOUR_PROJECT.nayose`.read_value(PHONE_NUM_PHONE_LAST, TRUE, v_nulls)       AS PHONE_NUM_PHONE_LAST,
     `YOUR_PROJECT.nayose`.read_value(CIF_ID_IDENTIFIER, TRUE, v_nulls)          AS CIF_ID_IDENTIFIER,
     `YOUR_PROJECT.nayose`.read_value(BIRTH_DT, TRUE, v_nulls)             AS BIRTH_DT,
     -- the generated data's
@@ -1989,7 +1994,11 @@ SELECT
   FULL_NAME_KANA AS full_name,
   COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA, NYS_CNV_P_NAME_KANA) AS person_name,
   GIVEN_NAME_KANA AS given_name,
-  COALESCE(NYS_CNV_O_NAME_KANA, ORG_NAME_KANA) AS company_name,
+  -- a name only NYS_CNV_P_NAME_KANA holds is the person's or the company's: records.sql keeps it in the company field
+  -- if it holds a written legal form. Where a person's columns are filled, it is their name again, written its own
+  -- way, and is not read as a company's.
+  COALESCE(IF(COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA) IS NULL,
+              NYS_CNV_P_NAME_KANA, NULL), NYS_CNV_O_NAME_KANA, ORG_NAME_KANA) AS company_name,
   COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA, NYS_CNV_P_NAME_KANA,
            NYS_CNV_O_NAME_KANA, ORG_NAME_KANA) AS any_name,
   COALESCE(STD_ADDRESS_ADDRESS, ORIGINAL_ADDRESS_ADDRESS, STD_ADDRESS, ORIGINAL_ADDRESS) AS address,
@@ -1999,6 +2008,7 @@ SELECT
   COALESCE(ADDR_CD_ADDRESS, ADDR_CD) AS town_code,
   COALESCE(ADDRESS_TWO_ADDRESS, ADDRESS_TWO) AS city,
   COALESCE(PHONE_NUM_PHONE, PHONE_NUM_4) AS phone,  -- the whole number (the real file), else its last four digits
+  PHONE_NUM_PHONE_LAST AS other_phone,  -- records.sql keeps it if it isn't phone
   COALESCE(CIF_ID_IDENTIFIER, CIF_ID) AS customer_id,
   COALESCE(BIRTH_DT, BIRTH_DATE) AS birth_date
 FROM source;
@@ -2029,7 +2039,8 @@ FROM source;
 --    the run's first.
 CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.nayose`.records (
   id STRING, given_name STRING, any_name STRING, address STRING, address_code STRING, postal_code STRING,
-  prefecture STRING, town_code STRING, city STRING, phone STRING, customer_id STRING, birth_date STRING,
+  prefecture STRING, town_code STRING, city STRING, phone STRING, other_phone STRING, customer_id STRING,
+  birth_date STRING,
   full_name STRING, person_name STRING,
   company_name STRING, person_name__kana_fold STRING, company_name__nfkc_strip_legal_form_kana_fold STRING,
   address__address STRING, postal_code__first3 STRING, any_name__initial STRING, given_name__kana_fold STRING,
@@ -2113,6 +2124,7 @@ SELECT
   NULLIF(town_code, '') AS town_code,
   NULLIF(city, '') AS city,
   NULLIF(REGEXP_REPLACE(`YOUR_PROJECT.nayose`.nfkc(phone), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS phone,
+  NULLIF(REGEXP_REPLACE(`YOUR_PROJECT.nayose`.nfkc(other_phone), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS other_phone,
   NULLIF(REGEXP_REPLACE(`YOUR_PROJECT.nayose`.nfkc(customer_id), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS customer_id,
   -- padded: twice, as one pass leaves a part whose separator before it the last match took
   NULLIF(REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(`YOUR_PROJECT.nayose`.nfkc(birth_date), r'([^0-9])([0-9])([^0-9]|$)', r'\10\2\3'),
@@ -2164,6 +2176,9 @@ FROM same;
 --    (Its customers only grow, so it holds as many as it did when found.) So a batch given twice changes nothing.
 --    A run placeholder stays one even where a build of the run's records would no longer find it. With v_lookup, no
 --    placeholder is found and no count changes.
+--    other_phone, a phone list's other number, is read as missing if it is a phone placeholder or the record's phone.
+--    shortcut: other_phone isn't counted, so a number held only as records' other number is never a placeholder;
+--    count it with phone if keys come to read it.
 -- known keeps the run's placeholders from before this batch, since placeholders is replaced below.
 CREATE OR REPLACE TEMP TABLE known AS SELECT * FROM `YOUR_PROJECT.nayose`.placeholders;
 
@@ -2242,8 +2257,8 @@ IF v_condition_2 THEN
 -- redone holds the run's records that hold a placeholder this batch found: their fields, without their copies. The
 -- INSERT below makes their copies again, with the batch's.
 CREATE OR REPLACE TEMP TABLE redone AS
-SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, customer_id,
-       birth_date, full_name, person_name,
+SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, other_phone,
+       customer_id, birth_date, full_name, person_name,
        company_name, customer, batch
 FROM `YOUR_PROJECT.nayose`.records
 WHERE person_name IN (SELECT value FROM new_placeholders WHERE field = 'person_name')
@@ -2251,6 +2266,7 @@ WHERE person_name IN (SELECT value FROM new_placeholders WHERE field = 'person_n
    OR address_code IN (SELECT value FROM new_placeholders WHERE field = 'address_code')
    OR address IN (SELECT value FROM new_placeholders WHERE field = 'address')
    OR phone IN (SELECT value FROM new_placeholders WHERE field = 'phone')
+   OR other_phone IN (SELECT value FROM new_placeholders WHERE field = 'phone')
    OR birth_date IN (SELECT value FROM new_placeholders WHERE field = 'birth_date')
    OR customer_id IN (SELECT value FROM new_placeholders WHERE field = 'customer_id');
 END IF;
@@ -2258,8 +2274,8 @@ IF NOT v_condition_2 THEN
 
 -- If the batch found no placeholder, redone is empty, with the same columns, and no record is made again.
 CREATE OR REPLACE TEMP TABLE redone AS
-SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, customer_id,
-       birth_date, full_name, person_name,
+SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, other_phone,
+       customer_id, birth_date, full_name, person_name,
        company_name, customer, batch
 FROM `YOUR_PROJECT.nayose`.records WHERE FALSE;
 END IF;
@@ -2272,13 +2288,13 @@ END IF;
 INSERT INTO `YOUR_PROJECT.nayose`.records
 -- made holds the batch's records and the run's records made again, with their fields but not yet their copies.
 WITH made AS (
-  SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, customer_id,
-         birth_date, full_name, person_name,
+  SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, other_phone,
+         customer_id, birth_date, full_name, person_name,
          company_name, COALESCE('c' || customer_id, 'r' || id) AS customer, (SELECT batch FROM this_batch) AS batch
   FROM sided
   UNION ALL
-  SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, customer_id,
-         birth_date, full_name, person_name,
+  SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, other_phone,
+         customer_id, birth_date, full_name, person_name,
          company_name, customer, batch
   FROM redone
 ),
@@ -2303,6 +2319,8 @@ blanked AS (
     IF(address_code IN (SELECT value FROM `YOUR_PROJECT.nayose`.placeholders WHERE field = 'address_code'), NULL, address_code) AS address_code,
     IF(address IN (SELECT value FROM `YOUR_PROJECT.nayose`.placeholders WHERE field = 'address'), NULL, address) AS address,
     IF(phone IN (SELECT value FROM `YOUR_PROJECT.nayose`.placeholders WHERE field = 'phone'), NULL, phone) AS phone,
+    IF(other_phone IN (SELECT value FROM `YOUR_PROJECT.nayose`.placeholders WHERE field = 'phone') OR other_phone = phone, NULL, other_phone)
+      AS other_phone,
     IF(birth_date IN (SELECT value FROM `YOUR_PROJECT.nayose`.placeholders WHERE field = 'birth_date'), NULL, birth_date) AS birth_date,
     IF(customer_id IN (SELECT value FROM `YOUR_PROJECT.nayose`.placeholders WHERE field = 'customer_id'), NULL, customer_id) AS customer_id)
   FROM marked
@@ -2352,8 +2370,8 @@ lettered AS (
   FROM readings
 )
 SELECT
-  id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, customer_id,
-  birth_date, full_name, person_name, company_name,
+  id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, other_phone,
+  customer_id, birth_date, full_name, person_name, company_name,
   person_name__kana_fold, company_name__nfkc_strip_legal_form_kana_fold, address__address, postal_code__first3,
   any_name__initial, given_name__kana_fold, address__address_first3, person_name__kana_fold_long_vowel,
   person_name__kana_fold_one_byte, company_name__nfkc_strip_legal_form_kana_fold_one_byte,
@@ -3468,14 +3486,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT '9838938ff9431d15994c9a1e941f90e68b52ae8c27d033c4e3240a00db6f9a5d' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT 'cccf06e4f4b3ae557c91e0ec66b6da5a6f8be1aef2c1291feab368670134c828' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '9838938ff9431d15994c9a1e941f90e68b52ae8c27d033c4e3240a00db6f9a5d', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'cccf06e4f4b3ae557c91e0ec66b6da5a6f8be1aef2c1291feab368670134c828', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -3572,7 +3590,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '9838938ff9431d15994c9a1e941f90e68b52ae8c27d033c4e3240a00db6f9a5d', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'cccf06e4f4b3ae557c91e0ec66b6da5a6f8be1aef2c1291feab368670134c828', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

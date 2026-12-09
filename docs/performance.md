@@ -164,14 +164,16 @@ compared, or a rule's pair.
   gated blocks (`oversized` records or more); then the generators that can go together losing no match. On 1M
   generated records, 9 of an earlier version's 22 generators could go together: 19% of `every_key`'s rows and 25%
   of the candidates.
-- **TRIAL KEYS:** the generators `score.sql` lists that `config.toml [score] generators` doesn't use, tried on the run
+- **TRIAL KEYS:** the keys `reporting.py`'s `TRIALS` lists, which no generator makes yet, tried on the run
   before they list a pair: their keys made for every record, and 10,000 records by hash paired with every record
   sharing one in a block of fewer than `oversized` records, scored as score.sql scores. For each: its pairs a record,
   those at `keep_from` or more and the matches among them, how many of each the run didn't keep, and the patterns of
   levels at `keep_from` it would surely list that no key used surely lists (the key plan's). A trial that finds new
   matches at few pairs a record is worth using. The trials are a name with one character dropped, alone or with the
   prefecture; a name's reading with the city or the town code; a phone with one digit dropped; a reading's letters in
-  order (a swapped family and given name); and a given name with the city.
+  order (a swapped family and given name); a given name with the city; and every number of a phone list, its pairs
+  scored with a shared number as phones the same (every_phone: the file's phone lists often hold two numbers, and
+  `phone` is their first).
 - **MISSED:** 10,000 records by hash (`[report] sample_records`), each paired with every record sharing its postal
   code, phone, address code or birth date, scored as score.sql scores. The matches among them the run didn't list:
   those a key holds whose block the gate skipped, and those no key holds, by their levels. On 1M generated records it

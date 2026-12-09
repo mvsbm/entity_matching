@@ -148,10 +148,17 @@ def test_a_build_s_report_shows_what_helps_make_keys_and_the_matches_they_miss_a
     found, lost, keyed = engine.rows("SELECT (SELECT COUNT(*) FROM probe), COUNT(*), COUNT(CASE WHEN keyed THEN 1 END) "
                                      "FROM missed_pairs")[0]
     assert found == lost > keyed > 0 and f"the run listed 0; a key holds {keyed:,}" in text
+    l, r, points, gap = engine.rows(  # a scored pair whose phones differ: the left one is given the right one's number
+        "SELECT s.id_l, s.id_r, s.points, bits_at(w.phone, 2) - bits_at(w.phone, 0) FROM scored AS s "
+        "JOIN records AS a ON a.id = s.id_l JOIN records AS b ON b.id = s.id_r CROSS JOIN level_bits AS w "
+        "WHERE gamma_phone(a, b) = 0 ORDER BY s.id_l, s.id_r LIMIT 1")[0]
+    engine.run(f"UPDATE records SET other_phone = (SELECT phone FROM records WHERE id = '{r}') WHERE id = '{l}'")
     text = "\n".join(reporting.report_trials(engine, c, 10_000, 6.0))  # a generator config.toml leaves out is tried
     trials = list(reporting.TRIALS)
     new = engine.value("SELECT COUNT(DISTINCT (l, r)) FROM trial_pairs WHERE points >= 6 AND named AND NOT kept")
     assert trials and all(f"\n  {name} " in text for name in trials) and new > 0
+    every = engine.value(f"SELECT points FROM trial_pairs WHERE trial = 'every_phone' AND l = '{l}' AND r = '{r}'")
+    assert abs(every - (points + gap)) < 1e-9 and "1 records hold a phone number besides their first" in text
     assert reporting.difference("サトウ", "サトオ", "サトウ", "サトオ") == ("1 replaced, end", ("ウ", "オ"))
     assert reporting.difference("ガク", "カク", "カク", "カク")[0] == "same once folded" and reporting.shape("03-1234 ｱ") == "D2-D4_ｋ"
 

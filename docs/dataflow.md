@@ -150,6 +150,7 @@ erDiagram
     STRING town_code
     STRING city
     STRING phone
+    STRING other_phone
     STRING customer_id
     STRING birth_date
     STRING full_name
