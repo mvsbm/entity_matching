@@ -63,6 +63,23 @@ def test_the_planned_keys_score_every_pair_at_the_floor_that_every_key_scores(tm
         plan(json.dumps(dict(model=[], prior_bits=0, floor=0, generators=[dict(g=0, name="x", cost=0)], keys=[], levels=[])))
 
 
+@pytest.mark.parametrize("cif_bits, left_out", [(0.0, ["customer_id_deletions"]), (3.0, [])])
+def test_a_key_on_a_field_whose_agreement_weighs_nothing_lists_nothing(cif_bits, left_out):
+    # A CIF one a record, handed out in sequence (prod's): one digit off is a neighbour, m = u, and its deletion key
+    # listed 102M pairs by chance. Where the CIF is evidence, the key covers the patterns only it can.
+    model = [dict(comparison="name", gamma=g, label=f"n{g}", bits=b) for g, b in [(0, -5.0), (1, 2.0), (2, 10.0)]] + [
+        dict(comparison="cif", gamma=g, label=f"c{g}", bits=b) for g, b in [(0, 0.0), (1, cif_bits), (2, cif_bits)]]
+    said = json.loads(em.plan(json.dumps(dict(
+        model=model, prior_bits=-5.0, floor=-7.0,
+        generators=[dict(g=0, name="person_name", cost=100), dict(g=1, name="customer_id_deletions", cost=1)],
+        keys=[dict(name="person_name", alt=0, atoms=["name_fold"]),
+              dict(name="customer_id_deletions", alt=0, atoms=["cif_del1"])],
+        levels=[dict(comparison="name", gamma=2, variant=0, sure=["name_fold"], likely=[]),
+                dict(comparison="cif", gamma=2, variant=0, sure=["cif", "cif_del1"], likely=[]),
+                dict(comparison="cif", gamma=1, variant=0, sure=["cif_del1"], likely=[])]))))
+    assert said["left_out"] == left_out and [k["name"] for k in said["kept"]][0] == "person_name"
+
+
 @pytest.mark.parametrize("module", ["em.py", "entities.py"])
 def test_each_python_udf_is_a_python_3_11_module_of_the_standard_library_alone(module):  # BigQuery's: 3.11, no packages
     import ast
