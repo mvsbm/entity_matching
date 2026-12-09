@@ -106,7 +106,7 @@ NEW_RUN = ("fit",)  # the build's stages only a new run runs (IF v_new_run): an 
 GIVEN_MODEL = "given_model"
 # the dataset data/console's files and a build's bigquery_model.sql name: the console run's, its project replaced by
 # hand there (docs/console.md)
-CONSOLE_DATASET = "YOUR_PROJECT.nayose_poc"
+CONSOLE_DATASET = "YOUR_PROJECT.cif_dm_masked_data"
 SET_WHEN_CALLED = ("refit",)
 UNFINISHED = "deploy: the last deploy did not finish; deploy again"  # what a job's stub says (stubs)
 KEPT = ("decisions",)  # people's decisions: a build keeps them, as the CLI's build does

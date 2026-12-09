@@ -1,6 +1,6 @@
 -- nayose's smoke run on BigQuery: the first 100,000 CONT_IDs of the CIF_DM tables, matched from end to end.
--- Before it: deploy.sql (nayose installed in nayose_poc), and bigquery_model.sql from the PC's run folder (the PC's
--- model, which the build keeps; without it, the build learns a model of its own). docs/console.md says more.
+-- Before it: deploy.sql (nayose installed in cif_dm_masked_data), and bigquery_model.sql from the PC's run folder
+-- (the PC's model, which the build keeps; without it, the build learns a model of its own). docs/console.md says more.
 -- In the BigQuery console: replace every YOUR_PROJECT with your project ID (Replace all), paste it all, click Run.
 -- Each statement's result is under Results: click View results on it.
 -- It bills about 1.5 GB for the build and match of 100,000 records, plus statement 2's read of the columns it names
@@ -42,7 +42,7 @@ FROM missing;
 -- 2. input_records, the table nayose reads: one row a CONT_ID, the first 100,000. CONTACT's columns as they are, the
 --    other tables' as lists (column_TABLE), each in order of its rows' IDs, as the PC's file holds them. To take
 --    more records, raise the LIMIT.
-CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose_poc.input_records` AS
+CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data.input_records` AS
 WITH ids AS (
   SELECT DISTINCT CONT_ID FROM `YOUR_PROJECT.cif_dm_masked_data.ext_tbl_contact` ORDER BY CONT_ID LIMIT 100000
 ),
@@ -94,19 +94,20 @@ LEFT JOIN identifiers AS i USING (CONT_ID);
 -- 3. The build: nayose's matching job, a new run from input_records. It cleans and compares the records, makes their
 --    keys, scores the pairs and makes the entities. Where the dataset holds given_model (bigquery_model.sql), it
 --    keeps that model.
-CALL `YOUR_PROJECT.nayose_poc`.build(TRUE);
+CALL `YOUR_PROJECT.cif_dm_masked_data`.build(TRUE);
 
 -- 4. The run's counts: records, pairs, entities.
 SELECT * FROM report_counts;
 
 -- 5. The model the build scored with: fit_records is the PC's sample (125,000) where it kept the PC's model.
 SELECT records, fit_records,
-       IF(EXISTS (SELECT 1 FROM `YOUR_PROJECT.nayose_poc`.INFORMATION_SCHEMA.TABLES WHERE table_name = 'given_model'),
+       IF(EXISTS (SELECT 1 FROM `YOUR_PROJECT.cif_dm_masked_data`.INFORMATION_SCHEMA.TABLES
+                  WHERE table_name = 'given_model'),
           'the PC model, from given_model', 'learned here') AS model
-FROM `YOUR_PROJECT.nayose_poc`.fit;
+FROM `YOUR_PROJECT.cif_dm_masked_data`.fit;
 
 -- 6. Every pair the run kept, from -7 points up (config.toml's keep_from), best first: both records' values side by
 --    side, their CIF IDs (customer_id_l, customer_id_r) among them. They stay in the table matched. To list fewer,
 --    give match a higher number: it lists the pairs from that many points up.
-CALL `YOUR_PROJECT.nayose_poc`.match(-7.0);
-SELECT * FROM `YOUR_PROJECT.nayose_poc`.matched ORDER BY points DESC, id_l, id_r;
+CALL `YOUR_PROJECT.cif_dm_masked_data`.match(-7.0);
+SELECT * FROM `YOUR_PROJECT.cif_dm_masked_data`.matched ORDER BY points DESC, id_l, id_r;
