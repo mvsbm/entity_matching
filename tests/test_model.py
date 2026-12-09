@@ -129,3 +129,12 @@ def test_each_python_udf_is_a_python_3_11_module_of_the_standard_library_alone(m
     tree = ast.parse((nayose.HERE / module).read_text(encoding="utf-8"), feature_version=(3, 11))
     imported = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom)) for a in getattr(n, "names", [])}
     assert imported <= sys.stdlib_module_names, imported - sys.stdlib_module_names
+
+
+def test_a_model_given_is_refused_unless_its_levels_are_the_ones_fit_sql_compares():  # another version's model
+    levels = [dict(position=4, comparison="phone", gamma=g, label=label)
+              for g, label in [(2, "exact"), (1, "one digit off"), (0, "else")]]
+    model = dict(levels=[dict(lv, m=0.5, u=0.1) for lv in levels])
+    assert em.given(model, levels) is model
+    with pytest.raises(ValueError, match="one digit off"):
+        em.given(dict(levels=model["levels"][::2]), levels)

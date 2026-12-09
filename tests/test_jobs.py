@@ -9,8 +9,10 @@ import sys
 import time
 from pathlib import Path
 
+import duckdb
 import pandas as pd
 import pytest
+import sqlglot
 
 import nayose
 from nayose import em
@@ -34,6 +36,11 @@ def test_a_run_is_built_updated_matched_decided_and_looked_up_in_its_folder(tmp_
     assert "\nMISSED  (" in built and built.endswith("none yet: python -m nayose match --out RUN --threshold 0 --sample 400 "
                                                     "lists pairs across the bands for people to decide; python -m nayose "
                                                     "decide FILE --out RUN reads them back\n\n")  # REVIEWED: last
+    con = duckdb.connect(str(run / "run.duckdb"), read_only=True)
+    fitted = con.execute("SELECT fitted FROM fit").fetchone()[0]
+    con.close()
+    model = sqlglot.parse_one((run / "bigquery_model.sql").read_text(encoding="utf-8"), read="bigquery")
+    assert model.find(sqlglot.exp.Literal).this == fitted  # the build's model, for a BigQuery build (docs/console.md)
     assert job("build", tmp_path / "first.parquet", "--out", run)[0] == 2  # a folder that holds a run: refused without --overwrite
     code, said = job("update", tmp_path / "batch.parquet", "--out", run)
     told = (run / "report.txt").read_text(encoding="utf-8")

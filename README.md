@@ -51,7 +51,8 @@ of your own, name it in `NAYOSE_MAPPING`, and list the columns it reads in `nayo
 ```
 
 A run is a folder. It holds `run.duckdb` (the run's tables), `report.txt` (the run on one page, with no record's
-value in it) and `matched/`. The match table has an empty `decision` column. Reviewers fill it in with `match` or
+value in it), `matched/` and `bigquery_model.sql` (the build's model, for a build on BigQuery to keep:
+[docs/console.md](docs/console.md)). The match table has an empty `decision` column. Reviewers fill it in with `match` or
 `no_match`, in a BigQuery table or a Sheet, and `decide` reads it back. The `gold` table gives each record its entity.
 
 Each job prints one JSON object. Exit code 2 means a mistake that people fix, and the JSON's `fix` says how. Exit

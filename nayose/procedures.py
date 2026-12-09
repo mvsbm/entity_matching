@@ -100,6 +100,11 @@ JOBS = {
 # a procedure's own values: given when it is called, not declared
 ARGUMENTS = {"build": {"new_run": "BOOL"}, "match": {"threshold": "FLOAT64"}}
 NEW_RUN = ("fit",)  # the build's stages only a new run runs (IF v_new_run): an update scores with the build's model
+# A new run's build keeps the model given_model holds, where the dataset has that table: a model fitted elsewhere (a
+# build on a PC writes bigquery_model.sql, which makes it). v_refit is then FALSE, set when the procedure runs, so no
+# -- when: condition is decided on it at the deploy (fit.sql has none: @refit acts on the data).
+GIVEN_MODEL = "given_model"
+SET_WHEN_CALLED = ("refit",)
 UNFINISHED = "deploy: the last deploy did not finish; deploy again"  # what a job's stub says (stubs)
 KEPT = ("decisions",)  # people's decisions: a build keeps them, as the CLI's build does
 
@@ -168,7 +173,8 @@ def job_statements(job: str, stages: list, dataset: str, mapping: Path | None) -
         own[stage] = [sql for sql in stage_statements(stage, mapping) if not TEMP_FUNCTION.match(sql)]
     plain = sum(own.values(), [])
     temp = {t for sql in plain for t in TEMP_TABLE.findall(nayose.NOT_CODE.sub(" ", sql))}
-    known = {f"v_{k}": v for k, v in declared.items() if isinstance(v, bool) and k not in ARGUMENTS.get(job, {})}
+    known = {f"v_{k}": v for k, v in declared.items()
+             if isinstance(v, bool) and k not in ARGUMENTS.get(job, {}) and k not in SET_WHEN_CALLED}
     body = []
     for stage, statements in own.items():
         made = list(filter(None, (in_procedure(sql, dataset, temp, known) for sql in statements)))
@@ -311,6 +317,8 @@ def procedure(job: str, body: list[str], declared: dict, written: list[str], dat
         DECLARE v_name TYPE DEFAULT value;                   each value its stages read
         IF v_new_run THEN DROP TABLE IF EXISTS table; ...    a build: each run's table it writes,
         ELSE SELECT IF(... UNCHANGED ...); END IF;           else (an update) the fingerprint checked
+        IF v_new_run AND (given_model exists) THEN           a build: the model given, kept (GIVEN_MODEL)
+          SET v_refit = FALSE; CREATE TABLE fit ...; END IF;
           or SELECT IF(... UNCHANGED ...);                   every other job: the fingerprint checked
         the stages' statements, each as in_procedure gives it;
         IF v_new_run THEN CREATE OR REPLACE TABLE method AS ...; END IF;   the fingerprint stored (METHOD)
@@ -322,6 +330,9 @@ def procedure(job: str, body: list[str], declared: dict, written: list[str], dat
     if job == "build":
         dropped = ";\n".join(f"DROP TABLE IF EXISTS `{dataset}`.{x}" for x in written)
         head.append(f"IF v_new_run THEN\n{dropped};\nELSE\n{unchanged};\nEND IF")
+        given = in_dataset(nayose.GIVEN_FIT.replace("@fitted", f"(SELECT fitted FROM {GIVEN_MODEL})"), dataset)
+        head.append(f"IF v_new_run AND EXISTS (SELECT 1 FROM `{dataset}`.INFORMATION_SCHEMA.TABLES "
+                    f"WHERE table_name = '{GIVEN_MODEL}') THEN\nSET v_refit = FALSE;\n{given};\nEND IF")
         stored = in_dataset(nayose.METHOD.replace("@fingerprint", fingerprint), dataset)
         body = [*body, f"IF v_new_run THEN\n{stored};\nEND IF"]
     else:

@@ -290,10 +290,20 @@ def fit(counts: str, settings: str, given_fit: str | None = None) -> str:
     measures = measured(tables, config)
     file = measures["file"]
     exact = exact_u(levels, file)
-    model = (json.loads(given_fit)["model"] if given_fit is not None
+    model = (given(json.loads(given_fit)["model"], levels) if given_fit is not None
              else learn(levels, measures["sample"], tables["prior"][0], tables["patterns"] or [], config, exact))
     sampled = sampled_u(levels, file, [x for x in comparisons(levels) if ELSE not in exact.get(x, {})])
     return fitted(model, assemble(model, file, sampled), file["n"])
+
+
+def given(model: dict, levels: list[dict]) -> dict:
+    """Return a model fitted elsewhere, refused unless its levels are the ones fit.sql compares (`levels`): a model of
+    another version of nayose would weigh a level it lacks, or one renamed, as no other."""
+    theirs, ours = ({(lv["comparison"], lv["gamma"], lv["label"]) for lv in lvs} for lvs in (model["levels"], levels))
+    if theirs != ours:
+        raise ValueError(f"the model given has other levels than this nayose compares ({sorted(theirs ^ ours)}): "
+                         "learn it with this version, as its build's bigquery_model.sql holds it")
+    return model
 
 
 def fitted(model: dict, scoring: dict, n: int) -> str:
@@ -822,10 +832,20 @@ def fit(counts: str, settings: str, given_fit: str | None = None) -> str:
     measures = measured(tables, config)
     file = measures["file"]
     exact = exact_u(levels, file)
-    model = (json.loads(given_fit)["model"] if given_fit is not None
+    model = (given(json.loads(given_fit)["model"], levels) if given_fit is not None
              else learn(levels, measures["sample"], tables["prior"][0], tables["patterns"] or [], config, exact))
     sampled = sampled_u(levels, file, [x for x in comparisons(levels) if ELSE not in exact.get(x, {})])
     return fitted(model, assemble(model, file, sampled), file["n"])
+
+
+def given(model: dict, levels: list[dict]) -> dict:
+    """Return a model fitted elsewhere, refused unless its levels are the ones fit.sql compares (`levels`): a model of
+    another version of nayose would weigh a level it lacks, or one renamed, as no other."""
+    theirs, ours = ({(lv["comparison"], lv["gamma"], lv["label"]) for lv in lvs} for lvs in (model["levels"], levels))
+    if theirs != ours:
+        raise ValueError(f"the model given has other levels than this nayose compares ({sorted(theirs ^ ours)}): "
+                         "learn it with this version, as its build's bigquery_model.sql holds it")
+    return model
 
 
 def fitted(model: dict, scoring: dict, n: int) -> str:
@@ -1930,7 +1950,11 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '655c5192cc5162a41e8d97ec882c542f38f6ac46ec3dec78c578e70f86d62e90', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '4d80ecf78c3a698c07eee9dd1c0867fddbc9c4e2a674d2cfa758de9f05397329', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+END IF;
+IF v_new_run AND EXISTS (SELECT 1 FROM `YOUR_PROJECT.nayose`.INFORMATION_SCHEMA.TABLES WHERE table_name = 'given_model') THEN
+SET v_refit = FALSE;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.fit AS SELECT CAST(NULL AS FLOAT64) AS probability, CAST(NULL AS INT64) AS fit_records, CAST(NULL AS INT64) AS records, CAST(NULL AS FLOAT64) AS prior_bits, CAST(NULL AS STRING) AS notes, (SELECT fitted FROM `YOUR_PROJECT.nayose`.given_model) AS fitted;
 END IF;
 -- This file maps the input's columns to the fields that records.sql reads. It reads two inputs, each column a file
 -- lacks read as missing:
@@ -1974,7 +1998,7 @@ WITH firsts AS (
     `YOUR_PROJECT.nayose`.first_item(CIF_ID_IDENTIFIER) AS CIF_ID_IDENTIFIER
   ),
   `YOUR_PROJECT.nayose`.first_item(ARRAY_REVERSE(PHONE_NUM_PHONE)) AS PHONE_NUM_PHONE_LAST
-  FROM `YOUR_PROJECT.nayose.synthetic_records`
+  FROM `YOUR_PROJECT.nayose.input_records`
 ),
 source AS (
   SELECT
@@ -3623,14 +3647,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT '655c5192cc5162a41e8d97ec882c542f38f6ac46ec3dec78c578e70f86d62e90' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT '4d80ecf78c3a698c07eee9dd1c0867fddbc9c4e2a674d2cfa758de9f05397329' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '655c5192cc5162a41e8d97ec882c542f38f6ac46ec3dec78c578e70f86d62e90', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '4d80ecf78c3a698c07eee9dd1c0867fddbc9c4e2a674d2cfa758de9f05397329', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -3727,7 +3751,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '655c5192cc5162a41e8d97ec882c542f38f6ac46ec3dec78c578e70f86d62e90', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '4d80ecf78c3a698c07eee9dd1c0867fddbc9c4e2a674d2cfa758de9f05397329', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

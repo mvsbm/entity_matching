@@ -210,6 +210,22 @@ MODULE = SimpleNamespace(QueryJobConfig=lambda **k: SimpleNamespace(**k), Connec
                          ArrayQueryParameter=lambda *a: a, ParquetOptions=SimpleNamespace)
 
 
+def test_a_build_keeps_the_model_given_model_holds_where_the_dataset_has_that_table():  # bigquery_model.sql's
+    build = next(sql for sql in procedures("p.run") if "PROCEDURE `p.run`.build(" in sql)
+    given = ("IF v_new_run AND EXISTS (SELECT 1 FROM `p.run`.INFORMATION_SCHEMA.TABLES WHERE table_name = 'given_model') "
+             "THEN\nSET v_refit = FALSE;\nCREATE OR REPLACE TABLE `p.run`.fit AS SELECT")
+    assert build.index("DROP TABLE IF EXISTS `p.run`.fit;") < build.index(given) < build.index("fit_sample AS")
+    assert "(SELECT fitted FROM `p.run`.given_model) AS fitted;" in build
+    assert "`p.run`.records WHERE v_refit" in build  # read when the build runs: no condition was decided on it
+
+
+def test_console_md_s_query_of_the_cif_dm_tables_makes_every_column_the_mapping_reads():  # else: Unrecognized name
+    doc = (DEPLOY.parent / "docs" / "console.md").read_text(encoding="utf-8")
+    sql = re.search(r"```sql\n(CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose.input_records`.*?)```", doc, re.S)[1]
+    sqlglot.parse_one(sql, read="bigquery")
+    assert set(nayose.config()["input"]["columns"]) <= set(re.findall(r"\bAS (\w+)", sql))
+
+
 def test_data_console_holds_what_scripts_console_files_writes(tmp_path):  # docs/console.md's first test, never stale
     import pyarrow.parquet as pq
     spec = importlib.util.spec_from_file_location("console_files", DEPLOY.parent / "scripts" / "console_files.py")

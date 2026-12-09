@@ -51,10 +51,20 @@ def fit(counts: str, settings: str, given_fit: str | None = None) -> str:
     measures = measured(tables, config)
     file = measures["file"]
     exact = exact_u(levels, file)
-    model = (json.loads(given_fit)["model"] if given_fit is not None
+    model = (given(json.loads(given_fit)["model"], levels) if given_fit is not None
              else learn(levels, measures["sample"], tables["prior"][0], tables["patterns"] or [], config, exact))
     sampled = sampled_u(levels, file, [x for x in comparisons(levels) if ELSE not in exact.get(x, {})])
     return fitted(model, assemble(model, file, sampled), file["n"])
+
+
+def given(model: dict, levels: list[dict]) -> dict:
+    """Return a model fitted elsewhere, refused unless its levels are the ones fit.sql compares (`levels`): a model of
+    another version of nayose would weigh a level it lacks, or one renamed, as no other."""
+    theirs, ours = ({(lv["comparison"], lv["gamma"], lv["label"]) for lv in lvs} for lvs in (model["levels"], levels))
+    if theirs != ours:
+        raise ValueError(f"the model given has other levels than this nayose compares ({sorted(theirs ^ ours)}): "
+                         "learn it with this version, as its build's bigquery_model.sql holds it")
+    return model
 
 
 def fitted(model: dict, scoring: dict, n: int) -> str:
