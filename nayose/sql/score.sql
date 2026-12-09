@@ -123,20 +123,22 @@ SELECT * FROM UNNEST([
 -- address's equality: two variants, each with the postal code it likely shares. One digit off, as cif and birth
 -- measure it (Damerau–Levenshtein), and as phone does (Hamming), leaves the values one deletion apart. Names with a
 -- high Jaro–Winkler are nearly always one edit apart. A level that shares nothing (else, and the other fuzzy levels)
--- has no row.
+-- has no row. A trial key (nayose/reporting.py's TRIALS) may read an atom no generator reads (city, town_code, a
+-- name's letters in order).
 CREATE OR REPLACE TEMP TABLE level_atoms AS
 SELECT * FROM UNNEST([
   STRUCT('name' AS comparison, 6 AS gamma, 0 AS variant,
-         ['name_fold', 'name_fold_del1', 'name_reading', 'name_last3', 'name_initial'] AS sure,
+         ['name_fold', 'name_fold_del1', 'name_reading', 'name_last3', 'name_letters', 'name_initial'] AS sure,
          ARRAY<STRING>[] AS likely),
-  STRUCT('name', 5, 0, ['name_fold', 'name_fold_del1', 'name_reading', 'name_last3'], ['name_initial']),
-  STRUCT('name', 4, 0, ['name_reading', 'name_last3'], ['name_initial']),
+  STRUCT('name', 5, 0, ['name_fold', 'name_fold_del1', 'name_reading', 'name_last3', 'name_letters'], ['name_initial']),
+  STRUCT('name', 4, 0, ['name_reading', 'name_last3', 'name_letters'], ['name_initial']),
   STRUCT('name', 3, 0, ARRAY<STRING>[], ['name_fold_del1', 'name_initial']),
   STRUCT('name', 2, 0, ['given'], ARRAY<STRING>[]),
   STRUCT('company', 2, 0, ['company', 'company_del1'], ['name_initial']),
-  STRUCT('address', 3, 0, ['address_code'], ['postal', 'postal_area', 'prefecture']),
-  STRUCT('address', 3, 1, ['address'], ['postal', 'postal_area', 'prefecture']),
-  STRUCT('address', 1, 0, ['postal', 'postal_area'], ['prefecture']),
+  STRUCT('address', 3, 0, ['address_code'], ['postal', 'postal_area', 'prefecture', 'city', 'town_code']),
+  STRUCT('address', 3, 1, ['address'], ['postal', 'postal_area', 'prefecture', 'city', 'town_code']),
+  STRUCT('address', 2, 0, ARRAY<STRING>[], ['prefecture', 'city', 'town_code']),
+  STRUCT('address', 1, 0, ['postal', 'postal_area'], ['prefecture', 'city', 'town_code']),
   STRUCT('phone', 2, 0, ['phone', 'phone_del1'], ARRAY<STRING>[]), STRUCT('phone', 1, 0, ['phone_del1'], ARRAY<STRING>[]),
   STRUCT('cif', 2, 0, ['cif', 'cif_del1'], ARRAY<STRING>[]), STRUCT('cif', 1, 0, ['cif_del1'], ARRAY<STRING>[]),
   STRUCT('birth', 2, 0, ['birth', 'birth_del1'], ARRAY<STRING>[]), STRUCT('birth', 1, 0, ['birth_del1'], ARRAY<STRING>[])
