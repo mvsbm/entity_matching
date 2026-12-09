@@ -31,6 +31,7 @@ The run's SQL files, its tables, its jobs and each job's data flow, all drawn fr
 | `model` | How many points each comparison level gives. | `comparison`, `gamma`, `label`, `bits` |
 | `rule_keys` | Each record's keys for the rules. | `i`, `key`, `id` |
 | `every_key` | Each record's keys for finding pairs: the key index. | `g`, `key`, `id` |
+| `planned_keys` | The generators the build's key plan kept: the only ones the index holds keys of. | `g` |
 | `cands` | The latest batch's candidate pairs. | `l`, `r`, `generators` |
 | `scored` | Every pair kept, with its points. | `id_l`, `id_r`, `points`, `rule` |
 | `decisions` | Every decision people gave, by round. | `id_l`, `id_r`, `decision`, `latest` |
@@ -138,6 +139,9 @@ erDiagram
     STRING field
     STRING value
     INT64 n
+  }
+  planned_keys {
+    INT64 g
   }
   records {
     STRING id PK
@@ -294,6 +298,7 @@ flowchart LR
   input[/input/]
   model[(model)]
   placeholders[(placeholders)]
+  planned_keys[(planned_keys)]
   records[(records)]
   rule_keys[(rule_keys)]
   scored[(scored)]
@@ -301,25 +306,34 @@ flowchart LR
   cands -->|score| scored
   decisions -->|decide| gold
   every_key -->|score| cands
+  every_key -->|score| planned_keys
   fit -->|score| cands
+  fit -->|score| every_key
   fit -->|fit| model
+  fit -->|score| planned_keys
   fit -->|score| scored
   input -->|records| placeholders
   input -->|records| records
   input -->|records| set_aside
   model -->|score| cands
+  model -->|score| every_key
+  model -->|score| planned_keys
   model -->|score| scored
   placeholders -->|score| cands
   placeholders -->|score| every_key
+  placeholders -->|score| planned_keys
   placeholders -->|records| records
   placeholders -->|score| rule_keys
   placeholders -->|score| scored
+  planned_keys -->|score| cands
+  planned_keys -->|score| every_key
   records -->|score| cands
   records -->|score| every_key
   records -->|fit| fit
   records -->|decide| gold
   records -->|fit| model
   records -->|records| placeholders
+  records -->|score| planned_keys
   records -->|score| rule_keys
   records -->|score| scored
   records -->|records| set_aside

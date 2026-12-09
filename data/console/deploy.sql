@@ -1909,13 +1909,14 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.placeholders;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.set_aside;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.fit;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.model;
+DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.planned_keys;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.rule_keys;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.every_key;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '44c27a924a78dcb10caeebff105eb0dd54474e628e5df604d9707c72610d7055', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'c60fecb22569a9d20f7baea7aa0caff66491f6a796c229185b542ef5102f14a0', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 -- This file maps the input's columns to the fields that records.sql reads. It reads two inputs, each column a file
 -- lacks read as missing:
@@ -2862,6 +2863,8 @@ UNION ALL SELECT id, TRUE FROM redone;
 -- batch's (in_batch). They are the batch's own records and the records made again, whose pairs are scored again
 -- with their values as they are now: in an update or a build, changed whole.
 CREATE OR REPLACE TEMP TABLE batch_records AS SELECT id FROM changed;
+SET v_condition_3 = (EXISTS(SELECT 1 FROM this_batch WHERE batch = 0));
+IF v_condition_3 THEN
 
 -- The generators and the rules are listed by name, in order. The statements below name each one, and read its
 -- position from these lists. A generator's position (g) is its bit in a pair's mask, which cands turns into its
@@ -2883,8 +2886,14 @@ CREATE OR REPLACE TEMP TABLE batch_records AS SELECT id FROM changed;
 --   F5_COMPANY~_PHONE_POSTAL       phone, postal_code                        near_company
 --   F6_COMPANY~_ADDRCD_PHONE       address_code, phone                       near_company
 --   X6_GIVEN_ADDRCD_PHONE          given_name, address_code, phone           none
+-- planned_keys holds the generators the build's key plan kept (key_plan, section 4), the only ones whose keys the
+-- index holds: every later job makes and lists only theirs. A build plans with every generator config.toml names, so
+-- until its plan the table holds every position a mask has.
+CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.planned_keys AS SELECT g FROM UNNEST(GENERATE_ARRAY(0, 63)) AS g;
+END IF;
+
 CREATE OR REPLACE TEMP TABLE generators AS
-SELECT g, name, name IN UNNEST(v_generators) AS used FROM UNNEST([
+SELECT g, name, name IN UNNEST(v_generators) AND g IN (SELECT g FROM `YOUR_PROJECT.nayose`.planned_keys) AS used FROM UNNEST([
   'customer_id', 'phone_prefecture', 'phone_postal_area', 'phone_name_initial', 'person_name', 'company_name', 'company_name_deletions',
   'person_name_deletions_postal_area', 'given_name_postal', 'address_phone', 'address_code_phone', 'address_name_initial',
   'address_code_name_initial', 'given_name_address_code', 'customer_id_deletions', 'birth_date', 'given_name_phone',
@@ -2987,15 +2996,14 @@ WHERE key IS NOT NULL AND rules.used;
 
 -- rule_keys holds every record's rule keys. The records made again leave it, and the changed records' keys join it.
 CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.nayose`.rule_keys CLUSTER BY key AS SELECT i, key, id FROM made_rule_keys WHERE FALSE;
-SET v_condition_3 = (EXISTS(SELECT 1 FROM changed WHERE redone));
-IF v_condition_3 THEN
+SET v_condition_4 = (EXISTS(SELECT 1 FROM changed WHERE redone));
+IF v_condition_4 THEN
 
 DELETE FROM `YOUR_PROJECT.nayose`.rule_keys WHERE id IN (SELECT id FROM changed WHERE redone);
 END IF;
 
 INSERT INTO `YOUR_PROJECT.nayose`.rule_keys SELECT i, key, id FROM made_rule_keys;
-SET v_condition_4 = (EXISTS(SELECT 1 FROM this_batch WHERE batch = 0));
-IF v_condition_4 THEN
+IF v_condition_3 THEN
 
 -- rule_blocks holds every record of each rule key the batch holds. in_batch is TRUE for the batch's records, and n is
 -- the number of records that hold the key.
@@ -3004,7 +3012,7 @@ IF v_condition_4 THEN
 CREATE OR REPLACE TEMP TABLE rule_blocks AS
 SELECT i, key, id, TRUE AS in_batch, COUNT(*) OVER (PARTITION BY i, key) AS n FROM `YOUR_PROJECT.nayose`.rule_keys;
 END IF;
-IF NOT v_condition_4 THEN
+IF NOT v_condition_3 THEN
 
 CREATE OR REPLACE TEMP TABLE rule_blocks AS
 SELECT i, key, id, id IN (SELECT id FROM batch_records) AS in_batch, COUNT(*) OVER (PARTITION BY i, key) AS n
@@ -3070,31 +3078,27 @@ SELECT generators.g, key, id FROM (
 ) JOIN generators USING (name)
 WHERE key IS NOT NULL AND generators.used;
 
--- every_key holds every record's keys, which are the index a lookup reads by key. The records made again leave it,
--- and the changed records' keys join it.
+-- every_key holds every record's keys of the generators planned, which are the index a lookup reads by key. The
+-- records made again leave it, and the changed records' keys join it: here in an update, and in the build once its
+-- plan has said which generators the index holds (section 4).
 CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.nayose`.every_key CLUSTER BY key AS SELECT g, key, id FROM made_keys WHERE FALSE;
-IF v_condition_3 THEN
+IF v_condition_4 THEN
 
 DELETE FROM `YOUR_PROJECT.nayose`.every_key WHERE id IN (SELECT id FROM changed WHERE redone);
 END IF;
+IF NOT v_condition_3 THEN
 
 INSERT INTO `YOUR_PROJECT.nayose`.every_key SELECT g, key, id FROM made_keys;
+END IF;
 
 -- block_size gives a block's whole size if records holds only part of it. A lookup makes the table first, with the
 -- blocks it read in part. In any other job, this statement makes it empty.
 CREATE TEMP TABLE IF NOT EXISTS block_size (g INT64, key STRING, n INT64);
-IF v_condition_4 THEN
+IF NOT v_condition_3 THEN
 
 -- key_blocks gives each key its block's size n among all the run's records. It keeps only the blocks that touch the
 -- batch and hold two records or more, since only those can make a pair. A lookup also keeps its record's blocks of
--- one, so that lookup.sql can report every key.
--- In the run's first batch every record is the batch's, so every block is.
-CREATE OR REPLACE TEMP TABLE key_blocks AS
-SELECT g, key, id, TRUE AS in_batch, n FROM (SELECT g, key, id, COUNT(*) OVER (PARTITION BY g, key) AS n FROM `YOUR_PROJECT.nayose`.every_key)
-WHERE n > 1;
-END IF;
-IF NOT v_condition_4 THEN
-
+-- one, so that lookup.sql can report every key. The build makes it once its plan is made (section 4).
 CREATE OR REPLACE TEMP TABLE key_blocks AS
 -- touched holds every record of each block that a key of the batch names. held is the number of records the run
 -- holds in the block.
@@ -3110,10 +3114,6 @@ WHERE (t.held > 1 OR v_lookup)  -- records holds two of the block's records or m
   -- keeps a block of one only for the record it looks up.
   AND (COALESCE(u.n, t.held) > 1 OR t.id IN (SELECT id FROM batch_records));
 END IF;
-
--- big_blocks holds key_blocks' rows of the blocks of v_oversized records or more, which only the gate (section 5) and
--- the candidates read. They read them here, since BigQuery bills a scan of key_blocks whole whatever its WHERE keeps.
-CREATE OR REPLACE TEMP TABLE big_blocks AS SELECT * FROM key_blocks WHERE n >= v_oversized;
 
 
 -- 3. The model's bits, as a score reads them. level_bits holds the prior and, for each comparison, an array of
@@ -3147,6 +3147,7 @@ SELECT
   -- Each *_after is the most bits a fuzzy comparison can still earn once its leading equalities fail.
   (SELECT MAX(bits) FROM `YOUR_PROJECT.nayose`.model WHERE comparison = 'name' AND gamma <= 3) AS name_after,
   (SELECT MAX(bits) FROM `YOUR_PROJECT.nayose`.model WHERE comparison = 'company' AND gamma <= 1) AS company_after;
+IF v_condition_3 THEN
 
 
 -- 4. The keys this job lists pairs with. key_plan (plan_keys: em.py's plan) finds the patterns of levels, one of each
@@ -3155,25 +3156,57 @@ SELECT
 --    A comparison whose agreeing levels weigh nothing (m = u) lends no key its atoms: on a file whose IDs are one a
 --    record, handed out in sequence, a deletion key on the ID lists neighbours by chance.
 --    A generator's cost is the pairs its blocks hold with the batch's records. listing holds the generators kept. The
---    others list nothing in this job, though their keys stay in the index: a cheaper key lists every pair they would
---    have listed and could score at the floor. As a run grows, its prior falls, fewer patterns reach the floor, and a
---    crowded field's own generator (a birth date's, a reading's) leaves its pairs to the keys pairing it with another
---    field. A lookup lists with every generator, as the keys of its record are what it reports.
+--    others list nothing in this job: a cheaper key lists every pair they would have listed and could score at the
+--    floor. As a run grows, its prior falls, fewer patterns reach the floor, and a crowded field's own generator (a
+--    birth date's, a reading's) leaves its pairs to the keys pairing it with another field. A lookup lists with every
+--    generator planned, as the keys of its record are what it reports.
 --    shortcut: a pattern that no key surely lists keeps its cheapest key that likely does (a name of a high
 --    Jaro–Winkler is most often one deletion away), and a pair of it that doesn't share that key is lost, as it is
 --    with every key listing; report.txt's COVERAGE names those patterns.
+--    The build plans once, with every generator config.toml names, and the index holds only the keys of those it
+--    keeps (planned_keys). A later job plans again among those, as its run is bigger and may need fewer.
+-- key_costs gives each generator its cost. In the build every record is the batch's, so it is counted from the keys
+-- made, before the index holds them: a block of n records holds n·(n - 1) pairs with the batch, counted from both
+-- ends as key_blocks' rows count them.
+CREATE OR REPLACE TEMP TABLE key_costs AS
+SELECT g, SUM(n * (n - 1)) AS cost FROM (SELECT g, key, COUNT(*) AS n FROM made_keys GROUP BY g, key) GROUP BY g;
+END IF;
+IF NOT v_condition_3 THEN
+
+CREATE OR REPLACE TEMP TABLE key_costs AS SELECT g, SUM(n - 1) AS cost FROM key_blocks WHERE in_batch GROUP BY g;
+END IF;
+
 CREATE OR REPLACE TEMP TABLE key_plan AS
-WITH costs AS (SELECT g, SUM(n - 1) AS cost FROM key_blocks WHERE in_batch GROUP BY g)
 SELECT `YOUR_PROJECT.nayose`.plan_keys(TO_JSON_STRING(STRUCT(
   (SELECT ARRAY_AGG(STRUCT(comparison, gamma, label, bits)) FROM `YOUR_PROJECT.nayose`.model) AS model,
   (SELECT prior_bits FROM level_bits) AS prior_bits, v_keep_from AS floor,
   (SELECT ARRAY_AGG(STRUCT(gen.g AS g, gen.name AS name, COALESCE(costs.cost, 0) AS cost)) FROM generators AS gen
-   LEFT JOIN costs USING (g) WHERE gen.used) AS generators,
+   LEFT JOIN key_costs AS costs USING (g) WHERE gen.used) AS generators,
   (SELECT ARRAY_AGG(t) FROM key_atoms AS t) AS keys, (SELECT ARRAY_AGG(t) FROM level_atoms AS t) AS levels
 ))) AS plan;
 
 CREATE OR REPLACE TEMP TABLE listing AS
 SELECT CAST(JSON_VALUE(k, '$.g') AS INT64) AS g FROM key_plan, UNNEST(JSON_QUERY_ARRAY(plan, '$.kept')) AS k;
+IF v_condition_3 THEN
+
+-- The build's plan is the run's: its generators are the only ones whose keys the index holds.
+CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.planned_keys AS SELECT g FROM listing;
+END IF;
+IF v_condition_3 THEN
+
+INSERT INTO `YOUR_PROJECT.nayose`.every_key SELECT g, key, id FROM made_keys WHERE g IN (SELECT g FROM listing);
+END IF;
+IF v_condition_3 THEN
+
+-- In the run's first batch every record is the batch's, so every block is.
+CREATE OR REPLACE TEMP TABLE key_blocks AS
+SELECT g, key, id, TRUE AS in_batch, n FROM (SELECT g, key, id, COUNT(*) OVER (PARTITION BY g, key) AS n FROM `YOUR_PROJECT.nayose`.every_key)
+WHERE n > 1;
+END IF;
+
+-- big_blocks holds key_blocks' rows of the blocks of v_oversized records or more, which only the gate (section 5) and
+-- the candidates read. They read them here, since BigQuery bills a scan of key_blocks whole whatever its WHERE keeps.
+CREATE OR REPLACE TEMP TABLE big_blocks AS SELECT * FROM key_blocks WHERE n >= v_oversized;
 
 -- twins gives each oversized block of a generator listing its head: the block that gates and lists its pairs. Blocks
 -- of two generators that hold the same records are twins, as a name's and its reading's are where every name is
@@ -3347,7 +3380,7 @@ FROM weighed
 WHERE points >= v_keep_from OR rule IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.nayose`.scored AS SELECT * FROM batch_scored WHERE FALSE;
-IF v_condition_3 THEN
+IF v_condition_4 THEN
 
 -- The pairs a record made again had leave scored, as batch_scored holds them scored again. A pair that its keys or
 -- rules no longer find, or that now scores under v_keep_from, is not kept. On BigQuery this DELETE bills scored whole,
@@ -3530,14 +3563,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT '44c27a924a78dcb10caeebff105eb0dd54474e628e5df604d9707c72610d7055' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT 'c60fecb22569a9d20f7baea7aa0caff66491f6a796c229185b542ef5102f14a0' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '44c27a924a78dcb10caeebff105eb0dd54474e628e5df604d9707c72610d7055', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'c60fecb22569a9d20f7baea7aa0caff66491f6a796c229185b542ef5102f14a0', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -3634,7 +3667,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '44c27a924a78dcb10caeebff105eb0dd54474e628e5df604d9707c72610d7055', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'c60fecb22569a9d20f7baea7aa0caff66491f6a796c229185b542ef5102f14a0', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.
