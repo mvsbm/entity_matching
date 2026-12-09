@@ -230,6 +230,7 @@ def test_the_smoke_run_makes_every_column_the_mapping_reads_and_checks_each_colu
     read = {c.name for c in made.find_all(sqlglot.exp.Column)} - {"*", *nayose.config()["input"]["lists"]}
     assert read <= checked, f"statement 1 doesn't check {read - checked}"
     assert set(re.findall(r"`(YOUR_PROJECT\.\w+)", text)) == {CONSOLE_DATASET, "YOUR_PROJECT.cif_dm_masked_data"}
+    assert re.findall(r"\.match\((.*?)\)", text) == [str(float(nayose.config()["score"]["keep_from"]))]  # the floor
 
 
 def test_data_console_holds_what_scripts_console_files_writes(tmp_path):  # docs/console.md's first test, never stale
