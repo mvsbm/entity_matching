@@ -213,7 +213,12 @@ all of the run's.
    share (the cost: the pairs its blocks hold with the batch), and the other generators list nothing in this job. A
    bigger run has a lower prior, so fewer patterns reach the floor, and a crowded field's own key (a birth date's, at
    a billion records) leaves its pairs to the keys pairing it with another field (`birth_postal`, `phone`). report.txt's
-   COVERAGE shows the plan, and any pattern at the floor no key surely lists.
+   COVERAGE shows the plan, and any pattern at the floor no key surely lists. A comparison whose agreeing levels all
+   weigh 0 bits (m = u) lends no key its atoms, so no key is kept for it: on a file whose CIF is one a record, handed
+   out in sequence, the CIF's deletion key listed 102M neighbours by chance (prod, 2026-12-09).
+   Oversized blocks that hold the same records under two generators (a name's and its reading's, where names are
+   written as read) are twins (`twins`): the first generator's block is gated once and lists their pairs once, with
+   both bits in each pair's mask. Smaller blocks are not compared: their pairs listed twice are kept once.
 5. The gate handles blocks of `oversized` records or more. Such a block is listed only if a sample of its pairs holds
    one at `search_floor` points or more (`gated`), because a block that big holds few true matches: a placeholder is
    read as missing and makes no key, so such a block is a crowded value its test let through (a dummy phone held by

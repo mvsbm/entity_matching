@@ -468,7 +468,10 @@ def plan(given: str) -> str:
     records that share one of its keys share) and each level's atoms (level_atoms: what every pair at the level
     shares, sure, and what most do, likely).
     A pattern, one level of each comparison, reaches the floor if the prior and its levels' bits do. A level with
-    variants (address's same address: the code's or the address's equality) gives a case for each. A generator
+    variants (address's same address: the code's or the address's equality) gives a case for each. A comparison none
+    of whose agreeing levels weighs more than 0 bits (m = u: the fit saw no match agree on it, so its agreements fall
+    on matches and non-matches alike, as IDs handed out one per record in sequence do) lends its atoms to no case: its
+    keys would list pairs by chance, as many as its neighbouring values make. A generator
     surely covers a case if all atoms of one of its alternatives are among the case's sure atoms, and likely covers
     it if they are among its sure and likely atoms. Each case keeps its cheapest generator that surely covers it, or,
     if none does, its cheapest that likely does. Every other generator is left out: what it would list, a cheaper key
@@ -484,9 +487,11 @@ def plan(given: str) -> str:
     labels = {(lv["comparison"], lv["gamma"]): lv["label"] for lv in given_plan["model"]}
     order = list(dict.fromkeys(lv["comparison"] for lv in given_plan["model"]))
     levels = [[-1, *sorted(g for c, g in bits if c == name)] for name in order]
+    evidence = {c for (c, g), b in bits.items() if g > 0 and b > 0}  # a comparison whose agreement says something
     atoms: dict = {}
     for a in given_plan["levels"]:
-        atoms.setdefault((a["comparison"], a["gamma"]), []).append((frozenset(a["sure"]), frozenset(a["likely"])))
+        if a["comparison"] in evidence:
+            atoms.setdefault((a["comparison"], a["gamma"]), []).append((frozenset(a["sure"]), frozenset(a["likely"])))
     cost = {x["name"]: x["cost"] for x in given_plan["generators"] if x.get("used", True)}
     trials = sorted(x["name"] for x in given_plan["generators"] if not x.get("used", True))
     alternatives: dict = {}

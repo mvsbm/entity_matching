@@ -432,6 +432,8 @@ CREATE OR REPLACE TEMP FUNCTION could_reach(bound ANY TYPE, floor ANY TYPE) AS (
 -- 4. The keys this job lists pairs with. key_plan (plan_keys: em.py's plan) finds the patterns of levels, one of each
 --    comparison, whose points reach @keep_from at the run's size, and keeps, for each, the cheapest generator whose
 --    keys surely list its pairs (key_atoms and level_atoms say what they share), else the cheapest that likely does.
+--    A comparison whose agreeing levels weigh nothing (m = u) lends no key its atoms: on a file whose IDs are one a
+--    record, handed out in sequence, a deletion key on the ID lists neighbours by chance.
 --    A generator's cost is the pairs its blocks hold with the batch's records. listing holds the generators kept. The
 --    others list nothing in this job, though their keys stay in the index: a cheaper key lists every pair they would
 --    have listed and could score at the floor. As a run grows, its prior falls, fewer patterns reach the floor, and a
@@ -458,6 +460,31 @@ SELECT TO_JSON_STRING(STRUCT(ARRAY_AGG(STRUCT(g, name)) AS kept)) AS plan FROM g
 CREATE OR REPLACE TEMP TABLE listing AS
 SELECT CAST(JSON_VALUE(k, '$.g') AS INT64) AS g FROM key_plan, UNNEST(JSON_QUERY_ARRAY(plan, '$.kept')) AS k;
 
+-- twins gives each oversized block of a generator listing its head: the block that gates and lists its pairs. Blocks
+-- of two generators that hold the same records are twins, as a name's and its reading's are where every name is
+-- written as read, and the head of them is the first generator's (head_g, head_key); it is gated once and lists their
+-- pairs once, with each twin's bit in mask. Any other block is its own head. Two blocks hold the same records if their
+-- sizes, least and greatest IDs and their IDs' hashes XORed are equal (shortcut: two other blocks equal on all four,
+-- 2^-60 apart, would be taken for twins, and one's pairs not listed). Only oversized blocks are compared: they are
+-- read from big_blocks, which BigQuery bills little, and hold most of a crowded name's pairs; a smaller block's pairs
+-- that another block lists too are listed twice and kept once.
+CREATE OR REPLACE TEMP TABLE twins AS
+WITH prints AS (
+  SELECT g, key, n, BIT_XOR(er_hash(id)) AS print, MIN(id) AS lo, MAX(id) AS hi
+  FROM big_blocks WHERE g IN (SELECT g FROM listing) GROUP BY g, key, n
+),
+sets AS (SELECT n, print, lo, hi, MIN(g) AS head_g, BIT_OR(1 << g) AS mask FROM prints GROUP BY n, print, lo, hi),
+heads AS (  -- the first generator's least key: its other blocks of the same records head themselves
+  SELECT s.n, s.print, s.lo, s.hi, MIN(p.key) AS head_key
+  FROM sets AS s JOIN prints AS p ON p.n = s.n AND p.print = s.print AND p.lo = s.lo AND p.hi = s.hi AND p.g = s.head_g
+  GROUP BY s.n, s.print, s.lo, s.hi
+)
+SELECT p.g, p.key, IF(p.g = s.head_g, p.g, s.head_g) AS head_g, IF(p.g = s.head_g, p.key, h.head_key) AS head_key,
+       s.mask
+FROM prints AS p
+JOIN sets AS s ON s.n = p.n AND s.print = p.print AND s.lo = p.lo AND s.hi = p.hi
+JOIN heads AS h ON h.n = p.n AND h.print = p.print AND h.lo = p.lo AND h.hi = p.hi;
+
 -- listed holds every pair that touches the batch and shares a block of fewer than @oversized records, of a generator
 -- listing. mask has one bit set for each generator whose keys list the pair.
 CREATE OR REPLACE TEMP TABLE listed AS
@@ -475,7 +502,8 @@ GROUP BY l, r;
 --    touching the batch number about 10 × 200.
 --    A big block holds few true matches. A placeholder makes no key, as records.sql blanks it first, so a big block
 --    is a crowded value that records.sql's test let through: a dummy phone held by too few customers, say.
---    The gate tests only the blocks of the generators listing, and never lists a block of more than @largest_listed
+--    The gate tests only the heads of the blocks of the generators listing (a twin takes its head's verdict), and
+--    never lists a block of more than @largest_listed
 --    records: its pairs touching the batch would number up to its size squared, and the keys pairing its field with
 --    another list the pairs that could reach the floor (shortcut: a pair that only such a block holds is lost; the
 --    report counts the blocks it leaves).
@@ -484,7 +512,10 @@ WITH ranked AS (  -- nth_in_block is a record's place in its block by hash, and 
   SELECT g, key, id, in_batch,
          ROW_NUMBER() OVER (PARTITION BY g, key ORDER BY er_hash(id)) AS nth_in_block,
          IF(in_batch, ROW_NUMBER() OVER (PARTITION BY g, key, in_batch ORDER BY er_hash(id)), NULL) AS nth_in_batch
-  FROM big_blocks WHERE g IN (SELECT g FROM listing) AND n <= @largest_listed
+  FROM big_blocks AS k
+  WHERE g IN (SELECT g FROM listing) AND n <= @largest_listed  -- and a twin leaves its sample to its head
+    AND NOT EXISTS (SELECT 1 FROM twins AS t
+                    WHERE t.g = k.g AND t.key = k.key AND (t.head_g <> k.g OR t.head_key <> k.key))
 )
 SELECT DISTINCT a.g, a.key, LEAST(a.id, b.id) AS l, GREATEST(a.id, b.id) AS r
 FROM ranked AS a JOIN ranked AS b ON a.g = b.g AND a.key = b.key AND a.id <> b.id
@@ -518,20 +549,23 @@ SELECT z.g, z.key, z.n AS records, pairs_of(z.n) AS pairs,
             WHEN COALESCE(s.sampled, 0) = 0 THEN 'skipped: other keys list its sampled pairs'
             ELSE 'skipped: no sampled pair reaches the floor' END AS verdict
 FROM (SELECT DISTINCT g, key, n FROM big_blocks) AS z
-LEFT JOIN stats AS s ON s.g = z.g AND s.key = z.key;
+LEFT JOIN twins AS t ON t.g = z.g AND t.key = z.key
+LEFT JOIN stats AS s ON s.g = COALESCE(t.head_g, z.g) AND s.key = COALESCE(t.head_key, z.key);
 
 
 -- 6. The candidates. They are the pairs in listed, and every pair of a listed oversized block that touches the batch.
---    Each comes with the generators whose keys listed it.
+--    Each comes with the generators whose keys listed it. A listed oversized block lists its pairs if it is its
+--    twins' head.
 CREATE OR REPLACE TABLE cands AS
 WITH listed_or_gated AS (
   SELECT l, r, mask FROM listed
   UNION ALL
-  SELECT LEAST(a.id, b.id), GREATEST(a.id, b.id), 1 << a.g
+  SELECT LEAST(a.id, b.id), GREATEST(a.id, b.id), COALESCE(t.mask, 1 << a.g)
   FROM big_blocks AS a  -- a gated block is a big one
   JOIN big_blocks AS b ON a.g = b.g AND a.key = b.key AND a.id <> b.id AND (NOT b.in_batch OR a.id < b.id)
   JOIN gated AS z ON z.g = a.g AND z.key = a.key
-  WHERE a.in_batch AND z.verdict = 'listed'
+  LEFT JOIN twins AS t ON t.g = a.g AND t.key = a.key
+  WHERE a.in_batch AND z.verdict = 'listed' AND (t.g IS NULL OR (t.head_g = a.g AND t.head_key = a.key))
 ),
 pairs AS (SELECT l, r, BIT_OR(mask) AS mask FROM listed_or_gated GROUP BY l, r),
 generator_names AS (  -- each mask becomes the generators' names, in their order, joined by +
