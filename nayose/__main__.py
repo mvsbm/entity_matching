@@ -100,11 +100,20 @@ def clock(seconds: float) -> str:
     return f"{m // 60}:{m % 60:02d}:{s:02d}" if m >= 60 else f"{m}:{s:02d}"
 
 
+def width() -> int:
+    """Return the columns of the console stderr writes to (its own: stdout may go to a file), else COLUMNS or 80 (a
+    console that says 0 too), but one: a line as wide as a Windows console wraps."""
+    columns = 0
+    with contextlib.suppress(OSError, ValueError):
+        columns = os.get_terminal_size(sys.stderr.fileno()).columns
+    return (columns or shutil.get_terminal_size().columns) - 1
+
+
 def say(line: str) -> None:
     """Write a line on stderr, over the progress line if one is drawn: the next draw puts it back below."""
     with DRAWING:
         if sys.stderr.isatty():
-            sys.stderr.write("\r" + " " * (shutil.get_terminal_size().columns - 1) + "\r")
+            sys.stderr.write("\r" + " " * width() + "\r")
         print(line, file=sys.stderr, flush=True)
 
 
@@ -141,10 +150,11 @@ class Progress:
         self.stop.set()
         with DRAWING:
             if self.shown:
-                sys.stderr.write("\r" + " " * (shutil.get_terminal_size().columns - 1) + "\r")
+                sys.stderr.write("\r" + " " * width() + "\r")
         if kind is None:
             self.kept[self.job] = {label: round(seconds, 3) for label, seconds in self.done.items()}
-            self.path.write_text(json.dumps(self.kept, ensure_ascii=False, indent=1), encoding="utf-8")
+            with contextlib.suppress(OSError):  # a file another program holds (Windows): the job is done all the same
+                self.path.write_text(json.dumps(self.kept, ensure_ascii=False, indent=1), encoding="utf-8")
 
     def told(self, label: str, seconds: float | None = None) -> None:
         """Take a statement's start (no `seconds`) or its end (nayose.ON_STATEMENT, report)."""
@@ -174,10 +184,10 @@ class Progress:
                     else "this step is past its estimate" if over else f"about {clock(left)} left")
             text = (f"[{'#' * round(share * 20):-<20}] {share:4.0%}  {clock(elapsed)} so far | {tail}"
                     + (f" | now: {key} ({clock(running_for)})" if key else ""))  # ASCII: any console's code page
-            width = shutil.get_terminal_size().columns - 1
+            columns = width()
             with DRAWING:
                 if not self.stop.is_set():
-                    sys.stderr.write("\r" + text[:width].ljust(width))
+                    sys.stderr.write("\r" + text[:columns].ljust(columns))
                     sys.stderr.flush()
 
 
