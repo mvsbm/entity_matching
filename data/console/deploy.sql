@@ -648,12 +648,15 @@ def sensible_m(model: dict, filled: set[tuple[str, str]]) -> list[list]:
       exact level's m was filled as its u), a fuzzy agreement only means neighbouring values, such as IDs handed out
       in sequence: no evidence, so m = u and the level weighs 0 bits.
     - Partial agreement is never more evidence against a match than none: a level weighs at least its else level.
+    - A closer agreement is never less evidence than a looser one: a level weighs at least each level the comparison
+      reads after it (a same address at least a same postal code), so more points never mean a match less likely.
     """
     out = []
     for name in comparisons(model["levels"]):
         its_levels = [lv for lv in model["levels"] if lv["comparison"] == name]
         out += fuzzy_without_exact(name, its_levels, filled)
         out += at_least_else(name, its_levels)
+        out += at_least_looser(name, its_levels)
     return out
 
 
@@ -683,6 +686,19 @@ def at_least_else(name: str, its_levels: list[dict]) -> list[list]:
             was = round(math.log2(lv["m"] / lv["u"]), 2)
             out.append([name, lv["label"], "less than no agreement: the else level's weight", was])
             lv["m"] = lv["u"] * floor
+    return out
+
+
+def at_least_looser(name: str, its_levels: list[dict]) -> list[list]:
+    """Raise each level of a comparison that weighs less than a level read after it (a lower gamma, not else) to that
+    weight; return what changed."""
+    out, floor = [], 0.0
+    for lv in sorted((lv for lv in its_levels if lv["agreement"] != ELSE), key=lambda lv: lv["gamma"]):
+        if floor and lv["m"] / lv["u"] < floor:
+            was = round(math.log2(lv["m"] / lv["u"]), 2)
+            out.append([name, lv["label"], "less than a looser agreement: that level's weight", was])
+            lv["m"] = lv["u"] * floor
+        floor = max(floor, lv["m"] / lv["u"])
     return out
 
 
@@ -1190,12 +1206,15 @@ def sensible_m(model: dict, filled: set[tuple[str, str]]) -> list[list]:
       exact level's m was filled as its u), a fuzzy agreement only means neighbouring values, such as IDs handed out
       in sequence: no evidence, so m = u and the level weighs 0 bits.
     - Partial agreement is never more evidence against a match than none: a level weighs at least its else level.
+    - A closer agreement is never less evidence than a looser one: a level weighs at least each level the comparison
+      reads after it (a same address at least a same postal code), so more points never mean a match less likely.
     """
     out = []
     for name in comparisons(model["levels"]):
         its_levels = [lv for lv in model["levels"] if lv["comparison"] == name]
         out += fuzzy_without_exact(name, its_levels, filled)
         out += at_least_else(name, its_levels)
+        out += at_least_looser(name, its_levels)
     return out
 
 
@@ -1225,6 +1244,19 @@ def at_least_else(name: str, its_levels: list[dict]) -> list[list]:
             was = round(math.log2(lv["m"] / lv["u"]), 2)
             out.append([name, lv["label"], "less than no agreement: the else level's weight", was])
             lv["m"] = lv["u"] * floor
+    return out
+
+
+def at_least_looser(name: str, its_levels: list[dict]) -> list[list]:
+    """Raise each level of a comparison that weighs less than a level read after it (a lower gamma, not else) to that
+    weight; return what changed."""
+    out, floor = [], 0.0
+    for lv in sorted((lv for lv in its_levels if lv["agreement"] != ELSE), key=lambda lv: lv["gamma"]):
+        if floor and lv["m"] / lv["u"] < floor:
+            was = round(math.log2(lv["m"] / lv["u"]), 2)
+            out.append([name, lv["label"], "less than a looser agreement: that level's weight", was])
+            lv["m"] = lv["u"] * floor
+        floor = max(floor, lv["m"] / lv["u"])
     return out
 
 
@@ -1927,7 +1959,7 @@ DECLARE v_search_floor FLOAT64 DEFAULT CAST(-7.0 AS FLOAT64);
 DECLARE v_largest_listed INT64 DEFAULT 2000;
 DECLARE v_outside INT64 DEFAULT 0;
 DECLARE v_given BOOL DEFAULT FALSE;
-DECLARE v_looks STRING DEFAULT '{"full_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000]+$", "person_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000]+$", "given_name": "^[ァ-ヴーｦ-ﾟ]{1,12}$", "any_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000()（）]+$", "address": "[都道府県市区町村].*[0-9０-９]", "address_code": "^[0-9]{5,}$", "postal_code": "^〒?[0-9０-９]{3}[-－]?[0-9０-９]{4}$", "prefecture": "^(北海道|東京都|京都府|大阪府|.{2,3}県)$", "town_code": "^[0-9]{11}$", "city": "[市区町村郡]$", "phone": "^(0[0-9]{9,10}|[0-9]{4})$", "customer_id": "^[0-9]{8,}$", "birth_date": "^((19|20)?[0-9]{2})[-/.]?[01][0-9][-/.]?[0-3][0-9]$", "company_name": "コクリツケンキュウカイハツホウジン|コクリツケンキユウカイハツホウジン|ユウゲンセキニンチュウカンホウジン|ユウゲンセキニンチユウカンホウジン|トクテイヒエイリカツドウホウジン|ムゲンセキニンチュウカンホウジン|ムゲンセキニンチユウカンホウジン|シャカイホケンロウムシホウジン|シヤカイホケンロウムシホウジン|ドクリツギョウセイホウジン|ドクリツギヨウセイホウジン|イッパンザイダンホウジン|イッパンシャダンホウジン|イツパンザイダンホウジン|イツパンシヤダンホウジン|イリョウホウジンザイダン|イリョウホウジンシャダン|イリヨウホウジンザイダン|イリヨウホウジンシヤダン|ギョウセイショシホウジン|ギヨウセイシヨシホウジン|コウエキザイダンホウジン|コウエキシャダンホウジン|コウエキシヤダンホウジン|コウリツダイガクホウジン|コクリツダイガクホウジン|カンリクミアイホウジン|シャカイフクシホウジン|シヤカイフクシホウジン|ノウジクミアイホウジン|コウセイホゴホウジン|シホウショシホウジン|シホウシヨシホウジン|シュウキョウホウジン|シユウキヨウホウジン|特定非営利活動法人|イリョウホウジン|イリヨウホウジン|カブシキガイシャ|カブシキガイシヤ|ガッコウホウジン|ガツコウホウジン|ゴウドウガイシャ|ゴウドウガイシヤ|ゴウメイガイシャ|ゴウメイガイシヤ|ゼイリシホウジン|ベンゴシホウジン|ユウゲンガイシャ|ユウゲンガイシヤ|ゴウシガイシャ|ゴウシガイシヤ|ソウゴガイシャ|ソウゴガイシヤ|一般社団法人|一般財団法人|公益社団法人|公益財団法人|医療法人社団|医療法人財団|社会福祉法人|\\\\(シホウ\\\\)|\\\\(ギヨ\\\\)|\\\\(ケン\\\\)|\\\\(ゼイ\\\\)|\\\\(ダイ\\\\)|\\\\(ノウ\\\\)|\\\\(ホゴ\\\\)|医療法人|合同会社|合名会社|合資会社|学校法人|宗教法人|有限会社|株式会社|相互会社|\\\\(カ\\\\)|\\\\(シ\\\\)|\\\\(ソ\\\\)|\\\\(ド\\\\)|\\\\(メ\\\\)|\\\\(ユ\\\\)|\\\\(同\\\\)|\\\\(名\\\\)|\\\\(有\\\\)|\\\\(株\\\\)|\\\\(資\\\\)|カ\\\\)|ユ\\\\)|^(?:シユウ|トクヒ|シホウ|チユウ|ザイ|シヤ|ガク|フク|ホゴ|ドク|ベン|ギヨ|ゼイ|ダイ|ノウ|ケン|カ|ユ|メ|シ|ド|ソ|イ)\\\\)|\\\\((?:シホウ|カンリ|ロウム|ギヨ|ゼイ|ダイ|ノウ|カ|ユ|メ|シ|ド|ソ|イ)$"}';
+DECLARE v_looks STRING DEFAULT '{"full_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000]+$", "person_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000]+$", "given_name": "^[ァ-ヴーｦ-ﾟ]{1,12}$", "company_name": "^[ァ-ヴー・ｦ-ﾟA-Za-zＡ-Ｚａ-ｚ0-9０-９&＆.．,，\\\\-－\\\\s\U00003000()（）]+$", "any_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000()（）]+$", "address": "[都道府県市区町村].*[0-9０-９]", "address_code": "^[0-9]{5,}$", "postal_code": "^〒?[0-9０-９]{3}[-－]?[0-9０-９]{4}$", "prefecture": "^(北海道|東京都|京都府|大阪府|.{2,3}県)$", "town_code": "^[0-9]{10,11}$", "city": "[市区町村郡]$", "phone": "^(0[0-9]{9,10}|[0-9]{4})$", "customer_id": "^[0-9]{8,}$", "birth_date": "^((19|20)?[0-9]{2})[-/.]?[01][0-9][-/.]?[0-3][0-9]$"}';
 DECLARE v_edges ARRAY<FLOAT64> DEFAULT ARRAY<FLOAT64>[CAST(-20.0 AS FLOAT64), CAST(-10.0 AS FLOAT64), CAST(-7.0 AS FLOAT64), CAST(0.0 AS FLOAT64), CAST(4.0 AS FLOAT64), CAST(6.0 AS FLOAT64), CAST(8.0 AS FLOAT64), CAST(10.0 AS FLOAT64), CAST(14.0 AS FLOAT64), CAST(18.0 AS FLOAT64)];
 DECLARE v_floor FLOAT64 DEFAULT CAST(4.0 AS FLOAT64);
 DECLARE v_sample_records INT64 DEFAULT 10000;
@@ -1950,7 +1982,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.nayose_poc`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose_poc`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose_poc`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose_poc`.method) IS DISTINCT FROM '2effa867b4bf72a95955954dcb42a082e420d67e18657b5171ec99bd41029a48', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose_poc`.method) IS DISTINCT FROM '513389c530b0834bdb718bd04a5126736bb190c3362429c3a6e354e16a59065b', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 IF v_new_run AND EXISTS (SELECT 1 FROM `YOUR_PROJECT.nayose_poc`.INFORMATION_SCHEMA.TABLES WHERE table_name = 'given_model') THEN
 SET v_refit = FALSE;
@@ -2183,23 +2215,32 @@ FROM admitted;
 
 
 -- 3. A name counts once, even if it is in two fields. If a person field and the company field hold the same name
---    once kana_fold is applied, as they do when one column is mapped to both, the name is one piece of evidence. It is
---    kept in the company field if it holds a written legal form (v_legal_regex), and in the person fields otherwise.
---    sided holds each record once, with each name in its one field.
+--    as the company comparison reads it, without a legal form (v_legal_regex) once kana_fold is applied, or one of the
+--    two begins the other (a column cut short), the name is one piece of evidence. So it is when one column is mapped
+--    to both, or when an organization's record holds its name in the person columns with its legal form and in
+--    NYS_CNV_O_NAME_KANA without. It is kept in the company field if that holds a written legal form, and in the
+--    person fields otherwise, there the longer of the two (the company's if neither is), where person_name weighs it
+--    by how many records hold it. sided holds each record once, with each name in its one field.
 CREATE OR REPLACE TEMP TABLE sided AS
-WITH same AS (
+WITH read_as AS (
+  SELECT *,
+    NULLIF(TRANSLATE(REGEXP_REPLACE(full_name, v_legal_regex, ''), v_kana_fold_from, v_kana_fold_to), '') AS f,
+    NULLIF(TRANSLATE(REGEXP_REPLACE(person_name, v_legal_regex, ''), v_kana_fold_from, v_kana_fold_to), '') AS p,
+    NULLIF(TRANSLATE(REGEXP_REPLACE(company_name, v_legal_regex, ''), v_kana_fold_from, v_kana_fold_to), '') AS c
+  FROM standardized
+),
+same AS (
   SELECT *,
     COALESCE(REGEXP_CONTAINS(company_name, v_legal_regex), FALSE) AS written,
-    COALESCE(NULLIF(TRANSLATE(full_name, v_kana_fold_from, v_kana_fold_to), '')
-             = NULLIF(TRANSLATE(company_name, v_kana_fold_from, v_kana_fold_to), ''), FALSE) AS same_full,
-    COALESCE(NULLIF(TRANSLATE(person_name, v_kana_fold_from, v_kana_fold_to), '')
-             = NULLIF(TRANSLATE(company_name, v_kana_fold_from, v_kana_fold_to), ''), FALSE) AS same_person
-  FROM standardized
+    COALESCE(STARTS_WITH(f, c) OR STARTS_WITH(c, f), FALSE) AS same_full,
+    COALESCE(STARTS_WITH(p, c) OR STARTS_WITH(c, p), FALSE) AS same_person
+  FROM read_as
 )
 SELECT
-  * EXCEPT (full_name, person_name, company_name, written, same_full, same_person),
+  * EXCEPT (full_name, person_name, company_name, written, same_full, same_person, f, p, c),
   IF(same_full AND written, NULL, full_name) AS full_name,
-  IF(same_person AND written, NULL, person_name) AS person_name,
+  IF(same_person AND written, NULL, IF(same_person AND LENGTH(c) >= LENGTH(p), company_name, person_name))
+    AS person_name,
   IF((same_full OR same_person) AND NOT written, NULL, company_name) AS company_name
 FROM same;
 
@@ -3647,14 +3688,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose_poc`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose_poc`.method AS SELECT '2effa867b4bf72a95955954dcb42a082e420d67e18657b5171ec99bd41029a48' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose_poc`.method AS SELECT '513389c530b0834bdb718bd04a5126736bb190c3362429c3a6e354e16a59065b' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose_poc`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose_poc`.method) IS DISTINCT FROM '2effa867b4bf72a95955954dcb42a082e420d67e18657b5171ec99bd41029a48', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose_poc`.method) IS DISTINCT FROM '513389c530b0834bdb718bd04a5126736bb190c3362429c3a6e354e16a59065b', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -3751,7 +3792,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose_poc`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose_poc`.method) IS DISTINCT FROM '2effa867b4bf72a95955954dcb42a082e420d67e18657b5171ec99bd41029a48', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose_poc`.method) IS DISTINCT FROM '513389c530b0834bdb718bd04a5126736bb190c3362429c3a6e354e16a59065b', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

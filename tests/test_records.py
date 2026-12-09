@@ -259,3 +259,15 @@ def test_a_company_placeholder_leaves_a_person_s_name_and_an_empty_value_or_one_
     pair = "FROM records AS x, records AS y WHERE x.id = '00901' AND y.id = '00902'"
     assert engine.rows(f"SELECT gamma_company(x, y), gamma_address(x, y), gamma_birth(x, y), household(x, y) {pair}") == [
         (-1, -1, 2, False)]  # nothing to compare is missing, not a disagreement; household is never empty
+
+
+def test_an_organization_s_name_in_the_person_columns_too_counts_once_as_person_name(tmp_path):
+    row = lambda i, **k: {c: None for c in COLUMNS} | {"CONT_ID": f"{i:05d}"} | k
+    rows = [row(1, FULL_NAME_KANA="ｶﾌﾞｼｷｶﾞｲｼｬﾔﾏﾀﾞｼｮｳｼﾞ", NYS_CNV_O_NAME_KANA="ﾔﾏﾀﾞｼｮｳｼﾞ"),  # its legal form on one side
+            row(2, FULL_NAME_KANA="ヤマダショウジトウキョウシ", NYS_CNV_O_NAME_KANA="ヤマダショウジトウキョウシテン"),  # cut short
+            row(3, FULL_NAME_KANA="スズキイチロウ", NYS_CNV_O_NAME_KANA="スズキショウテン")]  # a person and their shop: two
+    pd.DataFrame(rows, columns=COLUMNS).astype("string").to_parquet(tmp_path / "in.parquet", index=False)
+    new = nayose_records(tmp_path / "in.parquet")[0].set_index("id")
+    sides = {i: tuple(None if pd.isna(v) else v for v in new.loc[i, ["person_name", "company_name"]]) for i in new.index}
+    assert sides == {"00001": ("ヤマダショウジ", None), "00002": ("ヤマダショウジトウキョウシテン", None),
+                     "00003": ("スズキイチロウ", "スズキショウテン")}

@@ -738,7 +738,8 @@ def report_reviewed(engine: Engine) -> list[str]:
                 f"SELECT {band_sql(edges)} AS band, COUNT(*), COUNT(CASE WHEN d.decision = 'match' THEN 1 END) "
                 "FROM decisions AS d JOIN scored AS s USING (id_l, id_r) WHERE d.latest GROUP BY band ORDER BY band")
             .fetchall()]
-    none = ["  none yet: python -m nayose match --out RUN --threshold 0 --sample 400 lists pairs across the bands for "
-            "people to decide; python -m nayose decide FILE --out RUN reads them back"]
+    keep_from = nayose.config()["score"]["keep_from"]  # the floor config.toml sets, never a number of the report's
+    none = [f"  none yet: python -m nayose match --out RUN --threshold {keep_from:g} --sample N lists N pairs "
+            "across the bands for people to decide; python -m nayose decide FILE --out RUN reads them back"]
     return ["REVIEWED  (people's latest decisions on the scored pairs, by their points)",
             *(text_table(pd.DataFrame(rows)) if rows else none), ""]
