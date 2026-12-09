@@ -205,7 +205,10 @@ all of the run's.
    one character deleted, and some a name's reading; every_phone's, each number of a phone list, its first and its
    other. A build's report.txt tries 6 keys more on the run (TRIAL KEYS, reporting.py's TRIALS).
 3. The model's bits (`level_bits`), and an exact upper bound on each pair's points from its equalities and lengths
-   alone (`bound_of`). The costly fuzzy comparisons run only on the pairs that could reach `keep_from`.
+   alone (`bound_of`). The costly fuzzy comparisons run only on the pairs that could reach `keep_from`. A pair of the
+   same name weighs by how many of the run's records hold it (`name_counts`): a name n records hold shares by chance
+   (n − 1)/(named − 1) of the time, so the rarer, the more bits; weighed over the records, these u average to the
+   level's. The bound, the gate and the key plan take a name two records hold, the most the level gives.
 4. The key plan (`key_plan`, `em.plan`, a Python UDF as `fit_model` is). Each pattern of levels, one of each
    comparison, whose points reach `keep_from` at the run's size says what its pairs share for sure: `level_atoms`
    says what each level guarantees (an equal name is equal folded and read, one digit off is one deletion apart), and

@@ -32,6 +32,7 @@ The run's SQL files, its tables, its jobs and each job's data flow, all drawn fr
 | `rule_keys` | Each record's keys for the rules. | `i`, `key`, `id` |
 | `every_key` | Each record's keys for finding pairs: the key index. | `g`, `key`, `id` |
 | `planned_keys` | The generators the build's key plan kept: the only ones the index holds keys of. | `g` |
+| `name_counts` | Each name's records: the fewer, the more two records sharing it weigh. | `person_name`, `n` |
 | `cands` | The latest batch's candidate pairs. | `l`, `r`, `generators` |
 | `scored` | Every pair kept, with its points. | `id_l`, `id_r`, `points`, `rule` |
 | `decisions` | Every decision people gave, by round. | `id_l`, `id_r`, `decision`, `latest` |
@@ -134,6 +135,10 @@ erDiagram
     FLOAT64 file_m
     FLOAT64 file_u
     FLOAT64 bits
+  }
+  name_counts {
+    STRING person_name
+    INT64 n
   }
   placeholders {
     STRING field
@@ -297,6 +302,7 @@ flowchart LR
   gold[(gold)]
   input[/input/]
   model[(model)]
+  name_counts[(name_counts)]
   placeholders[(placeholders)]
   planned_keys[(planned_keys)]
   records[(records)]
@@ -319,6 +325,10 @@ flowchart LR
   model -->|score| every_key
   model -->|score| planned_keys
   model -->|score| scored
+  name_counts -->|score| cands
+  name_counts -->|score| every_key
+  name_counts -->|score| planned_keys
+  name_counts -->|score| scored
   placeholders -->|score| cands
   placeholders -->|score| every_key
   placeholders -->|score| planned_keys
@@ -332,6 +342,7 @@ flowchart LR
   records -->|fit| fit
   records -->|decide| gold
   records -->|fit| model
+  records -->|score| name_counts
   records -->|records| placeholders
   records -->|score| planned_keys
   records -->|score| rule_keys
