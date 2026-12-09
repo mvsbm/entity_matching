@@ -25,7 +25,7 @@ Records as Parquet. Locally, a file, a folder of them or a quoted glob, joined b
 | `full_name` | FULL_NAME_KANA | rules |
 | `person_name` | FULL_NAME_KANA, else O_PERSON_NAME_KANA, else LAST_NAME_KANA and GIVEN_NAME_KANA joined, else NYS_CNV_P_NAME_KANA (a person's) | the name comparison, rules, generators, the prior, the fit's sample |
 | `given_name` | GIVEN_NAME_KANA | the name comparison, rules, generators, the household label |
-| `company_name` | NYS_CNV_O_NAME_KANA (an organization's), else ORG_NAME_KANA | the company comparison, rules, generators |
+| `company_name` | NYS_CNV_P_NAME_KANA where no person's column is filled (the name columns hold a person's name or an organization's alike), else NYS_CNV_O_NAME_KANA, else ORG_NAME_KANA | the company comparison, rules, generators |
 | `any_name` | person_name's columns, else company_name's | the name-initial generators |
 | `address` | STD_ADDRESS_ADDRESS, else ORIGINAL_ADDRESS_ADDRESS, else STD_ADDRESS, else ORIGINAL_ADDRESS | the address comparison, rules, generators |
 | `address_code` | SOURCE_ADDR_CD_ADDRESS, else SOURCE_ADDR_CD | the address comparison, rules, generators |
@@ -33,6 +33,7 @@ Records as Parquet. Locally, a file, a folder of them or a quoted glob, joined b
 | `prefecture` | ADDRESS_ONE_ADDRESS, else ADDRESS_ONE | generators |
 | `town_code`, `city` | ADDR_CD_ADDRESS, ADDRESS_TWO_ADDRESS, else ADDR_CD, ADDRESS_TWO | report.txt only |
 | `phone` | PHONE_NUM_PHONE (the whole number), else PHONE_NUM_4 (its last four digits) | the phone comparison, rules, generators, the prior |
+| `other_phone` | PHONE_NUM_PHONE's last number, if it isn't the first | report.txt's TRIAL KEYS only (every_phone) |
 | `customer_id` | CIF_ID_IDENTIFIER, else CIF_ID | the cif comparison, rules, generators |
 | `birth_date` | BIRTH_DT, else BIRTH_DATE | the birth comparison, generators, the household label, the prior |
 

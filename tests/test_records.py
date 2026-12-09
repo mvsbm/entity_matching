@@ -30,20 +30,27 @@ def nayose_records(path: Path) -> tuple[pd.DataFrame, DuckDB]:
 
 def test_the_real_file_s_lists_give_their_first_item_and_its_names_their_own_fields(tmp_path):
     pd.DataFrame({
-        "CONT_ID": ["1", "2", "3"],
-        "NYS_CNV_P_NAME_KANA": ["ヤマダタロウ", None, None],  # a person's name
-        "NYS_CNV_O_NAME_KANA": [None, "ヤマダショウジ", None],  # an organization's
-        "PHONE_NUM_PHONE": [[None, "09012345678"], ["0312345678", "0398765432"], None],  # the first item not NULL
-        "CIF_ID_IDENTIFIER": [[12345678901], None, [None]],  # numbers, read as text
-        "POST_CD_ADDRESS": ["1000005", None, None],  # a list column given plain: a list of that one item
-        "BIRTH_DT": ["19900102", None, None],
+        "CONT_ID": ["1", "2", "3", "4", "5"],
+        # a person's name; an organization's, written with its legal form, in the same column; a person's again,
+        # written its own way, where the person's columns hold it
+        "NYS_CNV_P_NAME_KANA": ["ヤマダタロウ", None, None, "株式会社ヤマダショウジ", "スズキイチロ"],
+        "FULL_NAME_KANA": [None, None, None, None, "スズキイチロウ"],
+        "NYS_CNV_O_NAME_KANA": [None, "ヤマダショウジ", None, None, None],  # an organization's
+        # the first item not NULL, and the last if it is another number
+        "PHONE_NUM_PHONE": [[None, "09012345678"], ["0312345678", "0398765432"], None, None, ["03-1234-5678", "0312345678"]],
+        "CIF_ID_IDENTIFIER": [[12345678901], None, [None], None, None],  # numbers, read as text
+        "POST_CD_ADDRESS": ["1000005", None, None, None, None],  # a list column given plain: a list of that one item
+        "BIRTH_DT": ["19900102", None, None, None, None],
     }).to_parquet(tmp_path / "real.parquet", index=False)  # every other column lacking, STD_ADDRESS_ADDRESS among them
     records, _ = nayose_records(tmp_path / "real.parquet")
-    got = records.set_index("id")[["person_name", "company_name", "phone", "customer_id", "postal_code", "birth_date"]]
+    got = records.set_index("id")[["person_name", "company_name", "phone", "other_phone", "customer_id", "postal_code",
+                                   "birth_date"]]
     got = got.astype(object).where(got.notna(), None)
-    assert got.loc["1"].tolist() == ["ヤマダタロウ", None, "09012345678", "12345678901", "1000005", "19900102"]
-    assert got.loc["2"].tolist() == [None, "ヤマダショウジ", "0312345678", None, None, None]
+    assert got.loc["1"].tolist() == ["ヤマダタロウ", None, "09012345678", None, "12345678901", "1000005", "19900102"]
+    assert got.loc["2"].tolist() == [None, "ヤマダショウジ", "0312345678", "0398765432", None, None, None]
     assert got.loc["3"].isna().all()
+    assert got.loc["4"].tolist()[:2] == [None, "株式会社ヤマダショウジ"]
+    assert got.loc["5"].tolist()[:4] == ["スズキイチロウ", None, "0312345678", None]  # one number, written two ways
 
 
 def test_what_the_reader_fixes_sets_aside_and_reads_as_missing_is_as_recorded(tmp_path):

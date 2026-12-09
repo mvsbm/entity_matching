@@ -25,7 +25,8 @@
 --    the run's first.
 CREATE TABLE IF NOT EXISTS records (
   id STRING, given_name STRING, any_name STRING, address STRING, address_code STRING, postal_code STRING,
-  prefecture STRING, town_code STRING, city STRING, phone STRING, customer_id STRING, birth_date STRING,
+  prefecture STRING, town_code STRING, city STRING, phone STRING, other_phone STRING, customer_id STRING,
+  birth_date STRING,
   full_name STRING, person_name STRING,
   company_name STRING, person_name__kana_fold STRING, company_name__nfkc_strip_legal_form_kana_fold STRING,
   address__address STRING, postal_code__first3 STRING, any_name__initial STRING, given_name__kana_fold STRING,
@@ -106,6 +107,7 @@ SELECT
   NULLIF(town_code, '') AS town_code,
   NULLIF(city, '') AS city,
   NULLIF(REGEXP_REPLACE(nfkc(phone), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS phone,
+  NULLIF(REGEXP_REPLACE(nfkc(other_phone), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS other_phone,
   NULLIF(REGEXP_REPLACE(nfkc(customer_id), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS customer_id,
   -- padded: twice, as one pass leaves a part whose separator before it the last match took
   NULLIF(REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(nfkc(birth_date), r'([^0-9])([0-9])([^0-9]|$)', r'\10\2\3'),
@@ -157,6 +159,9 @@ FROM same;
 --    (Its customers only grow, so it holds as many as it did when found.) So a batch given twice changes nothing.
 --    A run placeholder stays one even where a build of the run's records would no longer find it. With @lookup, no
 --    placeholder is found and no count changes.
+--    other_phone, a phone list's other number, is read as missing if it is a phone placeholder or the record's phone.
+--    shortcut: other_phone isn't counted, so a number held only as records' other number is never a placeholder;
+--    count it with phone if keys come to read it.
 -- known keeps the run's placeholders from before this batch, since placeholders is replaced below.
 CREATE OR REPLACE TEMP TABLE known AS SELECT * FROM placeholders;
 
@@ -234,8 +239,8 @@ WHERE k.field IS NULL;
 -- INSERT below makes their copies again, with the batch's.
 -- when: EXISTS (SELECT 1 FROM new_placeholders)
 CREATE OR REPLACE TEMP TABLE redone AS
-SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, customer_id,
-       birth_date, full_name, person_name,
+SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, other_phone,
+       customer_id, birth_date, full_name, person_name,
        company_name, customer, batch
 FROM records
 WHERE person_name IN (SELECT value FROM new_placeholders WHERE field = 'person_name')
@@ -243,14 +248,15 @@ WHERE person_name IN (SELECT value FROM new_placeholders WHERE field = 'person_n
    OR address_code IN (SELECT value FROM new_placeholders WHERE field = 'address_code')
    OR address IN (SELECT value FROM new_placeholders WHERE field = 'address')
    OR phone IN (SELECT value FROM new_placeholders WHERE field = 'phone')
+   OR other_phone IN (SELECT value FROM new_placeholders WHERE field = 'phone')
    OR birth_date IN (SELECT value FROM new_placeholders WHERE field = 'birth_date')
    OR customer_id IN (SELECT value FROM new_placeholders WHERE field = 'customer_id');
 
 -- If the batch found no placeholder, redone is empty, with the same columns, and no record is made again.
 -- when: NOT EXISTS (SELECT 1 FROM new_placeholders)
 CREATE OR REPLACE TEMP TABLE redone AS
-SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, customer_id,
-       birth_date, full_name, person_name,
+SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, other_phone,
+       customer_id, birth_date, full_name, person_name,
        company_name, customer, batch
 FROM records WHERE FALSE;
 
@@ -261,13 +267,13 @@ DELETE FROM records WHERE id IN (SELECT id FROM redone);
 INSERT INTO records
 -- made holds the batch's records and the run's records made again, with their fields but not yet their copies.
 WITH made AS (
-  SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, customer_id,
-         birth_date, full_name, person_name,
+  SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, other_phone,
+         customer_id, birth_date, full_name, person_name,
          company_name, COALESCE('c' || customer_id, 'r' || id) AS customer, (SELECT batch FROM this_batch) AS batch
   FROM sided
   UNION ALL
-  SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, customer_id,
-         birth_date, full_name, person_name,
+  SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, other_phone,
+         customer_id, birth_date, full_name, person_name,
          company_name, customer, batch
   FROM redone
 ),
@@ -292,6 +298,8 @@ blanked AS (
     IF(address_code IN (SELECT value FROM placeholders WHERE field = 'address_code'), NULL, address_code) AS address_code,
     IF(address IN (SELECT value FROM placeholders WHERE field = 'address'), NULL, address) AS address,
     IF(phone IN (SELECT value FROM placeholders WHERE field = 'phone'), NULL, phone) AS phone,
+    IF(other_phone IN (SELECT value FROM placeholders WHERE field = 'phone') OR other_phone = phone, NULL, other_phone)
+      AS other_phone,
     IF(birth_date IN (SELECT value FROM placeholders WHERE field = 'birth_date'), NULL, birth_date) AS birth_date,
     IF(customer_id IN (SELECT value FROM placeholders WHERE field = 'customer_id'), NULL, customer_id) AS customer_id)
   FROM marked
@@ -341,8 +349,8 @@ lettered AS (
   FROM readings
 )
 SELECT
-  id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, customer_id,
-  birth_date, full_name, person_name, company_name,
+  id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, other_phone,
+  customer_id, birth_date, full_name, person_name, company_name,
   person_name__kana_fold, company_name__nfkc_strip_legal_form_kana_fold, address__address, postal_code__first3,
   any_name__initial, given_name__kana_fold, address__address_first3, person_name__kana_fold_long_vowel,
   person_name__kana_fold_one_byte, company_name__nfkc_strip_legal_form_kana_fold_one_byte,
