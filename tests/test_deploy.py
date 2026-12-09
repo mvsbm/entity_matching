@@ -21,7 +21,7 @@ from test_sql import reserved
 
 DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
 CODE = nayose.NOT_CODE  # comments and strings: what isn't code
-FILE_BUDGET = 83  # the most tracked files the repository holds: CONTRIBUTING.md, rule 10
+FILE_BUDGET = 84  # the most tracked files the repository holds: CONTRIBUTING.md, rule 10
 
 
 def test_the_repository_holds_no_more_files_than_its_budget():
@@ -219,11 +219,17 @@ def test_a_build_keeps_the_model_given_model_holds_where_the_dataset_has_that_ta
     assert "`p.run`.records WHERE v_refit" in build  # read when the build runs: no condition was decided on it
 
 
-def test_console_md_s_query_of_the_cif_dm_tables_makes_every_column_the_mapping_reads():  # else: Unrecognized name
-    doc = (DEPLOY.parent / "docs" / "console.md").read_text(encoding="utf-8")
-    sql = re.search(r"```sql\n(CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose.input_records`.*?)```", doc, re.S)[1]
-    sqlglot.parse_one(sql, read="bigquery")
-    assert set(nayose.config()["input"]["columns"]) <= set(re.findall(r"\bAS (\w+)", sql))
+def test_the_smoke_run_makes_every_column_the_mapping_reads_and_checks_each_column_it_reads_first():
+    from nayose.procedures import CONSOLE_DATASET
+    text = (DEPLOY.parent / "data" / "console" / "smoke_run.sql").read_text(encoding="utf-8")
+    statements = [s for s in sqlglot.parse(text, read="bigquery") if s is not None]
+    check, made = statements[0], next(s for s in statements if isinstance(s, sqlglot.exp.Create))
+    assert made.this.sql(dialect="bigquery") == f"`{CONSOLE_DATASET}.input_records`"  # what deploy.sql reads
+    assert set(nayose.config()["input"]["columns"]) <= {a.alias for a in made.find_all(sqlglot.exp.Alias)}
+    checked = {lit.this for lit in check.find_all(sqlglot.exp.Literal) if lit.is_string}
+    read = {c.name for c in made.find_all(sqlglot.exp.Column)} - {"*", *nayose.config()["input"]["lists"]}
+    assert read <= checked, f"statement 1 doesn't check {read - checked}"
+    assert set(re.findall(r"`(YOUR_PROJECT\.\w+)", text)) == {CONSOLE_DATASET, "YOUR_PROJECT.cif_dm_masked_data"}
 
 
 def test_data_console_holds_what_scripts_console_files_writes(tmp_path):  # docs/console.md's first test, never stale

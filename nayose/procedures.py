@@ -104,6 +104,9 @@ NEW_RUN = ("fit",)  # the build's stages only a new run runs (IF v_new_run): an 
 # build on a PC writes bigquery_model.sql, which makes it). v_refit is then FALSE, set when the procedure runs, so no
 # -- when: condition is decided on it at the deploy (fit.sql has none: @refit acts on the data).
 GIVEN_MODEL = "given_model"
+# the dataset data/console's files and a build's bigquery_model.sql name: the console run's, its project replaced by
+# hand there (docs/console.md)
+CONSOLE_DATASET = "YOUR_PROJECT.nayose_poc"
 SET_WHEN_CALLED = ("refit",)
 UNFINISHED = "deploy: the last deploy did not finish; deploy again"  # what a job's stub says (stubs)
 KEPT = ("decisions",)  # people's decisions: a build keeps them, as the CLI's build does
