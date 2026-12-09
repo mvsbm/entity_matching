@@ -21,7 +21,7 @@ from test_sql import reserved
 
 DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
 CODE = nayose.NOT_CODE  # comments and strings: what isn't code
-FILE_BUDGET = 84  # the most tracked files the repository holds: CONTRIBUTING.md, rule 10
+FILE_BUDGET = 85  # the most tracked files the repository holds: CONTRIBUTING.md, rule 10
 
 
 def test_the_repository_holds_no_more_files_than_its_budget():
@@ -240,8 +240,11 @@ def test_data_console_holds_what_scripts_console_files_writes(tmp_path):  # docs
     spec.loader.exec_module(files)
     assert files.main([str(tmp_path), "--sql-only"]) == 0
     kept = DEPLOY.parent / "data" / "console"
-    assert (tmp_path / "deploy.sql").read_bytes() == (kept / "deploy.sql").read_bytes(), \
-        "data/console/deploy.sql is stale: python scripts/console_files.py --sql-only"
+    for name in ("deploy.sql", "full_run.sql"):
+        assert (tmp_path / name).read_bytes() == (kept / name).read_bytes(), \
+            f"data/console/{name} is stale: python scripts/console_files.py --sql-only"
+    full = (kept / "full_run.sql").read_text(encoding="utf-8")
+    assert "LIMIT" not in full and "match(-7.0)" in full and "SELECT * FROM `YOUR_PROJECT.nayose_poc`.matched" not in full
     lists = set(nayose.config()["input"]["lists"])
     for name in ("synthetic_first.parquet", "synthetic_batch.parquet"):  # what the mapping reads: text, or lists of text
         schema = pq.read_schema(kept / name)

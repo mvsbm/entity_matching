@@ -44,8 +44,17 @@ You need the roles *BigQuery User* on the project and *BigQuery Data Editor* on 
       `nayose_poc`. To list fewer, raise the number in `match(-7.0)`: it lists the pairs from that many points up.
 
    Each statement's result is under *Results*: click *View results* on it. It bills about 1.5 GB for 100,000
-   records, plus its read of the columns it names of the whole external tables. To take more records, raise the
-   `LIMIT` of its statement 2.
+   records, plus its read of the columns it names of the whole external tables.
+
+## The full run: every record
+
+Once the smoke run went through, run **[data/console/full_run.sql](../data/console/full_run.sql)** the same way. It is
+`smoke_run.sql` for every `CONT_ID` (scripts/console_files.py writes it from that file), so it replaces the smoke
+run's tables. Its last statement counts the pairs `match(-7.0)` listed rather than showing them: on 1.27 million
+records the PC scored about 22 million, more than the console shows, and reading them all bills the table whole.
+Look at them in the Explorer: the table `matched` of `nayose_poc`, its *Preview* tab, which bills nothing. It bills
+about 10 GB for 1.27 million records, plus its read of the external tables; a first cap, as below, ten times that:
+100 GB (`107374182400`).
 
 The PC and `deploy.sql` must be of the same version of the repository: after downloading a new one, build on the PC
 again and run all three files.
