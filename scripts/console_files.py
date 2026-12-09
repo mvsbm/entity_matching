@@ -1,6 +1,7 @@
-"""Write the files a first test of nayose in the BigQuery console needs (docs/console.md), synthetic records only:
+"""Write data/console's deploy.sql, for the BigQuery console (docs/console.md), and the generated records of its
+optional test:
 
-    .venv/bin/python scripts/console_files.py                                   # data/console/, for YOUR_PROJECT.nayose
+    .venv/bin/python scripts/console_files.py                                   # data/console/, YOUR_PROJECT.nayose_poc
     .venv/bin/python scripts/console_files.py OUT --dataset PROJECT.DATASET     # for your own names
 
 - deploy.sql: deploy/deploy.py --sql, with nayose/mapping.sql reading the table TABLE of the
@@ -24,9 +25,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))  # this checkout's nayose and design
 
 import nayose
+from nayose.procedures import CONSOLE_DATASET
 from design.generate import generate, load_reference, load_spec
 
-DATASET, TABLE = "YOUR_PROJECT.nayose", "input_records"  # data/console/'s: docs/console.md replaces the dataset
+DATASET, TABLE = CONSOLE_DATASET, "input_records"  # data/console/'s: docs/console.md replaces the project
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -40,7 +40,7 @@ import pyarrow.parquet as pq
 import nayose
 from nayose import InputError
 from nayose.engines import DuckDB, bigquery_literal
-from nayose.procedures import GIVEN_MODEL
+from nayose.procedures import CONSOLE_DATASET, GIVEN_MODEL
 from nayose.reporting import band_sql, report_reviewed
 
 RUN = "run.duckdb"
@@ -303,13 +303,12 @@ def build(a: argparse.Namespace) -> dict:
 
 
 def bigquery_model(fitted: str) -> str:
-    """Return the statement that gives a BigQuery run the model `fitted` (what a fit returned), in the dataset as
-    data/console's deploy.sql names it, YOUR_PROJECT.nayose: its build then keeps that model and learns none. The model
-    holds rates and counts, no record's value."""
-    return ("-- nayose's model, learned by a build on a PC. In the BigQuery console, replace YOUR_PROJECT.nayose\n"
-            "-- with your dataset, as in deploy.sql, and run it: each build(TRUE) then keeps this model\n"
-            "-- (docs/console.md).\n"
-            f"CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.{GIVEN_MODEL} AS "
+    """Return the statement that gives a BigQuery run the model `fitted` (what a fit returned), in the dataset
+    data/console's files name (CONSOLE_DATASET): its build then keeps that model and learns none. The model holds rates
+    and counts, no record's value."""
+    return ("-- nayose's model, learned by a build on a PC. In the BigQuery console, replace YOUR_PROJECT with your\n"
+            "-- project ID and run it: each build(TRUE) then keeps this model (docs/console.md).\n"
+            f"CREATE OR REPLACE TABLE `{CONSOLE_DATASET}`.{GIVEN_MODEL} AS "
             f"SELECT {bigquery_literal(fitted)} AS fitted;\n")
 
 
