@@ -4,7 +4,7 @@
     .venv/bin/python scripts/console_files.py OUT --dataset PROJECT.DATASET     # for your own names
 
 - deploy.sql: deploy/deploy.py --sql, with nayose/mapping.sql reading the table TABLE of the
-  dataset (synthetic_records), not the table input;
+  dataset (input_records), not the table input;
 - synthetic_first.parquet: a generated population's records, for a build, every column the mapping reads among them
   (a column the generator doesn't fill is empty), as text, or as a list of text for [input] lists;
 - synthetic_batch.parquet: the 5% held back from it, for an update.
@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT))  # this checkout's nayose and design
 import nayose
 from design.generate import generate, load_reference, load_spec
 
-DATASET, TABLE = "YOUR_PROJECT.nayose", "synthetic_records"  # data/console/'s: docs/console.md replaces the dataset
+DATASET, TABLE = "YOUR_PROJECT.nayose", "input_records"  # data/console/'s: docs/console.md replaces the dataset
 
 
 def main(argv: list[str] | None = None) -> int:

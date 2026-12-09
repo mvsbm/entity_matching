@@ -62,6 +62,11 @@ CHANGED = ("the method, its values or the mapping changed since the run was buil
            "this code would read its tables, and score its batches, otherwise")
 UNCHANGED = (f"SELECT IF((SELECT fingerprint FROM method) IS DISTINCT FROM @fingerprint, "  # a NULL one differs too
              f"ERROR('{CHANGED}; build the run again'), 0)")
+# the fit table holding a model fitted elsewhere (@fitted, what a fit returned), which fit.sql keeps and measures the u
+# of: a build given a model (fit), and on BigQuery a build where the dataset holds given_model (nayose.procedures)
+GIVEN_FIT = ("CREATE OR REPLACE TABLE fit AS SELECT CAST(NULL AS FLOAT64) AS probability, CAST(NULL AS INT64) AS "
+             "fit_records, CAST(NULL AS INT64) AS records, CAST(NULL AS FLOAT64) AS prior_bits, "
+             "CAST(NULL AS STRING) AS notes, @fitted AS fitted")
 QUERY = "￿asked"  # the ID of a record looked up by its values: no record has it, and it sorts after every ID
 SHOWN = ("full_name", "person_name", "company_name", "address", "postal_code", "phone", "birth_date", "customer_id")
 BLANK = "".join(ch for ch in map(chr, range(0x3001)) if ch.isspace())  # a blank value's characters: Python's whitespace
@@ -350,11 +355,7 @@ def fit(engine: Engine, model: str | None = None) -> None:
     comparisons, and O(N + S·K) on the file.
     """
     if model is not None:
-        engine.run("CREATE OR REPLACE TABLE fit AS SELECT CAST(NULL AS FLOAT64) AS probability, "
-                   "CAST(NULL AS INT64) AS fit_records, CAST(NULL AS INT64) AS records, "
-                   "CAST(NULL AS FLOAT64) AS prior_bits, "
-                   "CAST(NULL AS STRING) AS notes, @fitted AS fitted",
-                   {"fitted": model})
+        engine.run(GIVEN_FIT, {"fitted": model})
     stage(engine, "functions")
     stage(engine, "fit", **values_of("fit", refit=model is None))
 

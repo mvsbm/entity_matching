@@ -31,7 +31,7 @@ no Jenkins. Everything here is pasting SQL and clicking **Run**, or uploading a 
 
 The repository's [data/console](../data/console) folder holds the three files of a first test, generated records
 only: `deploy.sql`, made for the dataset `YOUR_PROJECT.nayose` and its table
-`synthetic_records`, and `synthetic_first.parquet` (for the build) and `synthetic_batch.parquet` (for an update).
+`input_records`, and `synthetic_first.parquet` (for the build) and `synthetic_batch.parquet` (for an update).
 Download each from GitHub (the file, then *Download raw file*).
 
 - **Your names.** On this page `YOUR_PROJECT.nayose` stands for your project ID and dataset: `nayose`, as step 1
@@ -39,14 +39,104 @@ Download each from GitHub (the file, then *Download raw file*).
   below. In `deploy.sql` too: open it in a text editor, replace every `YOUR_PROJECT.nayose` with yours (*Replace
   all*), and save it, before step 2.
 - **The records:** after step 1, on your dataset, click ⋮ → *Create table*. Source: *Upload*, `synthetic_first.parquet`,
-  format *Parquet*. Table: `synthetic_records`. Under *Advanced options*, tick *Enable list inference*: the mapping
+  format *Parquet*. Table: `input_records`. Under *Advanced options*, tick *Enable list inference*: the mapping
   reads the real file's list columns as arrays (they are empty here). Click *Create table*. Then do steps 2 to 7.
-- **The update (step 8):** upload `synthetic_batch.parquet` the same way, as `synthetic_records`, and under *Advanced
+- **The update (step 8):** upload `synthetic_batch.parquet` the same way, as `input_records`, and under *Advanced
   options* set *Write preference* to *Overwrite table*.
 
 Your technical contact can write the three files for your own names, with no replacing:
 `python scripts/console_files.py OUT --dataset YOUR_PROJECT.YOUR_DATASET`. That `deploy.sql` is the same method with
 another fingerprint, so a run built with one is built again (step 3) after installing the other.
+
+## A smoke run on the CIF_DM tables, with the model a PC learned
+
+This runs nayose end to end on BigQuery, on the first 100,000 `CONT_ID`s of the external tables of
+`cif_dm_masked_data`, scored with the model a build on a PC learned. BigQuery then learns no model: it draws no EM
+sample and runs no EM. It still makes its records, measures the model's u on them, and plans, makes and scores their
+keys, as these records are BigQuery's own.
+
+1. **On the PC, build** as always (`python -m nayose build records\ --out runs\prod --overwrite`). The run's folder
+   then holds `bigquery_model.sql`: the model, rates and counts alone, no record's value.
+2. **Install** with `data/console/deploy.sql` (steps 1 and 2 below), `YOUR_PROJECT.nayose` replaced with your dataset,
+   for example `my-project.nayose_poc`. Its mapping reads the CIF_DM columns, from the dataset's table `input_records`.
+3. **The records.** In a new query, paste the SQL below. Replace `YOUR_PROJECT.nayose` with your dataset, then
+   `YOUR_PROJECT` with your project ID (*Replace all*, each), and click *Run*. It makes `input_records`: one row a
+   `CONT_ID`, the CONTACT table's columns as they are, and the other tables' as lists, each in order of its rows' IDs,
+   as the PC's file holds them. To take more records, raise the `LIMIT`.
+4. **The model.** Open `bigquery_model.sql` from the run's folder, replace `YOUR_PROJECT.nayose` with your dataset,
+   paste it in a new query and click *Run*. It makes the table `given_model`.
+5. **Build:** step 3 below, `CALL build(TRUE)`. Where the dataset holds `given_model`, the build keeps its model. To
+   learn the model on BigQuery again, `DROP TABLE` it. On 100,000 prod-shaped records a build bills about 1.5 GB,
+   given the model or not: most of the fit is measuring the model's u on these records, which it still does, as u
+   describes them. Cap it at 15 GB (`16106127360`, see *Capping what a job costs*).
+
+```sql
+CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose.input_records` AS
+WITH ids AS (  -- the first 100,000 CONT_IDs
+  SELECT DISTINCT CONT_ID FROM `YOUR_PROJECT.cif_dm_masked_data.ext_tbl_contact` ORDER BY CONT_ID LIMIT 100000
+),
+addresses AS (
+  SELECT CONT_ID,
+    ARRAY_AGG(CAST(STD_ADDRESS AS STRING) IGNORE NULLS ORDER BY ADDRESS_ID) AS STD_ADDRESS_ADDRESS,
+    ARRAY_AGG(CAST(ORIGINAL_ADDRESS AS STRING) IGNORE NULLS ORDER BY ADDRESS_ID) AS ORIGINAL_ADDRESS_ADDRESS,
+    ARRAY_AGG(CAST(SOURCE_ADDR_CD AS STRING) IGNORE NULLS ORDER BY ADDRESS_ID) AS SOURCE_ADDR_CD_ADDRESS,
+    ARRAY_AGG(CAST(POST_CD AS STRING) IGNORE NULLS ORDER BY ADDRESS_ID) AS POST_CD_ADDRESS,
+    ARRAY_AGG(CAST(POST_CD_KANA AS STRING) IGNORE NULLS ORDER BY ADDRESS_ID) AS POST_CD_KANA_ADDRESS,
+    ARRAY_AGG(CAST(ADDRESS_ONE AS STRING) IGNORE NULLS ORDER BY ADDRESS_ID) AS ADDRESS_ONE_ADDRESS,
+    ARRAY_AGG(CAST(ADDR_CD AS STRING) IGNORE NULLS ORDER BY ADDRESS_ID) AS ADDR_CD_ADDRESS,
+    ARRAY_AGG(CAST(ADDRESS_TWO AS STRING) IGNORE NULLS ORDER BY ADDRESS_ID) AS ADDRESS_TWO_ADDRESS
+  FROM `YOUR_PROJECT.cif_dm_masked_data.ext_tbl_address` JOIN ids USING (CONT_ID)
+  GROUP BY CONT_ID
+),
+phones AS (
+  SELECT m.CONT_ID, ARRAY_AGG(CAST(p.PHONE_NUM AS STRING) IGNORE NULLS ORDER BY p.PHONE_ID) AS PHONE_NUM_PHONE
+  FROM `YOUR_PROJECT.cif_dm_masked_data.ext_tbl_contactmethod` AS m JOIN ids USING (CONT_ID)
+  JOIN `YOUR_PROJECT.cif_dm_masked_data.ext_tbl_phone` AS p ON p.CONTACT_METHOD_ID = m.CONTACT_METHOD_ID
+  GROUP BY m.CONT_ID
+),
+identifiers AS (
+  SELECT CONT_ID, ARRAY_AGG(CAST(CIF_ID AS STRING) IGNORE NULLS ORDER BY IDENTIFIER_ID) AS CIF_ID_IDENTIFIER
+  FROM `YOUR_PROJECT.cif_dm_masked_data.ext_tbl_identifier` JOIN ids USING (CONT_ID)
+  GROUP BY CONT_ID
+)
+SELECT
+  CAST(c.CONT_ID AS STRING) AS CONT_ID,
+  CAST(c.FULL_NAME_KANA AS STRING) AS FULL_NAME_KANA,
+  CAST(c.O_PERSON_NAME_KANA AS STRING) AS O_PERSON_NAME_KANA,
+  CAST(c.LAST_NAME_KANA AS STRING) AS LAST_NAME_KANA,
+  CAST(c.GIVEN_NAME_KANA AS STRING) AS GIVEN_NAME_KANA,
+  CAST(c.NYS_CNV_P_NAME_KANA AS STRING) AS NYS_CNV_P_NAME_KANA,
+  CAST(c.NYS_CNV_O_NAME_KANA AS STRING) AS NYS_CNV_O_NAME_KANA,
+  CAST(c.ORG_NAME_KANA AS STRING) AS ORG_NAME_KANA,
+  SUBSTR(CAST(c.BIRTH_DT AS STRING), 1, 10) AS BIRTH_DT,  -- a date, without a time of day
+  a.* EXCEPT (CONT_ID), p.PHONE_NUM_PHONE, i.CIF_ID_IDENTIFIER,
+  -- the generated data's columns, which the mapping reads too: empty here
+  CAST(NULL AS STRING) AS STD_ADDRESS, CAST(NULL AS STRING) AS ORIGINAL_ADDRESS, CAST(NULL AS STRING) AS SOURCE_ADDR_CD,
+  CAST(NULL AS STRING) AS POST_CD, CAST(NULL AS STRING) AS POST_CD_KANA, CAST(NULL AS STRING) AS ADDRESS_ONE,
+  CAST(NULL AS STRING) AS ADDR_CD, CAST(NULL AS STRING) AS ADDRESS_TWO, CAST(NULL AS STRING) AS PHONE_NUM_4,
+  CAST(NULL AS STRING) AS CIF_ID, CAST(NULL AS STRING) AS BIRTH_DATE, CAST(NULL AS STRING) AS PERSON_ORG_CODE
+FROM `YOUR_PROJECT.cif_dm_masked_data.ext_tbl_contact` AS c JOIN ids USING (CONT_ID)
+LEFT JOIN addresses AS a USING (CONT_ID)
+LEFT JOIN phones AS p USING (CONT_ID)
+LEFT JOIN identifiers AS i USING (CONT_ID);
+```
+
+If the build stops at "the model given has other levels than this nayose compares", the PC's nayose and
+`deploy.sql` are of different versions: build on the PC with the version `deploy.sql` was made from, and do step 4
+again.
+
+If the query stops at *Unrecognized name*, a column isn't in the table this SQL reads it from. This query lists the
+tables that hold each column it reads (replace `YOUR_PROJECT` first): send its result to your technical contact.
+
+```sql
+SELECT column_name, STRING_AGG(table_name, ', ' ORDER BY table_name) AS tables
+FROM `YOUR_PROJECT.cif_dm_masked_data`.INFORMATION_SCHEMA.COLUMNS
+WHERE UPPER(column_name) IN ('CONT_ID', 'FULL_NAME_KANA', 'O_PERSON_NAME_KANA', 'LAST_NAME_KANA', 'GIVEN_NAME_KANA',
+  'NYS_CNV_P_NAME_KANA', 'NYS_CNV_O_NAME_KANA', 'ORG_NAME_KANA', 'BIRTH_DT', 'ADDRESS_ID', 'STD_ADDRESS',
+  'ORIGINAL_ADDRESS', 'SOURCE_ADDR_CD', 'POST_CD', 'POST_CD_KANA', 'ADDRESS_ONE', 'ADDR_CD', 'ADDRESS_TWO',
+  'CONTACT_METHOD_ID', 'PHONE_ID', 'PHONE_NUM', 'IDENTIFIER_ID', 'CIF_ID')
+GROUP BY column_name ORDER BY column_name;
+```
 
 ## Once: install nayose
 
