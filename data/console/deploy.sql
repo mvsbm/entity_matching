@@ -1617,10 +1617,15 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.may_be_one_edit(a STRING, b STR
 -- pads the shorter value at its end. cif and birth use Damerau–Levenshtein, which also counts two swapped neighbours
 -- as one edit. Each test has its own CASE branch, because both engines try a CASE's branches in order. So the
 -- distance is computed only if the cheaper tests don't settle the level.
+-- phone also has another number: the two records' first numbers differ, but a number of one's phone list (its first
+-- or its other) is one of the other's. A record whose first number is missing is missing, its other number aside
+-- (shortcut: records.sql reads a placeholder first number as missing, so a real other number behind it compares as
+-- nothing; map the list so that its first number is a real one to compare it).
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.gamma_phone(x ANY TYPE, y ANY TYPE) AS (
   CASE
     WHEN x.phone IS NULL OR y.phone IS NULL THEN -1
-    WHEN x.phone = y.phone THEN 2                                                                      -- exact
+    WHEN x.phone = y.phone THEN 3                                                                      -- exact
+    WHEN x.phone = y.other_phone OR x.other_phone IN (y.phone, y.other_phone) THEN 2                  -- another number
     WHEN NOT `YOUR_PROJECT.nayose`.may_be_one_edit(x.phone, y.phone) THEN 0
     WHEN `YOUR_PROJECT.nayose`.cl_hamming_cut(x.phone, y.phone, 1) <= 1 THEN 1                                               -- one digit off
     ELSE 0
@@ -1887,7 +1892,7 @@ DECLARE v_u_max_pairs FLOAT64 DEFAULT CAST(10000000.0 AS FLOAT64);
 DECLARE v_settings STRING DEFAULT '{"fit_records": 125000, "fit_u_max_pairs": 1000000, "u_max_pairs": 10000000, "rebuild_after": 0.1, "seed": 0, "em_sessions": [{"field": "phone", "start": [["phone", "exact"]]}, {"field": "address", "start": []}, {"field": "birth", "start": [["birth", "exact"]]}, {"field": "name", "start": [["name", "exact"]]}]}';
 DECLARE v_refit BOOL DEFAULT TRUE;
 DECLARE v_oversized INT64 DEFAULT 64;
-DECLARE v_generators ARRAY<STRING> DEFAULT ARRAY<STRING>['customer_id', 'phone_prefecture', 'phone_postal_area', 'phone_name_initial', 'person_name', 'company_name', 'company_name_deletions', 'person_name_deletions_postal_area', 'given_name_postal', 'address_phone', 'address_code_phone', 'address_name_initial', 'address_code_name_initial', 'given_name_address_code', 'customer_id_deletions', 'birth_date', 'given_name_phone', 'birth_date_deletions_prefecture', 'name_reading', 'phone_name_tail', 'postal_name_tail', 'postal_area_name_tail', 'name_birth_date_deletions', 'given_name_birth_date', 'phone', 'birth_postal', 'birth_address_code', 'birth_address'];
+DECLARE v_generators ARRAY<STRING> DEFAULT ARRAY<STRING>['customer_id', 'phone_prefecture', 'phone_postal_area', 'phone_name_initial', 'person_name', 'company_name', 'company_name_deletions', 'person_name_deletions_postal_area', 'given_name_postal', 'address_phone', 'address_code_phone', 'address_name_initial', 'address_code_name_initial', 'given_name_address_code', 'customer_id_deletions', 'birth_date', 'given_name_phone', 'birth_date_deletions_prefecture', 'name_reading', 'phone_name_tail', 'postal_name_tail', 'postal_area_name_tail', 'name_birth_date_deletions', 'given_name_birth_date', 'phone', 'birth_postal', 'birth_address_code', 'birth_address', 'phone_deletions', 'every_phone'];
 DECLARE v_rules ARRAY<STRING> DEFAULT ARRAY<STRING>['X1_CIF_FULL_NAME', 'X2_CIF_COMPANY_NAME', 'X3_CIF_PHONE', 'X4_FULL_NAME_ADDRCD_PHONE', 'X5_COMPANY_NAME_ADDRCD_PHONE', 'F1_NAME~_ADDRCD_PHONE', 'F2_NAME~_ADDRESS~_PHONE', 'F3_NAME~_CIF', 'F4_NAME_ADDRCD_PHONE~', 'F5_COMPANY~_PHONE_POSTAL', 'F6_COMPANY~_ADDRCD_PHONE', 'X6_GIVEN_ADDRCD_PHONE'];
 DECLARE v_keep_from FLOAT64 DEFAULT CAST(-7.0 AS FLOAT64);
 DECLARE v_search_floor FLOAT64 DEFAULT CAST(-7.0 AS FLOAT64);
@@ -1916,7 +1921,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'c60fecb22569a9d20f7baea7aa0caff66491f6a796c229185b542ef5102f14a0', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '11ad70e2104b76b91558f921da739f61330f0ecd0dc723bcf32db47838fb4af2', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 -- This file maps the input's columns to the fields that records.sql reads. It reads two inputs, each column a file
 -- lacks read as missing:
@@ -2441,7 +2446,7 @@ SELECT
   person_name__kana_fold_one_byte, person_name__kana_fold_letters_lo, person_name__kana_fold_letters_hi,
   company_name, company_name__nfkc_strip_legal_form_kana_fold,
   company_name__nfkc_strip_legal_form_kana_fold_one_byte, address_code, address__address,
-  address__address_one_byte_hash, postal_code, phone, customer_id, birth_date
+  address__address_one_byte_hash, postal_code, phone, other_phone, customer_id, birth_date
 FROM `YOUR_PROJECT.nayose`.records;
 
 -- A build given a model (v_refit false) learns none, so its sample is empty.
@@ -2499,8 +2504,10 @@ JOIN all_pairs USING (scope) LEFT JOIN missing USING (scope, comparison);
 -- 2b. u_counted counts each comparison's equality levels, up to its first fuzzy level. The pairs equal on a set of
 --     columns, all filled, number Σ n(n−1)/2, with n the number of records holding each combination of values. A
 --     level that follows others counts only the pairs equal on it and on no level before it. Address's 'same address'
---     level counts the pairs equal on the address code or on the address. Both come by inclusion–exclusion, and sign
---     adds or takes away each term.
+--     level counts the pairs equal on the address code or on the address. Phone's 'another number' counts the pairs
+--     that share a number of their phone lists, first or other (each number's holders, n of them, make n(n−1)/2; a
+--     pair that shares both its numbers holds the same two, and is taken away once), less those equal on the first.
+--     All come by inclusion–exclusion, and sign adds or takes away each term.
 CREATE OR REPLACE TEMP TABLE u_counted AS
 WITH u_records AS (SELECT 'sample' AS scope, * FROM fit_sample UNION ALL SELECT 'file', * FROM `YOUR_PROJECT.nayose`.compared)
 SELECT scope, comparison, label, SUM(sign * `YOUR_PROJECT.nayose`.pairs_of(n)) AS pairs
@@ -2535,6 +2542,15 @@ FROM (
   FROM u_records WHERE address_code IS NOT NULL AND address__address IS NOT NULL
   GROUP BY scope, address_code, address__address
   UNION ALL SELECT scope, 'phone', 'exact', 1, COUNT(*) FROM u_records WHERE phone IS NOT NULL GROUP BY scope, phone
+  UNION ALL SELECT scope, 'phone', 'another number', 1, COUNT(*)
+  FROM (SELECT scope, phone AS number FROM u_records WHERE phone IS NOT NULL
+        UNION ALL SELECT scope, other_phone FROM u_records WHERE phone IS NOT NULL AND other_phone IS NOT NULL)
+  GROUP BY scope, number
+  UNION ALL SELECT scope, 'phone', 'another number', -1, COUNT(*)
+  FROM u_records WHERE phone IS NOT NULL AND other_phone IS NOT NULL
+  GROUP BY scope, LEAST(phone, other_phone), GREATEST(phone, other_phone)
+  UNION ALL SELECT scope, 'phone', 'another number', -1, COUNT(*)
+  FROM u_records WHERE phone IS NOT NULL GROUP BY scope, phone
   UNION ALL SELECT scope, 'cif', 'exact', 1, COUNT(*)
   FROM u_records WHERE customer_id IS NOT NULL GROUP BY scope, customer_id
   UNION ALL SELECT scope, 'birth', 'exact', 1, COUNT(*)
@@ -2601,7 +2617,9 @@ LEFT JOIN longer AS lg USING (scope, comparison);
 -- 2d. The other levels' u is sampled as Splink samples it. A scope's records are drawn if the hash of their ID and
 --     v_seed falls under the scope's cut. Every pair of a scope's drawn records gets its level in each comparison,
 --     and the levels are counted. A comparison isn't sampled if all its levels are counted exactly. That happens if
---     its exact and one-edit levels both hold pairs, and some pairs are left for its else level. u_plan tells, for
+--     its counted levels (exact, and phone's another number) and its one-edit level all hold pairs, and some pairs are
+--     left for its else level (shortcut: a pair one digit off that also shares another number is counted at both,
+--     and the else level's u is that much short). u_plan tells, for
 --     each scope, whether phone, cif and birth are sampled. The other comparisons have fuzzy levels, so they are
 --     always sampled.
 --     A comparison that no record of a scope fills has no exact count (u_counted), so it is sampled, and its u is
@@ -2615,9 +2633,10 @@ SELECT
   NOT LOGICAL_OR(comparison = 'birth' AND counted_whole) AS birth
 FROM (  -- one row per scope and comparison. counted_whole is TRUE if all its levels are counted exactly.
   SELECT o.scope, o.comparison,
-         COALESCE(c.pairs > 0 AND one_edit.pairs > 0 AND c.pairs + one_edit.pairs < o.pairs, FALSE) AS counted_whole
+         COALESCE(c.each_held AND one_edit.pairs > 0 AND c.pairs + one_edit.pairs < o.pairs, FALSE) AS counted_whole
   FROM u_outside AS o
-  LEFT JOIN u_counted AS c ON c.scope = o.scope AND c.comparison = o.comparison AND c.label = 'exact'
+  LEFT JOIN (SELECT scope, comparison, LOGICAL_AND(pairs > 0) AS each_held, SUM(pairs) AS pairs
+             FROM u_counted GROUP BY scope, comparison) AS c ON c.scope = o.scope AND c.comparison = o.comparison
   LEFT JOIN u_one_edit AS one_edit ON one_edit.scope = o.scope AND one_edit.comparison = o.comparison
 )
 GROUP BY scope;
@@ -2691,7 +2710,8 @@ levels AS (
     STRUCT(3, 'address', 2, 'address close', 'fuzzy'),
     STRUCT(3, 'address', 1, 'same postal', 'exact'),
     STRUCT(3, 'address', 0, 'else', 'else'),
-    STRUCT(4, 'phone', 2, 'exact', 'exact'),
+    STRUCT(4, 'phone', 3, 'exact', 'exact'),
+    STRUCT(4, 'phone', 2, 'another number', 'exact'),
     STRUCT(4, 'phone', 1, 'one digit off', 'fuzzy'),
     STRUCT(4, 'phone', 0, 'else', 'else'),
     STRUCT(5, 'cif', 2, 'exact', 'exact'),
@@ -2898,7 +2918,8 @@ SELECT g, name, name IN UNNEST(v_generators) AND g IN (SELECT g FROM `YOUR_PROJE
   'person_name_deletions_postal_area', 'given_name_postal', 'address_phone', 'address_code_phone', 'address_name_initial',
   'address_code_name_initial', 'given_name_address_code', 'customer_id_deletions', 'birth_date', 'given_name_phone',
   'birth_date_deletions_prefecture', 'name_reading', 'phone_name_tail', 'postal_name_tail', 'postal_area_name_tail',
-  'name_birth_date_deletions', 'given_name_birth_date', 'phone', 'birth_postal', 'birth_address_code', 'birth_address'
+  'name_birth_date_deletions', 'given_name_birth_date', 'phone', 'birth_postal', 'birth_address_code', 'birth_address',
+  'phone_deletions', 'every_phone'
 ]) AS name WITH OFFSET AS g;
 
 -- key_atoms says what two records that share one of a generator's keys share: its atoms, each a field equal on both
@@ -2925,15 +2946,18 @@ SELECT * FROM UNNEST([
   STRUCT('name_birth_date_deletions', 1, ['name_fold_del1', 'birth']),
   STRUCT('given_name_birth_date', 0, ['given', 'birth']), STRUCT('phone', 0, ['phone']),
   STRUCT('birth_postal', 0, ['birth', 'postal']), STRUCT('birth_address_code', 0, ['birth', 'address_code']),
-  STRUCT('birth_address', 0, ['birth', 'address'])
+  STRUCT('birth_address', 0, ['birth', 'address']), STRUCT('phone_deletions', 0, ['phone_del1']),
+  STRUCT('every_phone', 0, ['any_phone'])
 ]);
 
 -- level_atoms says what the pairs at a level share, as functions.sql's levels test them: every pair (sure), or nearly
 -- every pair (likely). Equal names are equal folded and read, so their tails are too; the initial is any name's,
 -- a person's first, and a fold can change what a legal form leaves. Address's same address is the code's or the
 -- address's equality: two variants, each with the postal code it likely shares. One digit off, as cif and birth
--- measure it (Damerau–Levenshtein), and as phone does (Hamming), leaves the values one deletion apart. Names with a
--- high Jaro–Winkler are nearly always one edit apart. A level that shares nothing (else, and the other fuzzy levels)
+-- measure it (Damerau–Levenshtein), and as phone does (Hamming), leaves the values one deletion apart. A phone's
+-- another number is a number of a phone list (first or other) on both records, though not the first on both
+-- (any_phone: every_phone's keys); the same first number is one too. Names with a high Jaro–Winkler are nearly always
+-- one edit apart. A level that shares nothing (else, and the other fuzzy levels)
 -- has no row. A trial key (nayose/reporting.py's TRIALS) may read an atom no generator reads (city, town_code, a
 -- name's letters in order).
 CREATE OR REPLACE TEMP TABLE level_atoms AS
@@ -2950,7 +2974,8 @@ SELECT * FROM UNNEST([
   STRUCT('address', 3, 1, ['address'], ['postal', 'postal_area', 'prefecture', 'city', 'town_code']),
   STRUCT('address', 2, 0, ARRAY<STRING>[], ['prefecture', 'city', 'town_code']),
   STRUCT('address', 1, 0, ['postal', 'postal_area'], ['prefecture', 'city', 'town_code']),
-  STRUCT('phone', 2, 0, ['phone', 'phone_del1'], ARRAY<STRING>[]), STRUCT('phone', 1, 0, ['phone_del1'], ARRAY<STRING>[]),
+  STRUCT('phone', 3, 0, ['phone', 'phone_del1', 'any_phone'], ARRAY<STRING>[]),
+  STRUCT('phone', 2, 0, ['any_phone'], ARRAY<STRING>[]), STRUCT('phone', 1, 0, ['phone_del1'], ARRAY<STRING>[]),
   STRUCT('cif', 2, 0, ['cif', 'cif_del1'], ARRAY<STRING>[]), STRUCT('cif', 1, 0, ['cif_del1'], ARRAY<STRING>[]),
   STRUCT('birth', 2, 0, ['birth', 'birth_del1'], ARRAY<STRING>[]), STRUCT('birth', 1, 0, ['birth_del1'], ARRAY<STRING>[])
 ]);
@@ -3075,6 +3100,12 @@ SELECT generators.g, key, id FROM (
   UNION ALL SELECT 'birth_postal', birth_date || CHR(31) || postal_code, id FROM changed_records
   UNION ALL SELECT 'birth_address_code', birth_date || CHR(31) || address_code, id FROM changed_records
   UNION ALL SELECT 'birth_address', birth_date || CHR(31) || address__address, id FROM changed_records
+  UNION ALL SELECT 'phone_deletions', SUBSTR(x, 1, i - 1) || SUBSTR(x, i + 1), id
+    FROM (SELECT phone AS x, id FROM changed_records WHERE phone IS NOT NULL),
+      UNNEST(GENERATE_ARRAY(1, LENGTH(x) + 1)) AS i
+    WHERE i = 1 OR i > LENGTH(x) OR SUBSTR(x, i - 1, 1) <> SUBSTR(x, i, 1)
+  UNION ALL SELECT 'every_phone', phone, id FROM changed_records  -- a phone list's every number: its first, its other
+  UNION ALL SELECT 'every_phone', other_phone, id FROM changed_records
 ) JOIN generators USING (name)
 WHERE key IS NOT NULL AND generators.used;
 
@@ -3563,14 +3594,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT 'c60fecb22569a9d20f7baea7aa0caff66491f6a796c229185b542ef5102f14a0' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT '11ad70e2104b76b91558f921da739f61330f0ecd0dc723bcf32db47838fb4af2' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'c60fecb22569a9d20f7baea7aa0caff66491f6a796c229185b542ef5102f14a0', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '11ad70e2104b76b91558f921da739f61330f0ecd0dc723bcf32db47838fb4af2', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -3667,7 +3698,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'c60fecb22569a9d20f7baea7aa0caff66491f6a796c229185b542ef5102f14a0', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '11ad70e2104b76b91558f921da739f61330f0ecd0dc723bcf32db47838fb4af2', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.
