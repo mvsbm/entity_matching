@@ -1,10 +1,12 @@
 """The jobs (python -m nayose, nayose/__main__.py) as a machine runs them, each in a process of its own: a run built,
 updated, matched, decided and looked up in its folder, each job's JSON and exit code (0; 2, a mistake people fix; 75,
 another job is writing); a rebuild keeping people's decisions; report.txt; and people's decisions read and refused."""
+import io
 import json
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -61,6 +63,8 @@ def test_a_run_is_built_updated_matched_decided_and_looked_up_in_its_folder(tmp_
     older = DuckDB(run / "run.duckdb")  # as a run built before decisions named their round holds them: as batch
     older.con.execute("ALTER TABLE decisions RENAME COLUMN round TO batch")
     older.close()
+    (run / "timings.json").unlink()
+    (run / "timings.json").mkdir()  # timings it can neither read nor write (on Windows, a file another program holds)
     code, said = job("build", tmp_path / "first.parquet", "--out", run, "--overwrite")
     assert code == 0 and DuckDB(run / "run.duckdb").value("SELECT COUNT(round) FROM decisions") == 3  # people's decisions stay
     code, said = job("lookup", "--out", run, "--record", g.df["CONT_ID"].iloc[0])
@@ -85,6 +89,25 @@ def test_the_progress_line_s_time_left_is_the_weight_left_at_the_job_s_own_pace(
     assert estimate(weights, {"a"}, "b", 3.0, 5.0, 50.0) == pytest.approx((0.625, 3.0, False))  # DuckDB: half, as long again
     assert estimate(weights, {"a"}, "b", 10.0, 12.0, -1) == pytest.approx((0.9625, 0.0, True))  # b 4 s past its 6: said
     assert estimate(weights, {"a", "b"}, None, 0.0, 8.0, -1) == (1.0, 0.0, False) and clock(3725) == "1:02:05"
+
+
+def test_the_progress_line_is_drawn_in_a_terminal_and_cleared_when_the_job_ends(tmp_path, monkeypatch):
+    from nayose.__main__ import Progress  # a test's stderr is no terminal (CI's on Windows neither): this one says it is
+    class Terminal(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+    monkeypatch.setattr(sys, "stderr", Terminal())
+    engine = DuckDB()
+    with Progress(tmp_path, "build", engine):
+        nayose.run_statement(engine, "CREATE TABLE t AS SELECT 1 AS x", {}, None, "score.sql")
+        for label in ("score.sql: listed", "report"):  # DuckDB asked how far the first is, from the drawing thread
+            nayose.ON_STATEMENT(label)
+            time.sleep(0.7)
+            nayose.ON_STATEMENT(label, 0.7)
+    drawn = sys.stderr.getvalue()
+    assert "so far |" in drawn and "now: " in drawn and drawn.endswith("\r") and nayose.ON_STATEMENT is None
+    assert json.loads((tmp_path / "timings.json").read_text(encoding="utf-8"))["build"].keys() == {
+        "score.sql: t", "score.sql: listed", "report"}
 
 
 def test_a_second_writer_is_told_to_try_again_later(tmp_path, population):
