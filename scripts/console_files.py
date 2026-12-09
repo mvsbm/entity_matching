@@ -6,10 +6,11 @@ optional test:
 
 - deploy.sql: deploy/deploy.py --sql, with nayose/mapping.sql reading the table TABLE of the
   dataset (input_records), not the table input;
+- full_run.sql: data/console/smoke_run.sql for every CONT_ID, not the first 100,000;
 - synthetic_first.parquet: a generated population's records, for a build, every column the mapping reads among them
   (a column the generator doesn't fill is empty), as text, or as a list of text for [input] lists;
 - synthetic_batch.parquet: the 5% held back from it, for an update.
-With --sql-only, deploy.sql alone: what data/console/'s must equal (tests/test_deploy.py).
+With --sql-only, deploy.sql and full_run.sql alone: what data/console/'s must equal (tests/test_deploy.py).
 """
 import argparse
 import hashlib
@@ -37,7 +38,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--dataset", default=DATASET, help="PROJECT.DATASET nayose is installed in")
     p.add_argument("--table", default=TABLE, help="the table of the dataset the records are uploaded to")
     p.add_argument("--entities", type=int, default=10_000)
-    p.add_argument("--sql-only", action="store_true", help="deploy.sql alone")
+    p.add_argument("--sql-only", action="store_true", help="deploy.sql and full_run.sql alone")
     a = p.parse_args(argv)
     if os.environ.get("NAYOSE_CONFIG"):
         p.error("NAYOSE_CONFIG is set: these files hold nayose/config.toml's values; unset it")
@@ -52,6 +53,8 @@ def main(argv: list[str] | None = None) -> int:
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "mapping.sql").write_text(mapping, encoding="utf-8", newline="\n")
         deploy.main([a.dataset, "--mapping", str(Path(tmp) / "mapping.sql"), "--sql", str(a.out)])
+    smoke = (ROOT / "data" / "console" / "smoke_run.sql").read_text(encoding="utf-8")
+    (a.out / "full_run.sql").write_text(full_run(smoke), encoding="utf-8", newline="\n")
     if a.sql_only:
         return 0
     population = replace(load_spec(ROOT / "config" / "generator.toml")[0], entities=a.entities)
@@ -60,9 +63,35 @@ def main(argv: list[str] | None = None) -> int:
     later = records["CONT_ID"].map(lambda x: int(hashlib.md5(x.encode()).hexdigest(), 16) % 100 < 5)
     write(records[~later], a.out / "synthetic_first.parquet")
     write(records[later], a.out / "synthetic_batch.parquet")
-    print(f"wrote {a.out}: deploy.sql, synthetic_first.parquet ({(~later).sum():,} records), "
+    print(f"wrote {a.out}: deploy.sql, full_run.sql, synthetic_first.parquet ({(~later).sum():,} records), "
           f"synthetic_batch.parquet ({later.sum():,})")
     return 0
+
+
+def full_run(smoke: str) -> str:
+    """Return full_run.sql: smoke_run.sql for every CONT_ID, its last statement counting the pairs listed, not showing
+    them (millions of rows, which the console can't show and a read of would bill the table whole)."""
+    edits = [
+        ("-- nayose's smoke run on BigQuery: the first 100,000 CONT_IDs of the CIF_DM tables, matched from end to end.",
+         "-- nayose's full run on BigQuery: every CONT_ID of the CIF_DM tables, matched from end to end. Run\n"
+         "-- smoke_run.sql first: this is the same run, for every record.\n"
+         "-- scripts/console_files.py writes this file from smoke_run.sql: change that one."),
+        ("-- It bills about 1.5 GB for the build and match of 100,000 records, plus statement 2's read of the columns it "
+         "names\n-- of the whole external tables.",
+         "-- It bills about 10 GB for the build and match of 1.27 million records (docs/performance.md, on generated\n"
+         "-- records shaped as yours), plus statement 2's read of the columns it names of the whole external tables."),
+        ("one row a CONT_ID, the first 100,000.", "one row a CONT_ID, every one."),
+        (" To take\n--    more records, raise the LIMIT.", ""),
+        (" ORDER BY CONT_ID LIMIT 100000", ""),
+        ("(config.toml's keep_from), best first: both", "(config.toml's keep_from): both"),
+        ("SELECT * FROM `YOUR_PROJECT.nayose_poc`.matched ORDER BY points DESC, id_l, id_r;",
+         "-- The pairs are too many to show here: open the table matched in the Explorer, its Preview tab (free).\n"
+         "SELECT COUNT(*) AS pairs, MAX(points) AS most_points FROM `YOUR_PROJECT.nayose_poc`.matched;"),
+    ]
+    for old, new in edits:
+        assert smoke.count(old) == 1, f"smoke_run.sql changed: {old!r}"
+        smoke = smoke.replace(old, new)
+    return smoke
 
 
 def write(records, path: Path) -> None:
