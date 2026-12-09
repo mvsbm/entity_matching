@@ -39,7 +39,8 @@ def report_text(engine: Engine, steps: dict[str, float], job: str) -> str:
 
     `steps` holds each stage's seconds. The page has a section each: what ran, the summary, each field's fill and look,
     the input's columns no field reads, the batch's candidates by points and each band's commonest patterns, the
-    entities' sizes, each stage and the slowest statements, each generator's pairs, the model and the largest blocks;
+    entities' sizes, each stage and the slowest statements, each generator's pairs, the keys the score listed with,
+    the model and the largest blocks;
     on DuckDB, after a build, what helps make better keys (report_keys), and last people's decisions by points
     (report_reviewed). O(F + C) over the report's tables.
     """
@@ -54,7 +55,7 @@ def report_text(engine: Engine, steps: dict[str, float], job: str) -> str:
                 report_scores(engine, values["edges"]),
                 report_patterns(engine, values["floor"], values["patterns_shown"]),
                 report_entities(engine), report_steps(counts, notes, steps), report_slowest(),
-                report_generators(generators),
+                report_generators(generators), report_coverage(engine, c),
                 report_model(engine, c, notes), report_blocks(generators, counts),
                 *(report_keys(engine, c) if engine.name == "duckdb" and job == "build" else []),
                 *([report_reviewed(engine)] if engine.name == "duckdb" else [])]  # last: a decide makes it again
@@ -174,7 +175,7 @@ def report_scores(engine: Engine, edges: list[float]) -> list[str]:
 def band_label(edges: list[float], i: int) -> str:
     """Return band i of points as people read it: band i holds the points at i of `edges` or more (band_sql)."""
     if i == -1:
-        return "below 0"
+        return "under keep_from"
     if i == 0:
         return f"below {edges[0]:g}"
     if i == len(edges):
@@ -195,7 +196,7 @@ def report_patterns(engine: Engine, floor: float, shown: int, table: str = "repo
     patterns = engine.frame(f"SELECT * FROM {table} ORDER BY up DESC, nth")
 
     def band(up: bool) -> str:
-        return f"{floor:g} and up" if up else f"0 to {floor:g}"
+        return f"{floor:g} and up" if up else f"below {floor:g}"
 
     def level(x, k: str) -> str:
         gamma = x[f"gamma_{k}"]
@@ -208,7 +209,7 @@ def report_patterns(engine: Engine, floor: float, shown: int, table: str = "repo
         if band_rows["patterns"].iloc[0] > shown:
             pairs = int(band_rows["total"].iloc[0]) - int(band_rows["n"].sum())
             more.append(f"  {band(up)}: {int(band_rows['patterns'].iloc[0]) - shown:,} patterns more, {pairs:,} pairs")
-    return ["PATTERNS BY SCORE  (the keys' pairs at 0 points and up, below and from the review floor: "
+    return ["PATTERNS BY SCORE  (the keys' pairs the run keeps, below and from the review floor: "
             f"each band's {shown} most common levels)", *text_table(pd.DataFrame(rows)), *more, ""]
 
 
@@ -253,6 +254,22 @@ def report_generators(generators: pd.DataFrame) -> list[str]:
     """Return the GENERATORS section: the pairs each generator's keys list, most first."""
     table = pd.DataFrame(dict(generator=generators["name"], pairs=generators["pairs"].map(number)))
     return ["GENERATORS  (pairs each lists, most first)", *text_table(table), ""]
+
+
+def report_coverage(engine: Engine, c: dict) -> list[str]:
+    """Return the COVERAGE section, from score.sql's key_plan (em.plan): the patterns of levels whose points reach
+    keep_from at the run's size, the generators that listed them (each pattern by its cheapest key that surely lists
+    its pairs), those left out, and the patterns that no key lists for sure (likely) or at all (holes)."""
+    plan = json.loads(engine.value("SELECT plan FROM key_plan"))
+    head = (f"COVERAGE  ({plan['patterns']:,} patterns of levels reach keep_from, {float(c['score']['keep_from']):g} "
+            "points; each is listed by its cheapest key that surely shares its pairs)")
+    most_first = sorted(plan["cheapest"].items(), key=lambda x: -x[1])
+    table = pd.DataFrame(dict(generator=[g for g, _ in most_first], patterns=[f"{n:,}" for _, n in most_first]))
+    left_out = ", ".join(plan["left_out"]) or "none"
+    shown = [f"  likely only ({', '.join(x['keys'])}): {' · '.join(x['levels'])} ({x['points']:+.1f})"
+             for x in plan["likely"]]
+    shown += [f"  no key: {' · '.join(x['levels'])} ({x['points']:+.1f})" for x in plan["holes"]]
+    return [head, *text_table(table), f"  left out, as a cheaper key lists their pairs: {left_out}", *shown, ""]
 
 
 def report_model(engine: Engine, c: dict, notes: dict) -> list[str]:
@@ -527,7 +544,7 @@ def report_missed(engine: Engine, sample: int, points: float) -> list[str]:
                          "GROUP BY wide ORDER BY pairs DESC, wide").df()
     engine.run(nayose.statement_making("report", "report_patterns").replace("report_patterns", "missed_patterns")
                .replace("batch_scored", "(SELECT * FROM missed_pairs WHERE NOT keyed)"),
-               {"floor": points, "patterns_shown": SHOWN})
+               {"floor": points, "keep_from": float(nayose.config()["score"]["keep_from"]), "patterns_shown": SHOWN})
     return [f"MISSED  ({sample:,} records by hash, each paired with every record sharing its {', '.join(WIDE)}: "
             f"the matches among them)",
             f"  {found:,} matches; the run listed {found - keyed - lost:,}; a key holds {keyed:,} but its block was "

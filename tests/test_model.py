@@ -1,7 +1,8 @@
 """Stage 2, fit (nayose/sql/functions.sql, fit.sql, nayose/em.py): the model nayose learns from the tests' population is
 the one recorded: λ, each level's m and u as fitted on the sample and measured again on the file, and the notes, on
 the tests' population whole and with the sample cut from it (their digest, to 12 significant digits, in
-tests/fixtures/expected.json; NAYOSE_PARITY_WRITE=1 writes it again)."""
+tests/fixtures/expected.json; NAYOSE_PARITY_WRITE=1 writes it again); and the keys em.py plans for the score lose
+no pair at the floor."""
 import copy
 import hashlib
 import json
@@ -11,6 +12,7 @@ from pathlib import Path
 import pytest
 
 import nayose
+from nayose import em
 from nayose.engines import DuckDB
 
 EXPECTED = Path(__file__).parent / "fixtures" / "expected.json"
@@ -38,6 +40,27 @@ def test_the_model_is_as_recorded(tmp_path, population, monkeypatch, sizes):
     if os.environ.get("NAYOSE_PARITY_WRITE"):
         EXPECTED.write_text(json.dumps({**json.loads(EXPECTED.read_text(encoding="utf-8")), key: said}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     assert said == json.loads(EXPECTED.read_text(encoding="utf-8"))[key]
+
+
+def test_the_planned_keys_score_every_pair_at_the_floor_that_every_key_scores(tmp_path, population, monkeypatch):
+    # em.plan leaves a generator out only where a cheaper key surely lists its pairs (score.sql's key_atoms and
+    # level_atoms): a wrong atom there loses pairs, which listing with every generator finds. A floor of 4 points leaves
+    # some out on the tests' population.
+    population.df.to_parquet(tmp_path / "in.parquet", index=False)
+    c = copy.deepcopy(nayose.config())
+    c["score"].update(keep_from=4.0, search_floor=4.0)
+    monkeypatch.setattr(nayose, "config", lambda: c)
+    at_floor = "SELECT id_l, id_r, points FROM scored WHERE points >= 4 OR rule IS NOT NULL ORDER BY id_l, id_r"
+    planned = DuckDB()
+    nayose.build(planned, [tmp_path / "in.parquet"])
+    left_out, plan = json.loads(planned.value("SELECT plan FROM key_plan"))["left_out"], em.plan
+    monkeypatch.setattr(em, "plan", lambda given: json.dumps(dict(kept=json.loads(given)["generators"])))
+    every = DuckDB()
+    nayose.build(every, [tmp_path / "in.parquet"])
+    assert left_out and json.loads(every.value("SELECT plan FROM key_plan"))["kept"][-1]["name"] == "birth_address"
+    assert planned.rows(at_floor) == every.rows(at_floor)
+    with pytest.raises(ValueError, match="key_atoms says nothing of x"):  # a generator no atom describes would list nothing
+        plan(json.dumps(dict(model=[], prior_bits=0, floor=0, generators=[dict(g=0, name="x", cost=0)], keys=[], levels=[])))
 
 
 @pytest.mark.parametrize("module", ["em.py", "entities.py"])

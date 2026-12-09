@@ -500,10 +500,10 @@ def test_a_job_on_bigquery_is_all_or_nothing_and_says_how_each_way_it_ends(monke
     assert code == 75 and said["fix"] == "undo once it ends: python deploy/run.py p.run undo"
     left.loading = False  # it ended: the undo puts every table back
     assert ends(left, ["p.run", "undo"])[0] == 0 and left.tables == before
-    for threshold in ("nan", "inf", "8,5", "-1"):  # no number of points, or under keep_from: refused before any query
+    for threshold in ("nan", "inf", "8,5", "-8"):  # no number of points, or under keep_from: refused before any query
         nothing = Tables(before, made)
         code, said = ends(nothing, ["p.run", "match", threshold])
-        assert code == 2 and not nothing.sent and ("keep_from" in said["fix"]) == (threshold == "-1"), threshold
+        assert code == 2 and not nothing.sent and ("keep_from" in said["fix"]) == (threshold == "-8"), threshold
     monkeypatch.setattr(run.nayose, "lookup", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
     code, said = ends(Tables(before, made), ["p.run", "lookup", "--record", "1"])  # a lookup that fails says so too
     assert (code, said["error"], said["fix"]) == (1, "boom", "look it up again")

@@ -257,6 +257,7 @@ BigQuery as a Python UDF (nayose.procedures.functions) and on DuckDB alike. Cost
 O(iterations · patterns · K) for K comparisons.
 """
 import copy
+import itertools
 import json
 import math
 import statistics
@@ -693,6 +694,589 @@ def assemble(model: dict, counts: dict, sampled: dict) -> dict:
             lv["m"] = lv["u"]
     out["notes"] = {**out["notes"], "adjusted": sensible_m(out, filled_m)}
     return out
+
+
+# ---------- The keys a score needs: what the floor's pairs surely share ----------
+
+def plan(given: str) -> str:
+    """Return, as JSON, the generators a score lists pairs with, and what the pairs at its floor share.
+
+    `given` is score.sql's key_plan: the model's levels (comparison, gamma, label, bits), prior_bits at the run's size,
+    the floor (@keep_from), each generator used (g, its position) with its cost (the pairs its blocks hold with the
+    batch's records), each generator's alternatives (key_atoms: what two records that share one of its keys share)
+    and each level's atoms (level_atoms: what every pair at the level shares, sure, and what most do, likely).
+    A pattern, one level of each comparison, reaches the floor if the prior and its levels' bits do. A level with
+    variants (address's same address: the code's or the address's equality) gives a case for each. A generator
+    surely covers a case if all atoms of one of its alternatives are among the case's sure atoms, and likely covers
+    it if they are among its sure and likely atoms. Each case keeps its cheapest generator that surely covers it, or,
+    if none does, its cheapest that likely does. Every other generator is left out: what it would list, a cheaper key
+    lists, so a crowded field's generator (a birth date's at a billion records) lists nothing once the keys that pair
+    it with another field cover its cases. A floor reached by fewer patterns, as in a bigger run, leaves out more.
+    A generator used that key_atoms says nothing of is refused: it would never list a pair.
+    O(P·V·G·A) for P patterns (at most 10,240), V variants, G generators and A alternatives.
+    """
+    given_plan = json.loads(given)
+    bits = {(lv["comparison"], lv["gamma"]): lv["bits"] for lv in given_plan["model"]}
+    labels = {(lv["comparison"], lv["gamma"]): lv["label"] for lv in given_plan["model"]}
+    order = list(dict.fromkeys(lv["comparison"] for lv in given_plan["model"]))
+    levels = [[-1, *sorted(g for c, g in bits if c == name)] for name in order]
+    atoms: dict = {}
+    for a in given_plan["levels"]:
+        atoms.setdefault((a["comparison"], a["gamma"]), []).append((frozenset(a["sure"]), frozenset(a["likely"])))
+    cost = {x["name"]: x["cost"] for x in given_plan["generators"]}
+    alternatives: dict = {}
+    for k in given_plan["keys"]:
+        if k["name"] in cost:
+            alternatives.setdefault(k["name"], []).append(frozenset(k["atoms"]))
+    if set(cost) - set(alternatives):
+        raise ValueError(f"score.sql: key_atoms says nothing of {', '.join(sorted(set(cost) - set(alternatives)))}")
+    cheapest_first = sorted(alternatives, key=lambda n: (cost[n], n))
+    cases = []  # (pattern, points, levels, generators that surely cover it, those that only likely do), cheapest first
+    for pattern, combo in enumerate(itertools.product(*levels)):
+        points = given_plan["prior_bits"] + sum(bits[c, g] for c, g in zip(order, combo) if g >= 0)
+        if points < given_plan["floor"]:
+            continue
+        nothing = [(frozenset(), frozenset())]
+        for variant in itertools.product(*(atoms.get((c, g), nothing) for c, g in zip(order, combo))):
+            sure = frozenset().union(*(s for s, _ in variant))
+            likely = sure.union(*(lk for _, lk in variant))
+            surely = [n for n in cheapest_first if any(alt <= sure for alt in alternatives[n])]
+            maybe = [n for n in cheapest_first if n not in surely and any(alt <= likely for alt in alternatives[n])]
+            shown = [f"{c} {labels[c, g]}" for c, g in zip(order, combo) if g >= 0]
+            cases.append((pattern, round(points, 2), shown, surely, maybe))
+    chosen = {(i, (s or m)[0]) for i, _, _, s, m in cases if s or m}  # a pattern's variants may keep one key twice
+    kept = {n for _, n in chosen}
+    no_key = sorted({(p, tuple(lv)) for _, p, lv, s, m in cases if not s and not m}, key=lambda x: (-x[0], x[1]))
+    likely_only = sorted({(p, tuple(lv), tuple(m)) for _, p, lv, s, m in cases if not s and m},
+                         key=lambda x: (-x[0], x[1:]))
+    return json.dumps(dict(
+        kept=[x for x in given_plan["generators"] if x["name"] in kept],
+        left_out=[n for n in sorted(alternatives, key=lambda n: (-cost[n], n)) if n not in kept],
+        patterns=len({i for i, *_ in cases}),
+        cheapest={n: sum(1 for _, x in chosen if x == n) for n in cheapest_first if n in kept},
+        holes=[dict(points=p, levels=lv) for p, lv in no_key[:10]],
+        likely=[dict(points=p, levels=lv, keys=m) for p, lv, m in likely_only[:10]]))
+''';
+
+CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.plan_keys(given STRING) RETURNS STRING LANGUAGE python OPTIONS (runtime_version = 'python-3.11', entry_point = 'plan') AS r'''"""Stage 2, fit: learn the Fellegi–Sunter model from the counts fit.sql leaves, to the same numbers Splink 5.0 gives.
+
+The model has three sorts of number:
+
+    λ   how likely two random records are one entity: the file's pairs equal on the name and on the birth date (or the
+        phone) beyond what chance gives, over the share m of matches equal on both, over the pairs that fill both.
+    u   how often two different entities fall into a level by chance: counted exactly where fit.sql counts it, else
+        measured on sampled pairs, else, when no sampled pair reached the level, an upper bound.
+    m   how often one entity's two records fall into a level: learned by EM sessions on the sample's pairs that
+        share a field, each session starting from what the sessions before it learned. A level's m is the median.
+
+After learning, u is measured again on the file to be scored: in a bigger file, a field whose values grow with it
+agrees by chance less often. An update scores with the model as the build left it, as a saved model is reused;
+building again measures u on the run as it has grown.
+
+fit() is a pure function, JSON in and JSON out, using the standard library only. fit.sql calls it as fit_model, on
+BigQuery as a Python UDF (nayose.procedures.functions) and on DuckDB alike. Cost:
+O(iterations · patterns · K) for K comparisons.
+"""
+import copy
+import itertools
+import json
+import math
+import statistics
+
+START_M = 0.95  # Splink's first guess of m for a comparison's first level
+UNSEEN_M = 1e-6  # the m Splink gives a level that no pair of the session reached
+MAX_ITERATIONS = 25  # Splink's max_iterations
+CONVERGED = 1e-4  # Splink's em_convergence: stop once no m and no λ moves by more than this
+ELSE = "else"  # the label of each comparison's last level: none of the others
+LAMBDA_CAP = 1 - 1e-9  # the most the rescaled λ can be, a hair under 1, so that its log-odds stay finite (score.sql's)
+ANCHORS = ("birth", "phone")  # fit_prior counts pairs equal on the person's name and on each of these, exactly
+REFITS = 2  # shortcut: m from λ, then λ from m, twice (START_M only starts λ off); raise it if λ still moves
+
+
+def fit(counts: str, settings: str, given_fit: str | None = None) -> str:
+    """Fit the model and return it as JSON.
+
+    `counts` holds fit.sql's tables, each a list of rows; `settings` is config.toml's [fit]. Without `given_fit` (a
+    build), the model is learned on the sample (learn) and its u measured on the file (assemble). With `given_fit`,
+    what fit returned for another file (as scripts/benchmark.py fits one on a train split), that model is used and its
+    u measured on this file whole.
+
+    The result holds each level with m and u as fitted and as measured on the file (file_m, file_u, and bits: what a
+    score adds), λ and its bits at the file's size (prior_bits), the sample's size, the notes the report reads, and the
+    model as fitted.
+    """
+    tables, config = json.loads(counts), json.loads(settings)
+    # by comparison, then the strongest level first
+    levels = sorted(tables["levels"], key=lambda lv: (lv["position"], -lv["gamma"]))
+    measures = measured(tables, config)
+    file = measures["file"]
+    exact = exact_u(levels, file)
+    model = (json.loads(given_fit)["model"] if given_fit is not None
+             else learn(levels, measures["sample"], tables["prior"][0], tables["patterns"] or [], config, exact))
+    sampled = sampled_u(levels, file, [x for x in comparisons(levels) if ELSE not in exact.get(x, {})])
+    return fitted(model, assemble(model, file, sampled), file["n"])
+
+
+def fitted(model: dict, scoring: dict, n: int) -> str:
+    """Return what fit gives back, as JSON: the model as scored on a file of `n` records."""
+    # λ is a per-pair rate, so it is rescaled to the file's size (score.sql's level_bits rescales it the same way)
+    lam = min(model["probability"] * (model["fit_records"] - 1) / max(n - 1, 1), LAMBDA_CAP)
+    levels = [dict(lv, file_m=f["m"], file_u=f["u"], bits=bits(f["m"], f["u"]))
+              for lv, f in zip(model["levels"], scoring["levels"])]
+    notes = dict(model["notes"], file_adjusted=scoring["notes"]["adjusted"])
+    return json.dumps(dict(levels=levels, probability=model["probability"], fit_records=model["fit_records"], records=n,
+                           prior_bits=math.log2(lam / (1 - lam)), notes=notes, model=model))
+
+
+def bits(m: float, u: float) -> float:
+    """Return a level's weight as Splink writes it: log2(m/u), each clamped at 1e-300."""
+    return math.log2(max(m, 1e-300) / max(u, 1e-300))
+
+
+# ---------- u: the counts made into shares ----------
+
+def measured(tables: dict, config: dict) -> dict[str, dict]:
+    """Return fit.sql's u counts by scope (sample, file), with each scope's max_pairs: what its sample drew from."""
+    out = {}
+    for scope, most in (("sample", float(config["fit_u_max_pairs"])), ("file", float(config["u_max_pairs"]))):
+        def rows_of(table: str) -> list[dict]:
+            return [r for r in tables.get(table) or [] if r["scope"] == scope]
+        filled = next(iter(rows_of("filled")), {"records": 0})
+        out[scope] = dict(n=filled["records"], max_pairs=most, filled=filled, plan=next(iter(rows_of("plan")), {}),
+                          outside={r["comparison"]: r["pairs"] for r in rows_of("outside")},
+                          counted={(r["comparison"], r["label"]): r["pairs"] for r in rows_of("counted")},
+                          one_edit={(r["comparison"], r["label"]): r["pairs"] for r in rows_of("one_edit")},
+                          sampled={(r["comparison"], r["gamma"]): r["pairs"] for r in rows_of("sampled")})
+    return out
+
+
+def exact_u(levels: list[dict], counts: dict) -> dict[str, dict[str, float]]:
+    """Return the u of each comparison's levels that fit.sql counted exactly.
+
+    Each u is a share of the pairs outside the comparison's missing level. When every level is counted, the else
+    level's u is the rest. A comparison with no level counted is left out.
+    """
+    out: dict[str, dict[str, float]] = {}
+    for name in comparisons(levels):
+        counted_levels = [lv for lv in levels if lv["comparison"] == name and lv["agreement"] != ELSE]
+        if u_of := counted_u(name, counted_levels, counts):
+            out[name] = u_of
+    return out
+
+
+def counted_u(name: str, counted_levels: list[dict], counts: dict) -> dict[str, float]:
+    """Return the u of `counted_levels`, one comparison's levels but its else level, that fit.sql counted, in order.
+
+    A level counted with no pair has no u. When some level has a u and every one does, the else level's u is the rest.
+    """
+    outside = float(counts["outside"][name])
+    u_of: dict[str, float] = {}
+    for lv in counted_levels:
+        pairs = counts["counted"].get((name, lv["label"]), counts["one_edit"].get((name, lv["label"])))
+        if pairs is None:
+            break  # a level not counted: neither is any after it
+        u = float(pairs) / outside if outside else 0.0
+        if u > 0:
+            u_of[lv["label"]] = u
+    if not u_of or any(lv["label"] not in u_of for lv in counted_levels):
+        return u_of  # no rest unless some level has a u, and every one does: the else level is sampled
+    counted = 0.0
+    for u in u_of.values():  # added in turn: Python 3.12+'s sum() rounds otherwise, and BigQuery runs 3.11
+        counted += u
+    rest = 1 - counted
+    if rest > 0:
+        u_of[ELSE] = rest  # every level counted: nothing is left to sample
+    return u_of
+
+
+def sampled_u(levels: list[dict], counts: dict, names: list[str]) -> dict[str, dict[str, float]]:
+    """Return the u of these comparisons' levels in the sampled pairs.
+
+    A level's u is its pairs over the pairs with the comparison filled. A level no pair reached has none.
+    """
+    out = {}
+    for name in names:
+        its_levels = [lv for lv in levels if lv["comparison"] == name]
+        if counts["plan"].get(name) is False:
+            raise RuntimeError(f"fit.sql counted {name} to its else level and sampled none of its pairs, "
+                               "where nayose.em samples it")
+        sampled = counts["sampled"]
+        filled = sum(sampled.get((name, lv["gamma"]), 0) for lv in its_levels)
+        out[name] = {lv["label"]: sampled[name, lv["gamma"]] / filled
+                     for lv in its_levels if sampled.get((name, lv["gamma"]))}
+    return out
+
+
+def u_bound(counts: dict, name: str) -> float:
+    """Return a 95% upper bound on u for a level no sampled pair reached.
+
+    The bound counts zero hits among the sampled pairs where the comparison is filled, of which there are at least the
+    sample times its fill share squared.
+    """
+    n = counts["n"]
+    filled_pairs = min(counts["max_pairs"], n * (n - 1) / 2) * (counts["filled"][name] / n if n else 0.0) ** 2
+    return 1 - 0.05 ** (1 / max(1, int(filled_pairs)))
+
+
+def comparisons(levels: list[dict]) -> list[str]:
+    """Return the comparisons, in the model's order."""
+    return list(dict.fromkeys(lv["comparison"] for lv in levels))
+
+
+# ---------- the model learned on the sample ----------
+
+def learn(levels: list[dict], counts: dict, prior_counts: dict, patterns: list[dict], settings: dict,
+          file_exact: dict[str, dict[str, float]]) -> dict:
+    """Learn the model on the sample: u, then m by the EM sessions in order and λ from the anchors, REFITS times,
+    then m once more at the λ it is given with.
+
+    `file_exact` is each counted level's u on the file, where the anchors are counted. Raises ValueError when no
+    session's field joins two records of the sample, or no anchor gives evidence (anchor_counts, usable).
+    """
+    names = comparisons(levels)
+    model, filled_u = sample_u(levels, counts, names)
+    records = prior_counts["records"]
+    sessions = [s["field"] for s in settings["em_sessions"]]
+    patterns_of = {s: [tuple(p[n] for n in names) + (p["pairs"],) for p in patterns if p["session"] == s]
+                   for s in sessions}
+    em_pairs = {s: sum(p[-1] for p in patterns_of[s]) for s in sessions if patterns_of[s]}
+    if not em_pairs:
+        raise ValueError(f"no two records of the {records:,} the fit samples share {' or '.join(sessions)}, "
+                         "the pairs it learns from: map those fields to filled columns")
+    with_pairs = [s for s in settings["em_sessions"] if s["field"] in em_pairs]
+    # λ is a per-pair rate: counted on the file, it is rescaled to the sample's size, as fitted() rescales it back
+    scale = (prior_counts["file_records"] - 1) / max(records - 1, 1)
+    found = anchor_counts(prior_counts, file_exact)
+    anchors, lam = found[0], prior_rate(found[0], [START_M, START_M]) * scale
+    for _ in range(REFITS):
+        _, filled_m = learn_m(model, with_pairs, patterns_of, names, min(lam, LAMBDA_CAP))
+        anchors, m = usable(model, found, filled_m)
+        lam = prior_rate(anchors, m) * scale
+    learned, filled_m = learn_m(model, with_pairs, patterns_of, names, min(lam, LAMBDA_CAP))
+    adjusted = sensible_m(model, {tuple(x) for x in filled_m})
+    skipped = [s for s in sessions if s not in em_pairs]
+    by_session = {s: [[name, label, m] for (name, label), m in m_of.items()] for s, m_of in learned.items()}
+    return dict(model, probability=min(lam, LAMBDA_CAP), fit_records=records,
+                notes=dict(fit_records=records, filled=dict(u=filled_u, m=filled_m), skipped=skipped, adjusted=adjusted,
+                           em_pairs=em_pairs, em_sessions=by_session, prior=anchors))
+
+
+def sample_u(levels: list[dict], counts: dict, names: list[str]) -> tuple[dict, list[list[str]]]:
+    """Return the model before EM, each level's u on the sample and its m unknown, and the levels whose u is a bound."""
+    exact = exact_u(levels, counts)
+    skip = {name for name, u in exact.items() if ELSE in u}
+    u = {**{name: {} for name in skip}, **sampled_u(levels, counts, [x for x in names if x not in skip])}
+    u = {name: {**u_of, **exact.get(name, {})} for name, u_of in u.items()}
+    filled_u = [[lv["comparison"], lv["label"]] for lv in levels if lv["label"] not in u[lv["comparison"]]]
+    model = dict(levels=[dict(lv, u=u[lv["comparison"]].get(lv["label"]) or u_bound(counts, lv["comparison"]), m=None)
+                         for lv in levels])
+    return model, filled_u
+
+
+def anchor_counts(prior_counts: dict, file_exact: dict[str, dict[str, float]]) -> list[dict]:
+    """Return the file's evidence for λ: the anchors with matches beyond chance, the surest first.
+
+    For each anchor, the name with one of ANCHORS: the pairs equal on both, those chance gives, and the pairs that fill
+    both. Chance is the two levels' u on the file, multiplied: two different people agree on a name and on a birth date
+    (or a phone) independently. An anchor whose two levels weren't both counted on the file has no chance to take
+    away, so it gives no evidence. The surest has the most matches beyond chance for the noise in its count (its square
+    root). Raises ValueError when no anchor's pairs are more than chance gives.
+    """
+    found, uncounted = [], []
+    for other in ANCHORS:
+        anchored, agree = prior_counts[f"{other}_anchored"], prior_counts[f"{other}_pairs"]
+        u_name, u_other = file_exact.get("name", {}).get("exact"), file_exact.get(other, {}).get("exact")
+        if u_name is None or u_other is None:
+            uncounted.append(other)
+            continue
+        filled = anchored * (anchored - 1) / 2
+        chance = filled * u_name * u_other
+        if agree - chance >= 1:
+            found.append(dict(anchor=other, agree=agree, chance=chance, filled=filled, anchored=anchored))
+    if not found:
+        raise ValueError(f"no more pairs of the {prior_counts['file_records']:,} records agree on name and "
+                         f"{' or on name and '.join(ANCHORS)} than chance gives, so the chance that two records match "
+                         "can't be estimated: map person_name, and birth_date or phone, to filled columns"
+                         + (f" (the file has no pair counted at the name's and {' and '.join(uncounted)}'s exact "
+                            "levels, labelled exact in config.toml)" if uncounted else ""))
+    return sorted(found, key=lambda a: -(a["agree"] - a["chance"]) / math.sqrt(a["agree"]))
+
+
+def usable(model: dict, found: list[dict], filled_m: list[list[str]]) -> tuple[dict, list[float]]:
+    """Return the surest of the anchors `found` whose two exact levels EM learned, with those levels' m.
+
+    `filled_m` holds the levels no session learned, whose m learn_m filled as u. Raises ValueError when no anchor's
+    two levels were both learned.
+    """
+    m_of = {lv["comparison"]: lv["m"] for lv in model["levels"] if lv["label"] == "exact"}
+    for a in found:
+        if not any([name, "exact"] in filled_m for name in ("name", a["anchor"])):
+            return a, [m_of["name"], m_of[a["anchor"]]]
+    raise ValueError(f"no EM session learned how often a match's name and {' or '.join(a['anchor'] for a in found)} "
+                     "are exact, which λ is counted by: add a session ([fit] em_sessions) on another field")
+
+
+def prior_rate(anchors: dict, m: list[float]) -> float:
+    """Return λ on the file: the pairs equal on both anchors beyond chance, over the share `m` of matches that are,
+    over the pairs that fill both."""
+    matches = anchors["agree"] - anchors["chance"]
+    for share_of in m:
+        matches = matches / share_of
+    return matches / anchors["filled"]
+
+
+def learn_m(model: dict, with_pairs: list[dict], patterns_of: dict[str, list[tuple]], names: list[str],
+            lam: float) -> tuple[dict, list[list[str]]]:
+    """Learn each level's m by the EM sessions `with_pairs`, in order: the median of what they learned, else its u.
+
+    Returns what each session learned, and the levels whose m is their u.
+    """
+    trained: dict[tuple[str, str], list[float]] = {}  # each level's m, as each session so far learned it
+    learned = {}
+    for s in with_pairs:
+        learned[s["field"]] = session(model, patterns_of[s["field"]], names, s, lam, trained)
+        for key, value in learned[s["field"]].items():
+            trained.setdefault(key, []).append(value)
+    filled_m = []
+    for lv in model["levels"]:
+        if (lv["comparison"], lv["label"]) in trained:
+            lv["m"] = statistics.median(trained[lv["comparison"], lv["label"]])
+        else:
+            lv["m"] = lv["u"]
+            filled_m.append([lv["comparison"], lv["label"]])
+    return learned, filled_m
+
+
+def first_m(model: dict, name: str, gamma: int, trained: dict) -> float:
+    """Return the m a session starts a level from: the median of what earlier sessions learned, else Splink's guess."""
+    lv = next(x for x in model["levels"] if x["comparison"] == name and x["gamma"] == gamma)
+    if earlier := trained.get((name, lv["label"])):
+        return statistics.median(earlier)
+    n = sum(1 for x in model["levels"] if x["comparison"] == name)
+    return START_M if gamma == n - 1 else (1 - START_M) / (n - 1)
+
+
+def probability(p: float) -> float:
+    """Return the chance of a match for `p` points, written so that 2^p never overflows."""
+    return 1.0 / (1.0 + 2.0 ** -p) if p >= 0 else 2.0 ** p / (1.0 + 2.0 ** p)
+
+
+def odds(p: float) -> float:
+    """Return the odds of a chance `p`."""
+    return p / (1 - p) if p != 1 else math.inf
+
+
+def session(model: dict, patterns: list[tuple], names: list[str], s: dict, lam: float,
+            trained: dict) -> dict[tuple[str, str], float]:
+    """Run one EM session on the pairs that share its field, and return each level's m after its last iteration.
+
+    `patterns` holds each pattern of levels with its count, in order; a comparison the field fixed is None. λ among
+    these pairs starts from λ with the evidence of the exact levels the field guarantees. Each iteration guesses each
+    pattern's chance of a match from λ's bits and its levels' bits, added left to right (E), then counts m from those
+    guesses (M). The session stops once nothing moves by CONVERGED, or after MAX_ITERATIONS. A level no pair reached is
+    left out of the result.
+    """
+    learns = [i for i, name in enumerate(names) if all(p[i] is not None for p in patterns)]  # its field fixed the rest
+    order = [names[i] for i in learns]
+    # λ among the session's pairs, from their prior odds: λ's odds times the evidence m/u of each exact level the
+    # field guarantees, prior_odds = λ/(1 − λ) · Π m/u, so λ_s = prior_odds / (1 + prior_odds)
+    prior_odds = odds(lam)
+    for name, label in s["start"]:
+        lv = next(x for x in model["levels"] if x["comparison"] == name and x["label"] == label)
+        evidence = first_m(model, name, lv["gamma"], trained) / lv["u"] if lv["u"] != 0 else math.inf
+        prior_odds = evidence * prior_odds
+    lam_s = prior_odds / (1 + prior_odds)
+    u = {(lv["comparison"], lv["gamma"]): lv["u"] for lv in model["levels"] if lv["comparison"] in order}
+    label_of = {(lv["comparison"], lv["gamma"]): lv["label"] for lv in model["levels"]}
+    m: dict[tuple[str, int], float | None] = {key: first_m(model, key[0], key[1], trained) for key in u}
+    # in order, as SQL's ORDER BY ALL sorts them
+    rows = [(list(x[:-1]), x[-1]) for x in sorted(tuple(p[i] for i in learns) + (p[-1],) for p in patterns)]
+    for _ in range(MAX_ITERATIONS):
+        bits_at_level = {key: bits(seen(m[key]), u[key]) for key in m}
+        bits_at_level |= {(n, -1): 0.0 for n in order}  # a missing comparison weighs nothing
+        matches, pairs, expected = expect(rows, order, bits_at_level, math.log2(odds(lam_s)))
+        new, new_lam = maximise(expected, m, order), matches / pairs
+        moved = [abs(seen(new[k]) - seen(m[k])) for k in m] + [abs(new_lam - lam_s)]
+        m, lam_s = new, new_lam
+        if max((x for x in moved if not math.isnan(x)), default=0.0) < CONVERGED:
+            break
+    return {(key[0], label_of[key]): v for key, v in m.items() if v is not None}
+
+
+def seen(m: float | None) -> float:
+    """Return a level's m, or UNSEEN_M where no pair of the session reached it (None)."""
+    return UNSEEN_M if m is None else m
+
+
+def expect(rows: list[tuple], order: list[str], bits_at_level: dict, prior_bits: float) -> tuple[float, int, dict]:
+    """E: guess each pattern's chance of a match from its points, λ's bits and its levels' bits added left to right.
+
+    Returns the matches expected among the pairs, the pairs, and the matches expected at each level.
+    """
+    expected: dict[tuple[str, int], float] = {}
+    matches, pairs = 0.0, 0
+    for gammas, count in rows:  # loops, not sum(): Python 3.12+'s sum() rounds otherwise, and BigQuery runs 3.11
+        total = prior_bits
+        for name, gamma in zip(order, gammas):
+            total = total + bits_at_level[name, gamma]
+        p = probability(total)
+        matches += p * count
+        pairs += count
+        for name, gamma in zip(order, gammas):
+            expected[name, gamma] = expected.get((name, gamma), 0.0) + p * count
+    return matches, pairs, expected
+
+
+def maximise(expected: dict, m: dict, order: list[str]) -> dict[tuple[str, int], float | None]:
+    """M: count each level's m from E's guesses (share); None where no pair reached it."""
+    new: dict[tuple[str, int], float | None] = {}
+    for name in order:
+        filled = 0.0
+        for key in sorted(k for k in expected if k[0] == name and k[1] >= 0):  # a loop, not sum(), as in expect
+            filled += expected[key]
+        its = [k for k in m if k[0] == name]
+        for key in its:
+            new[key] = share(expected, key, filled, len(its))
+    return new
+
+
+def share(expected: dict, key: tuple[str, int], filled: float, levels: int) -> float | None:
+    """Return a level's m: its expected matches over its comparison's `filled`; None where no pair reached it.
+
+    One match more is shared out among the comparison's `levels` (add-one smoothing). Among thousands of matches it
+    moves no m by much, but a level that a few matches never reached can't weigh -50 bits: m is at least
+    1/(levels · (filled + 1)).
+    """
+    if key not in expected or not filled or expected[key] / filled < 1e-300:
+        return None  # no pair reached it, or only pairs whose chance of a match is nothing
+    return (expected[key] + 1 / levels) / (filled + 1)
+
+
+def sensible_m(model: dict, filled: set[tuple[str, str]]) -> list[list]:
+    """Hold EM's m to two limits, each where the sample gave EM nothing to go by, and return what changed.
+
+    - A fuzzy level stands for a typo in a value that matches share. Where no match agreed exactly in training (each
+      exact level's m was filled as its u), a fuzzy agreement only means neighbouring values, such as IDs handed out
+      in sequence: no evidence, so m = u and the level weighs 0 bits.
+    - Partial agreement is never more evidence against a match than none: a level weighs at least its else level.
+    """
+    out = []
+    for name in comparisons(model["levels"]):
+        its_levels = [lv for lv in model["levels"] if lv["comparison"] == name]
+        out += fuzzy_without_exact(name, its_levels, filled)
+        out += at_least_else(name, its_levels)
+    return out
+
+
+def fuzzy_without_exact(name: str, its_levels: list[dict], filled: set[tuple[str, str]]) -> list[list]:
+    """Give a comparison's fuzzy levels m = u where each of its exact levels' m was filled as u; return what changed."""
+    exact = [lv for lv in its_levels if lv["agreement"] == "exact"]
+    if not exact or not all((name, lv["label"]) in filled for lv in exact):
+        return []
+    out = []
+    for lv in its_levels:
+        if lv["agreement"] == "fuzzy" and lv["m"] != lv["u"]:
+            was = round(math.log2(lv["m"] / lv["u"]), 2)
+            out.append([name, lv["label"], "no exact agreement among matches: 0 bits", was])
+            lv["m"] = lv["u"]
+    return out
+
+
+def at_least_else(name: str, its_levels: list[dict]) -> list[list]:
+    """Raise each level of a comparison that weighs less than its else level to that weight; return what changed."""
+    other = next((lv for lv in its_levels if lv["agreement"] == ELSE), None)
+    if other is None:
+        return []
+    out = []
+    floor = other["m"] / other["u"]
+    for lv in its_levels:
+        if lv is not other and lv["m"] / lv["u"] < floor:
+            was = round(math.log2(lv["m"] / lv["u"]), 2)
+            out.append([name, lv["label"], "less than no agreement: the else level's weight", was])
+            lv["m"] = lv["u"] * floor
+    return out
+
+
+# ---------- u on the file to be scored ----------
+
+def assemble(model: dict, counts: dict, sampled: dict) -> dict:
+    """Return the model with each level's u measured on the file.
+
+    A level's u is counted exactly, else taken from `sampled`, else the bound on the file. A level never seen in
+    training keeps m = u, 0 bits. m and λ stay as fitted, within sensible_m's limits again.
+    """
+    exact = exact_u(model["levels"], counts)
+    filled_m = {tuple(x) for x in model["notes"]["filled"]["m"]}
+    out = copy.deepcopy(model)
+    for lv in out["levels"]:
+        name, label = lv["comparison"], lv["label"]
+        lv["u"] = exact.get(name, {}).get(label) or sampled.get(name, {}).get(label) or u_bound(counts, name)
+        if (name, label) in filled_m:
+            lv["m"] = lv["u"]
+    out["notes"] = {**out["notes"], "adjusted": sensible_m(out, filled_m)}
+    return out
+
+
+# ---------- The keys a score needs: what the floor's pairs surely share ----------
+
+def plan(given: str) -> str:
+    """Return, as JSON, the generators a score lists pairs with, and what the pairs at its floor share.
+
+    `given` is score.sql's key_plan: the model's levels (comparison, gamma, label, bits), prior_bits at the run's size,
+    the floor (@keep_from), each generator used (g, its position) with its cost (the pairs its blocks hold with the
+    batch's records), each generator's alternatives (key_atoms: what two records that share one of its keys share)
+    and each level's atoms (level_atoms: what every pair at the level shares, sure, and what most do, likely).
+    A pattern, one level of each comparison, reaches the floor if the prior and its levels' bits do. A level with
+    variants (address's same address: the code's or the address's equality) gives a case for each. A generator
+    surely covers a case if all atoms of one of its alternatives are among the case's sure atoms, and likely covers
+    it if they are among its sure and likely atoms. Each case keeps its cheapest generator that surely covers it, or,
+    if none does, its cheapest that likely does. Every other generator is left out: what it would list, a cheaper key
+    lists, so a crowded field's generator (a birth date's at a billion records) lists nothing once the keys that pair
+    it with another field cover its cases. A floor reached by fewer patterns, as in a bigger run, leaves out more.
+    A generator used that key_atoms says nothing of is refused: it would never list a pair.
+    O(P·V·G·A) for P patterns (at most 10,240), V variants, G generators and A alternatives.
+    """
+    given_plan = json.loads(given)
+    bits = {(lv["comparison"], lv["gamma"]): lv["bits"] for lv in given_plan["model"]}
+    labels = {(lv["comparison"], lv["gamma"]): lv["label"] for lv in given_plan["model"]}
+    order = list(dict.fromkeys(lv["comparison"] for lv in given_plan["model"]))
+    levels = [[-1, *sorted(g for c, g in bits if c == name)] for name in order]
+    atoms: dict = {}
+    for a in given_plan["levels"]:
+        atoms.setdefault((a["comparison"], a["gamma"]), []).append((frozenset(a["sure"]), frozenset(a["likely"])))
+    cost = {x["name"]: x["cost"] for x in given_plan["generators"]}
+    alternatives: dict = {}
+    for k in given_plan["keys"]:
+        if k["name"] in cost:
+            alternatives.setdefault(k["name"], []).append(frozenset(k["atoms"]))
+    if set(cost) - set(alternatives):
+        raise ValueError(f"score.sql: key_atoms says nothing of {', '.join(sorted(set(cost) - set(alternatives)))}")
+    cheapest_first = sorted(alternatives, key=lambda n: (cost[n], n))
+    cases = []  # (pattern, points, levels, generators that surely cover it, those that only likely do), cheapest first
+    for pattern, combo in enumerate(itertools.product(*levels)):
+        points = given_plan["prior_bits"] + sum(bits[c, g] for c, g in zip(order, combo) if g >= 0)
+        if points < given_plan["floor"]:
+            continue
+        nothing = [(frozenset(), frozenset())]
+        for variant in itertools.product(*(atoms.get((c, g), nothing) for c, g in zip(order, combo))):
+            sure = frozenset().union(*(s for s, _ in variant))
+            likely = sure.union(*(lk for _, lk in variant))
+            surely = [n for n in cheapest_first if any(alt <= sure for alt in alternatives[n])]
+            maybe = [n for n in cheapest_first if n not in surely and any(alt <= likely for alt in alternatives[n])]
+            shown = [f"{c} {labels[c, g]}" for c, g in zip(order, combo) if g >= 0]
+            cases.append((pattern, round(points, 2), shown, surely, maybe))
+    chosen = {(i, (s or m)[0]) for i, _, _, s, m in cases if s or m}  # a pattern's variants may keep one key twice
+    kept = {n for _, n in chosen}
+    no_key = sorted({(p, tuple(lv)) for _, p, lv, s, m in cases if not s and not m}, key=lambda x: (-x[0], x[1]))
+    likely_only = sorted({(p, tuple(lv), tuple(m)) for _, p, lv, s, m in cases if not s and m},
+                         key=lambda x: (-x[0], x[1:]))
+    return json.dumps(dict(
+        kept=[x for x in given_plan["generators"] if x["name"] in kept],
+        left_out=[n for n in sorted(alternatives, key=lambda n: (-cost[n], n)) if n not in kept],
+        patterns=len({i for i, *_ in cases}),
+        cheapest={n: sum(1 for _, x in chosen if x == n) for n in cheapest_first if n in kept},
+        holes=[dict(points=p, levels=lv) for p, lv in no_key[:10]],
+        likely=[dict(points=p, levels=lv, keys=m) for p, lv, m in likely_only[:10]]))
 ''';
 
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.nayose`.entities_of(pairs STRING) RETURNS STRING LANGUAGE python OPTIONS (runtime_version = 'python-3.11', entry_point = 'of') AS r'''"""decide's connected components (decide.sql): turn the pairs people said match into each record's entity.
@@ -1281,14 +1865,15 @@ DECLARE v_u_max_pairs FLOAT64 DEFAULT CAST(10000000.0 AS FLOAT64);
 DECLARE v_settings STRING DEFAULT '{"fit_records": 125000, "fit_u_max_pairs": 1000000, "u_max_pairs": 10000000, "rebuild_after": 0.1, "seed": 0, "em_sessions": [{"field": "phone", "start": [["phone", "exact"]]}, {"field": "address", "start": []}, {"field": "birth", "start": [["birth", "exact"]]}, {"field": "name", "start": [["name", "exact"]]}]}';
 DECLARE v_refit BOOL DEFAULT TRUE;
 DECLARE v_oversized INT64 DEFAULT 64;
-DECLARE v_generators ARRAY<STRING> DEFAULT ARRAY<STRING>['customer_id', 'phone_prefecture', 'phone_postal_area', 'phone_name_initial', 'person_name', 'company_name', 'company_name_deletions', 'person_name_deletions_postal_area', 'given_name_postal', 'address_phone', 'address_code_phone', 'address_name_initial', 'address_code_name_initial', 'given_name_address_code', 'customer_id_deletions', 'birth_date', 'given_name_phone', 'birth_date_deletions_prefecture', 'name_reading', 'phone_name_tail', 'postal_name_tail', 'postal_area_name_tail', 'name_birth_date_deletions', 'given_name_birth_date'];
+DECLARE v_generators ARRAY<STRING> DEFAULT ARRAY<STRING>['customer_id', 'phone_prefecture', 'phone_postal_area', 'phone_name_initial', 'person_name', 'company_name', 'company_name_deletions', 'person_name_deletions_postal_area', 'given_name_postal', 'address_phone', 'address_code_phone', 'address_name_initial', 'address_code_name_initial', 'given_name_address_code', 'customer_id_deletions', 'birth_date', 'given_name_phone', 'birth_date_deletions_prefecture', 'name_reading', 'phone_name_tail', 'postal_name_tail', 'postal_area_name_tail', 'name_birth_date_deletions', 'given_name_birth_date', 'phone', 'birth_postal', 'birth_address_code', 'birth_address'];
 DECLARE v_rules ARRAY<STRING> DEFAULT ARRAY<STRING>['X1_CIF_FULL_NAME', 'X2_CIF_COMPANY_NAME', 'X3_CIF_PHONE', 'X4_FULL_NAME_ADDRCD_PHONE', 'X5_COMPANY_NAME_ADDRCD_PHONE', 'F1_NAME~_ADDRCD_PHONE', 'F2_NAME~_ADDRESS~_PHONE', 'F3_NAME~_CIF', 'F4_NAME_ADDRCD_PHONE~', 'F5_COMPANY~_PHONE_POSTAL', 'F6_COMPANY~_ADDRCD_PHONE', 'X6_GIVEN_ADDRCD_PHONE'];
-DECLARE v_keep_from FLOAT64 DEFAULT CAST(0.0 AS FLOAT64);
-DECLARE v_search_floor FLOAT64 DEFAULT CAST(0.0 AS FLOAT64);
+DECLARE v_keep_from FLOAT64 DEFAULT CAST(-7.0 AS FLOAT64);
+DECLARE v_search_floor FLOAT64 DEFAULT CAST(-7.0 AS FLOAT64);
+DECLARE v_largest_listed INT64 DEFAULT 2000;
 DECLARE v_outside INT64 DEFAULT 0;
 DECLARE v_given BOOL DEFAULT FALSE;
 DECLARE v_looks STRING DEFAULT '{"full_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000]+$", "person_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000]+$", "given_name": "^[ァ-ヴーｦ-ﾟ]{1,12}$", "any_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000()（）]+$", "address": "[都道府県市区町村].*[0-9０-９]", "address_code": "^[0-9]{5,}$", "postal_code": "^〒?[0-9０-９]{3}[-－]?[0-9０-９]{4}$", "prefecture": "^(北海道|東京都|京都府|大阪府|.{2,3}県)$", "town_code": "^[0-9]{11}$", "city": "[市区町村郡]$", "phone": "^(0[0-9]{9,10}|[0-9]{4})$", "customer_id": "^[0-9]{8,}$", "birth_date": "^((19|20)?[0-9]{2})[-/.]?[01][0-9][-/.]?[0-3][0-9]$", "company_name": "コクリツケンキュウカイハツホウジン|コクリツケンキユウカイハツホウジン|ユウゲンセキニンチュウカンホウジン|ユウゲンセキニンチユウカンホウジン|トクテイヒエイリカツドウホウジン|ムゲンセキニンチュウカンホウジン|ムゲンセキニンチユウカンホウジン|シャカイホケンロウムシホウジン|シヤカイホケンロウムシホウジン|ドクリツギョウセイホウジン|ドクリツギヨウセイホウジン|イッパンザイダンホウジン|イッパンシャダンホウジン|イツパンザイダンホウジン|イツパンシヤダンホウジン|イリョウホウジンザイダン|イリョウホウジンシャダン|イリヨウホウジンザイダン|イリヨウホウジンシヤダン|ギョウセイショシホウジン|ギヨウセイシヨシホウジン|コウエキザイダンホウジン|コウエキシャダンホウジン|コウエキシヤダンホウジン|コウリツダイガクホウジン|コクリツダイガクホウジン|カンリクミアイホウジン|シャカイフクシホウジン|シヤカイフクシホウジン|ノウジクミアイホウジン|コウセイホゴホウジン|シホウショシホウジン|シホウシヨシホウジン|シュウキョウホウジン|シユウキヨウホウジン|特定非営利活動法人|イリョウホウジン|イリヨウホウジン|カブシキガイシャ|カブシキガイシヤ|ガッコウホウジン|ガツコウホウジン|ゴウドウガイシャ|ゴウドウガイシヤ|ゴウメイガイシャ|ゴウメイガイシヤ|ゼイリシホウジン|ベンゴシホウジン|ユウゲンガイシャ|ユウゲンガイシヤ|ゴウシガイシャ|ゴウシガイシヤ|ソウゴガイシャ|ソウゴガイシヤ|一般社団法人|一般財団法人|公益社団法人|公益財団法人|医療法人社団|医療法人財団|社会福祉法人|\\\\(シホウ\\\\)|\\\\(ギヨ\\\\)|\\\\(ケン\\\\)|\\\\(ゼイ\\\\)|\\\\(ダイ\\\\)|\\\\(ノウ\\\\)|\\\\(ホゴ\\\\)|医療法人|合同会社|合名会社|合資会社|学校法人|宗教法人|有限会社|株式会社|相互会社|\\\\(カ\\\\)|\\\\(シ\\\\)|\\\\(ソ\\\\)|\\\\(ド\\\\)|\\\\(メ\\\\)|\\\\(ユ\\\\)|\\\\(同\\\\)|\\\\(名\\\\)|\\\\(有\\\\)|\\\\(株\\\\)|\\\\(資\\\\)|カ\\\\)|ユ\\\\)|^(?:シユウ|トクヒ|シホウ|チユウ|ザイ|シヤ|ガク|フク|ホゴ|ドク|ベン|ギヨ|ゼイ|ダイ|ノウ|ケン|カ|ユ|メ|シ|ド|ソ|イ)\\\\)|\\\\((?:シホウ|カンリ|ロウム|ギヨ|ゼイ|ダイ|ノウ|カ|ユ|メ|シ|ド|ソ|イ)$"}';
-DECLARE v_edges ARRAY<FLOAT64> DEFAULT ARRAY<FLOAT64>[CAST(-20.0 AS FLOAT64), CAST(-10.0 AS FLOAT64), CAST(0.0 AS FLOAT64), CAST(4.0 AS FLOAT64), CAST(6.0 AS FLOAT64), CAST(8.0 AS FLOAT64), CAST(10.0 AS FLOAT64), CAST(14.0 AS FLOAT64), CAST(18.0 AS FLOAT64)];
+DECLARE v_edges ARRAY<FLOAT64> DEFAULT ARRAY<FLOAT64>[CAST(-20.0 AS FLOAT64), CAST(-10.0 AS FLOAT64), CAST(-7.0 AS FLOAT64), CAST(0.0 AS FLOAT64), CAST(4.0 AS FLOAT64), CAST(6.0 AS FLOAT64), CAST(8.0 AS FLOAT64), CAST(10.0 AS FLOAT64), CAST(14.0 AS FLOAT64), CAST(18.0 AS FLOAT64)];
 DECLARE v_floor FLOAT64 DEFAULT CAST(4.0 AS FLOAT64);
 DECLARE v_sample_records INT64 DEFAULT 10000;
 DECLARE v_patterns_shown INT64 DEFAULT 12;
@@ -1308,7 +1893,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '8483a71d3e879bee532ee80912dfd9549becb17210dd0f49fc876ad5773d7eb1', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'f1928d0cb9541a134e84c81fc8fdf8b9a587f9ba7aa6255bc3640b75f8b8289a', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 -- This file maps the input's columns to the fields that records.sql reads. It reads two inputs, each column a file
 -- lacks read as missing:
@@ -2213,6 +2798,7 @@ END IF;
 --   v_keep_from            a scored pair with this many points or more is kept
 --   v_search_floor         a sampled pair with this many points or more keeps its block
 --   v_oversized            a block of this many records or more is checked first on a sample of as many of its records
+--   v_largest_listed       a block of more records than this is never listed whole
 --   v_lookup               true if the batch is a record asked about. Each of its keys is then kept, even in a block
 --                         of one, so that lookup.sql can report it.
 --   v_outside              how many of the run's records the records table doesn't hold. A lookup's records table
@@ -2243,7 +2829,7 @@ CREATE OR REPLACE TEMP TABLE batch_records AS SELECT id FROM changed;
 -- config.toml says which ones this run uses, and a name it gives that isn't listed here is refused.
 -- The rules, in rank order. An X rule is exact: its key alone finds its pairs. An F rule is fuzzy: its key finds the
 -- pairs, and its test then keeps those whose ~ fields are close. In a rule's name, ~ marks a field tested fuzzily,
--- outside the key (section 6's tests, functions.sql's near_*).
+-- outside the key (section 7's tests, functions.sql's near_*).
 --   rule                           its key's fields                          its test
 --   X1_CIF_FULL_NAME               customer_id, full_name                    none
 --   X2_CIF_COMPANY_NAME            customer_id, company_name                 none
@@ -2263,8 +2849,60 @@ SELECT g, name, name IN UNNEST(v_generators) AS used FROM UNNEST([
   'person_name_deletions_postal_area', 'given_name_postal', 'address_phone', 'address_code_phone', 'address_name_initial',
   'address_code_name_initial', 'given_name_address_code', 'customer_id_deletions', 'birth_date', 'given_name_phone',
   'birth_date_deletions_prefecture', 'name_reading', 'phone_name_tail', 'postal_name_tail', 'postal_area_name_tail',
-  'name_birth_date_deletions', 'given_name_birth_date'
+  'name_birth_date_deletions', 'given_name_birth_date', 'phone', 'birth_postal', 'birth_address_code', 'birth_address'
 ]) AS name WITH OFFSET AS g;
+
+-- key_atoms says what two records that share one of a generator's keys share: its atoms, each a field equal on both
+-- records, both filled, or one deletion apart (…_del1: deleting one character, or none, from each gives the same
+-- value, as a deletion generator's keys are made). A generator of two alternatives (alt) is shared if all atoms of
+-- either hold. A field that no comparison reads (prefecture, a name's initial or tail) is an atom too.
+CREATE OR REPLACE TEMP TABLE key_atoms AS
+SELECT * FROM UNNEST([
+  STRUCT('customer_id' AS name, 0 AS alt, ['cif'] AS atoms), STRUCT('phone_prefecture', 0, ['phone', 'prefecture']),
+  STRUCT('phone_postal_area', 0, ['phone', 'postal_area']), STRUCT('phone_name_initial', 0, ['phone', 'name_initial']),
+  STRUCT('person_name', 0, ['name_fold']), STRUCT('company_name', 0, ['company']),
+  STRUCT('company_name_deletions', 0, ['company_del1']),
+  STRUCT('person_name_deletions_postal_area', 0, ['name_fold_del1', 'postal_area']),
+  STRUCT('given_name_postal', 0, ['given', 'postal']), STRUCT('address_phone', 0, ['address', 'phone']),
+  STRUCT('address_code_phone', 0, ['address_code', 'phone']),
+  STRUCT('address_name_initial', 0, ['address', 'name_initial']),
+  STRUCT('address_code_name_initial', 0, ['address_code', 'name_initial']),
+  STRUCT('given_name_address_code', 0, ['given', 'address_code']), STRUCT('customer_id_deletions', 0, ['cif_del1']),
+  STRUCT('birth_date', 0, ['birth']), STRUCT('given_name_phone', 0, ['given', 'phone']),
+  STRUCT('birth_date_deletions_prefecture', 0, ['birth_del1', 'prefecture']), STRUCT('name_reading', 0, ['name_reading']),
+  STRUCT('phone_name_tail', 0, ['phone', 'name_last3']), STRUCT('postal_name_tail', 0, ['postal', 'name_last3']),
+  STRUCT('postal_area_name_tail', 0, ['postal_area', 'name_last3']),
+  STRUCT('name_birth_date_deletions', 0, ['name_fold', 'birth_del1']),
+  STRUCT('name_birth_date_deletions', 1, ['name_fold_del1', 'birth']),
+  STRUCT('given_name_birth_date', 0, ['given', 'birth']), STRUCT('phone', 0, ['phone']),
+  STRUCT('birth_postal', 0, ['birth', 'postal']), STRUCT('birth_address_code', 0, ['birth', 'address_code']),
+  STRUCT('birth_address', 0, ['birth', 'address'])
+]);
+
+-- level_atoms says what the pairs at a level share, as functions.sql's levels test them: every pair (sure), or nearly
+-- every pair (likely). Equal names are equal folded and read, so their tails are too; the initial is any name's,
+-- a person's first, and a fold can change what a legal form leaves. Address's same address is the code's or the
+-- address's equality: two variants, each with the postal code it likely shares. One digit off, as cif and birth
+-- measure it (Damerau–Levenshtein), and as phone does (Hamming), leaves the values one deletion apart. Names with a
+-- high Jaro–Winkler are nearly always one edit apart. A level that shares nothing (else, and the other fuzzy levels)
+-- has no row.
+CREATE OR REPLACE TEMP TABLE level_atoms AS
+SELECT * FROM UNNEST([
+  STRUCT('name' AS comparison, 6 AS gamma, 0 AS variant,
+         ['name_fold', 'name_fold_del1', 'name_reading', 'name_last3', 'name_initial'] AS sure,
+         ARRAY<STRING>[] AS likely),
+  STRUCT('name', 5, 0, ['name_fold', 'name_fold_del1', 'name_reading', 'name_last3'], ['name_initial']),
+  STRUCT('name', 4, 0, ['name_reading', 'name_last3'], ['name_initial']),
+  STRUCT('name', 3, 0, ARRAY<STRING>[], ['name_fold_del1', 'name_initial']),
+  STRUCT('name', 2, 0, ['given'], ARRAY<STRING>[]),
+  STRUCT('company', 2, 0, ['company', 'company_del1'], ['name_initial']),
+  STRUCT('address', 3, 0, ['address_code'], ['postal', 'postal_area', 'prefecture']),
+  STRUCT('address', 3, 1, ['address'], ['postal', 'postal_area', 'prefecture']),
+  STRUCT('address', 1, 0, ['postal', 'postal_area'], ['prefecture']),
+  STRUCT('phone', 2, 0, ['phone', 'phone_del1'], ARRAY<STRING>[]), STRUCT('phone', 1, 0, ['phone_del1'], ARRAY<STRING>[]),
+  STRUCT('cif', 2, 0, ['cif', 'cif_del1'], ARRAY<STRING>[]), STRUCT('cif', 1, 0, ['cif_del1'], ARRAY<STRING>[]),
+  STRUCT('birth', 2, 0, ['birth', 'birth_del1'], ARRAY<STRING>[]), STRUCT('birth', 1, 0, ['birth_del1'], ARRAY<STRING>[])
+]);
 
 CREATE OR REPLACE TEMP TABLE rules AS
 SELECT i, rule, rule IN UNNEST(v_rules) AS used FROM UNNEST([
@@ -2383,6 +3021,10 @@ SELECT generators.g, key, id FROM (
       UNNEST(GENERATE_ARRAY(1, LENGTH(x) + 1)) AS i
     WHERE i = 1 OR i > LENGTH(x) OR SUBSTR(x, i - 1, 1) <> SUBSTR(x, i, 1)
   UNION ALL SELECT 'given_name_birth_date', given_name__kana_fold || CHR(31) || birth_date, id FROM changed_records
+  UNION ALL SELECT 'phone', phone, id FROM changed_records
+  UNION ALL SELECT 'birth_postal', birth_date || CHR(31) || postal_code, id FROM changed_records
+  UNION ALL SELECT 'birth_address_code', birth_date || CHR(31) || address_code, id FROM changed_records
+  UNION ALL SELECT 'birth_address', birth_date || CHR(31) || address__address, id FROM changed_records
 ) JOIN generators USING (name)
 WHERE key IS NOT NULL AND generators.used;
 
@@ -2427,18 +3069,9 @@ WHERE (t.held > 1 OR v_lookup)  -- records holds two of the block's records or m
   AND (COALESCE(u.n, t.held) > 1 OR t.id IN (SELECT id FROM batch_records));
 END IF;
 
--- big_blocks holds key_blocks' rows of the blocks of v_oversized records or more, which only the gate (section 4) and
+-- big_blocks holds key_blocks' rows of the blocks of v_oversized records or more, which only the gate (section 5) and
 -- the candidates read. They read them here, since BigQuery bills a scan of key_blocks whole whatever its WHERE keeps.
 CREATE OR REPLACE TEMP TABLE big_blocks AS SELECT * FROM key_blocks WHERE n >= v_oversized;
-
--- listed holds every pair that touches the batch and shares a block of fewer than v_oversized records. mask has one
--- bit set for each generator whose keys list the pair.
-CREATE OR REPLACE TEMP TABLE listed AS
-SELECT LEAST(a.id, b.id) AS l, GREATEST(a.id, b.id) AS r, BIT_OR(1 << a.g) AS mask
-FROM key_blocks AS a
-JOIN key_blocks AS b ON a.g = b.g AND a.key = b.key AND a.id <> b.id AND (NOT b.in_batch OR a.id < b.id)
-WHERE a.in_batch AND a.n < v_oversized
-GROUP BY l, r;
 
 
 -- 3. The model's bits, as a score reads them. level_bits holds the prior and, for each comparison, an array of
@@ -2474,19 +3107,57 @@ SELECT
   (SELECT MAX(bits) FROM `YOUR_PROJECT.nayose`.model WHERE comparison = 'company' AND gamma <= 1) AS company_after;
 
 
--- 4. The gate. A block of v_oversized records or more is listed only if a sample of its pairs holds a pair with
+-- 4. The keys this job lists pairs with. key_plan (plan_keys: em.py's plan) finds the patterns of levels, one of each
+--    comparison, whose points reach v_keep_from at the run's size, and keeps, for each, the cheapest generator whose
+--    keys surely list its pairs (key_atoms and level_atoms say what they share), else the cheapest that likely does.
+--    A generator's cost is the pairs its blocks hold with the batch's records. listing holds the generators kept. The
+--    others list nothing in this job, though their keys stay in the index: a cheaper key lists every pair they would
+--    have listed and could score at the floor. As a run grows, its prior falls, fewer patterns reach the floor, and a
+--    crowded field's own generator (a birth date's, a reading's) leaves its pairs to the keys pairing it with another
+--    field. A lookup lists with every generator, as the keys of its record are what it reports.
+--    shortcut: a pattern that no key surely lists keeps its cheapest key that likely does (a name of a high
+--    Jaro–Winkler is most often one deletion away), and a pair of it that doesn't share that key is lost, as it is
+--    with every key listing; report.txt's COVERAGE names those patterns.
+CREATE OR REPLACE TEMP TABLE key_plan AS
+WITH costs AS (SELECT g, SUM(n - 1) AS cost FROM key_blocks WHERE in_batch GROUP BY g)
+SELECT `YOUR_PROJECT.nayose`.plan_keys(TO_JSON_STRING(STRUCT(
+  (SELECT ARRAY_AGG(STRUCT(comparison, gamma, label, bits)) FROM `YOUR_PROJECT.nayose`.model) AS model,
+  (SELECT prior_bits FROM level_bits) AS prior_bits, v_keep_from AS floor,
+  (SELECT ARRAY_AGG(STRUCT(gen.g AS g, gen.name AS name, COALESCE(costs.cost, 0) AS cost)) FROM generators AS gen
+   LEFT JOIN costs USING (g) WHERE gen.used) AS generators,
+  (SELECT ARRAY_AGG(t) FROM key_atoms AS t) AS keys, (SELECT ARRAY_AGG(t) FROM level_atoms AS t) AS levels
+))) AS plan;
+
+CREATE OR REPLACE TEMP TABLE listing AS
+SELECT CAST(JSON_VALUE(k, '$.g') AS INT64) AS g FROM key_plan, UNNEST(JSON_QUERY_ARRAY(plan, '$.kept')) AS k;
+
+-- listed holds every pair that touches the batch and shares a block of fewer than v_oversized records, of a generator
+-- listing. mask has one bit set for each generator whose keys list the pair.
+CREATE OR REPLACE TEMP TABLE listed AS
+SELECT LEAST(a.id, b.id) AS l, GREATEST(a.id, b.id) AS r, BIT_OR(1 << a.g) AS mask
+FROM key_blocks AS a
+JOIN key_blocks AS b ON a.g = b.g AND a.key = b.key AND a.id <> b.id AND (NOT b.in_batch OR a.id < b.id)
+WHERE a.in_batch AND a.n < v_oversized AND a.g IN (SELECT g FROM listing)
+GROUP BY l, r;
+
+
+-- 5. The gate. A block of v_oversized records or more is listed only if a sample of its pairs holds a pair with
 --    v_search_floor points or more. The sample pairs the block's first v_oversized batch records, by hash, with its
 --    first v_oversized records. It leaves out the pairs another block already listed, and it is scored as the run
 --    scores. So a block of 200 records whose batch holds 10 gives at most 10 × 64 sampled pairs, where its pairs
 --    touching the batch number about 10 × 200.
 --    A big block holds few true matches. A placeholder makes no key, as records.sql blanks it first, so a big block
 --    is a crowded value that records.sql's test let through: a dummy phone held by too few customers, say.
+--    The gate tests only the blocks of the generators listing, and never lists a block of more than v_largest_listed
+--    records: its pairs touching the batch would number up to its size squared, and the keys pairing its field with
+--    another list the pairs that could reach the floor (shortcut: a pair that only such a block holds is lost; the
+--    report counts the blocks it leaves).
 CREATE OR REPLACE TEMP TABLE gate_pairs AS
 WITH ranked AS (  -- nth_in_block is a record's place in its block by hash, and nth_in_batch its place among the batch's
   SELECT g, key, id, in_batch,
          ROW_NUMBER() OVER (PARTITION BY g, key ORDER BY `YOUR_PROJECT.nayose`.er_hash(id)) AS nth_in_block,
          IF(in_batch, ROW_NUMBER() OVER (PARTITION BY g, key, in_batch ORDER BY `YOUR_PROJECT.nayose`.er_hash(id)), NULL) AS nth_in_batch
-  FROM big_blocks
+  FROM big_blocks WHERE g IN (SELECT g FROM listing) AND n <= v_largest_listed
 )
 SELECT DISTINCT a.g, a.key, LEAST(a.id, b.id) AS l, GREATEST(a.id, b.id) AS r
 FROM ranked AS a JOIN ranked AS b ON a.g = b.g AND a.key = b.key AND a.id <> b.id
@@ -2514,13 +3185,16 @@ stats AS (
 )
 SELECT z.g, z.key, z.n AS records, `YOUR_PROJECT.nayose`.pairs_of(z.n) AS pairs,
        COALESCE(s.sampled, 0) AS sampled, s.best, COALESCE(s.hits, 0) AS hits,
-       CASE WHEN COALESCE(s.hits, 0) > 0 THEN 'listed' WHEN COALESCE(s.sampled, 0) = 0 THEN 'skipped: other keys list its sampled pairs'
+       CASE WHEN z.g NOT IN (SELECT g FROM listing) THEN 'skipped: a cheaper key lists its pairs'
+            WHEN z.n > v_largest_listed THEN 'skipped: too big to list whole'
+            WHEN COALESCE(s.hits, 0) > 0 THEN 'listed'
+            WHEN COALESCE(s.sampled, 0) = 0 THEN 'skipped: other keys list its sampled pairs'
             ELSE 'skipped: no sampled pair reaches the floor' END AS verdict
 FROM (SELECT DISTINCT g, key, n FROM big_blocks) AS z
 LEFT JOIN stats AS s ON s.g = z.g AND s.key = z.key;
 
 
--- 5. The candidates. They are the pairs in listed, and every pair of a listed oversized block that touches the batch.
+-- 6. The candidates. They are the pairs in listed, and every pair of a listed oversized block that touches the batch.
 --    Each comes with the generators whose keys listed it.
 CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.cands AS
 WITH listed_or_gated AS (
@@ -2543,7 +3217,7 @@ generator_names AS (  -- each mask becomes the generators' names, in their order
 SELECT pairs.l, pairs.r, generator_names.generators FROM pairs JOIN generator_names USING (mask);
 
 
--- 6. The scores. Each candidate that the bound keeps, and every rule pair, gets its levels and its points. The pairs
+-- 7. The scores. Each candidate that the bound keeps, and every rule pair, gets its levels and its points. The pairs
 --    with v_keep_from points or more are kept, and so is every rule pair. named is true if a name was compared, the
 --    person's or the company's. The batch's pairs are added to the run's scored. Each pair is scored once, in the
 --    batch that brings its later record, and again in each job that makes one of its records again.
@@ -2652,12 +3326,13 @@ SELECT id, entity, IF(COUNT(*) OVER (PARTITION BY entity) > 1, 'review', NULL) A
 -- batch's pairs.
 --
 -- Reads: records, this_batch, set_aside, gold, decisions, cands, batch_pairs and batch_scored (score.sql), key_blocks,
--- gated and generators. nayose.report_text reads placeholders, model and fit itself.
+-- gated and generators. nayose.report_text reads placeholders, model, fit and key_plan (score.sql) itself.
 -- Values:
 --   v_looks      as JSON, the regular expression that each field's values look like (config.toml [report.looks],
 --               and for company_name the legal forms)
 --   v_edges      the points at which each score band starts
 --   v_floor      the review floor, in points
+--   v_keep_from  the points from which the run keeps a pair ([score] keep_from)
 --   v_oversized  how many records make a block oversized
 --   v_sample_records, v_patterns_shown   the records FIELDS samples, and the patterns each band shows (config.toml
 --               [report])
@@ -2733,25 +3408,25 @@ SELECT
 FROM sampled_values LEFT JOIN top USING (field) LEFT JOIN looks USING (field)
 GROUP BY field;
 
--- report_scores counts the batch's pairs by band. A pair scored at 0 points or more is in band k if k of v_edges are
--- at or below its points. Band -1 counts the rest of the batch's pairs (batch_pairs). With [score] keep_from at 0,
--- those are the pairs that scored below 0 points, and the pairs that the bound kept from being scored.
+-- report_scores counts the batch's pairs by band. A pair scored at v_keep_from points or more is in band k if k of
+-- v_edges are at or below its points. Band -1 counts the rest of the batch's pairs (batch_pairs): those that scored
+-- below v_keep_from, and those that the bound kept from being scored.
 CREATE OR REPLACE TEMP TABLE report_scores AS
 SELECT band, COUNT(*) AS pairs
 FROM (SELECT ARRAY_LENGTH(ARRAY(SELECT e FROM UNNEST(v_edges) AS e WHERE e <= points)) AS band
-      FROM batch_scored WHERE points >= 0)
+      FROM batch_scored WHERE points >= v_keep_from)
 GROUP BY band
 UNION ALL
-SELECT -1, (SELECT COUNT(*) FROM batch_pairs) - (SELECT COUNT(*) FROM batch_scored WHERE points >= 0);
+SELECT -1, (SELECT COUNT(*) FROM batch_pairs) - (SELECT COUNT(*) FROM batch_scored WHERE points >= v_keep_from);
 
--- report_patterns splits the batch's pairs at 0 points or more into two bands, below the review floor (v_floor) and
--- from it up. For each band it keeps the v_patterns_shown most common patterns of levels, each with its pairs and their
--- mean points. It also gives the band's total pairs and how many patterns the band holds (patterns).
+-- report_patterns splits the batch's pairs at v_keep_from points or more into two bands, below the review floor
+-- (v_floor) and from it up. For each band it keeps the v_patterns_shown most common patterns of levels, each with its
+-- pairs and their mean points. It also gives the band's total pairs and how many patterns the band holds (patterns).
 CREATE OR REPLACE TEMP TABLE report_patterns AS
 WITH p AS (
   SELECT points >= v_floor AS up, gamma_name, gamma_company, gamma_address, gamma_phone, gamma_cif, gamma_birth,
          COUNT(*) AS n, AVG(points) AS mean_points
-  FROM batch_scored WHERE points >= 0
+  FROM batch_scored WHERE points >= v_keep_from
   GROUP BY up, gamma_name, gamma_company, gamma_address, gamma_phone, gamma_cif, gamma_birth
 )
 SELECT * FROM (
@@ -2779,14 +3454,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT '8483a71d3e879bee532ee80912dfd9549becb17210dd0f49fc876ad5773d7eb1' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT 'f1928d0cb9541a134e84c81fc8fdf8b9a587f9ba7aa6255bc3640b75f8b8289a' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '8483a71d3e879bee532ee80912dfd9549becb17210dd0f49fc876ad5773d7eb1', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'f1928d0cb9541a134e84c81fc8fdf8b9a587f9ba7aa6255bc3640b75f8b8289a', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -2883,7 +3558,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '8483a71d3e879bee532ee80912dfd9549becb17210dd0f49fc876ad5773d7eb1', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'f1928d0cb9541a134e84c81fc8fdf8b9a587f9ba7aa6255bc3640b75f8b8289a', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

@@ -40,7 +40,7 @@ def test_a_run_is_built_updated_matched_decided_and_looked_up_in_its_folder(tmp_
     code, said = job("match", "--out", run, "--threshold", 6)
     table = pd.read_parquet(said["into"])
     assert code == 0 and said["pairs"] == len(table) > 0 and table["decision"].isna().all()
-    assert job("match", "--out", run, "--threshold", -5)[0] == 2  # below keep_from: the run keeps no pair there
+    assert job("match", "--out", run, "--threshold", -8)[0] == 2  # below keep_from: the run keeps no pair there
     code, said = job("match", "--out", run, "--threshold", 0, "--sample", 12)  # as many from each band of points
     sample = pd.read_parquet(said["into"])
     assert code == 0 and said["pairs"] == len(sample) <= 12 and sample["points"].ge(6).any() and sample["points"].lt(4).any()

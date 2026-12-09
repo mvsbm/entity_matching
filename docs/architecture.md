@@ -201,16 +201,25 @@ all of the run's.
 
 1. The rules, in order, give the certain pairs (`rule_pairs`, in `batch_pairs`). A rule ignores a key value held by `oversized` records
    or more.
-2. The 24 generators' keys list the pairs worth comparing (`every_key`). Some match a value exactly, some a value with
+2. The 28 generators' keys list the pairs worth comparing (`every_key`). Some match a value exactly, some a value with
    one character deleted, and some a name's reading.
 3. The model's bits (`level_bits`), and an exact upper bound on each pair's points from its equalities and lengths
    alone (`bound_of`). The costly fuzzy comparisons run only on the pairs that could reach `keep_from`.
-4. The gate handles blocks of `oversized` records or more. Such a block is listed only if a sample of its pairs holds
+4. The key plan (`key_plan`, `em.plan`, a Python UDF as `fit_model` is). Each pattern of levels, one of each
+   comparison, whose points reach `keep_from` at the run's size says what its pairs share for sure: `level_atoms`
+   says what each level guarantees (an equal name is equal folded and read, one digit off is one deletion apart), and
+   `key_atoms` what a generator's key needs. Each pattern keeps its cheapest generator whose key its pairs surely
+   share (the cost: the pairs its blocks hold with the batch), and the other generators list nothing in this job. A
+   bigger run has a lower prior, so fewer patterns reach the floor, and a crowded field's own key (a birth date's, at
+   a billion records) leaves its pairs to the keys pairing it with another field (`birth_postal`, `phone`). report.txt's
+   COVERAGE shows the plan, and any pattern at the floor no key surely lists.
+5. The gate handles blocks of `oversized` records or more. Such a block is listed only if a sample of its pairs holds
    one at `search_floor` points or more (`gated`), because a block that big holds few true matches: a placeholder is
    read as missing and makes no key, so such a block is a crowded value its test let through (a dummy phone held by
-   too few customers, say).
-5. The candidates: the pairs the keys list, and every pair of a listed oversized block that touches the batch (`cands`).
-6. The scores: each kept pair gets its level of each comparison and its points (`points_of`). `scored` keeps every
+   too few customers, say). A block of more than `largest_listed` records is never listed whole: it would make up to
+   its size squared candidates.
+6. The candidates: the pairs the keys list, and every pair of a listed oversized block that touches the batch (`cands`).
+7. The scores: each kept pair gets its level of each comparison and its points (`points_of`). `scored` keeps every
    pair from `keep_from` points up, and every rule pair.
 
 The key index is kept: a job makes the keys of its batch's records and of the records made again, and those join the index once the records made again have left it. Reading the index for the blocks the batch's keys name is the `O(N·L)` term, a scan. Nothing merges here.

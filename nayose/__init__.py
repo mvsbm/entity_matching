@@ -326,13 +326,14 @@ def values_of(name: str, refit: bool = True, lookup: bool = False, given: bool =
         s = c["score"]
         return dict(generators=list(s["generators"]), rules=list(s["rules"]),
                     keep_from=-math.inf if lookup else float(s["keep_from"]), search_floor=float(s["search_floor"]),
-                    oversized=int(s["oversized"]), lookup=lookup, outside=0)
+                    oversized=int(s["oversized"]), largest_listed=int(s["largest_listed"]), lookup=lookup, outside=0)
     if name == "report":
         floor, likely = float(c["lookup"]["at_least"]), float(c["lookup"]["likely_from"])
         looks = {**c["report"]["looks"], "company_name": legal_regex(c["records"])}
         return dict(looks=json.dumps(looks, ensure_ascii=False),
-                    edges=sorted({-20.0, -10.0, 0.0, floor, likely, likely + 2, likely + 4, likely + 8, likely + 12}),
-                    floor=floor, oversized=int(c["score"]["oversized"]),
+                    edges=sorted({-20.0, -10.0, float(c["score"]["keep_from"]), 0.0, floor, likely, likely + 2,
+                                  likely + 4, likely + 8, likely + 12}),
+                    floor=floor, keep_from=float(c["score"]["keep_from"]), oversized=int(c["score"]["oversized"]),
                     sample_records=int(c["report"]["sample_records"]),
                     patterns_shown=int(c["report"]["patterns_shown"]))
     if name == "decide":
