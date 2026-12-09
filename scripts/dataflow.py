@@ -125,6 +125,7 @@ TABLES = {  # each table: in short, and its key columns (a test holds each to th
     "rule_keys": ("Each record's keys for the rules.", ["i", "key", "id"]),
     "every_key": ("Each record's keys for finding pairs: the key index.", ["g", "key", "id"]),
     "planned_keys": ("The generators the build's key plan kept: the only ones the index holds keys of.", ["g"]),
+    "name_counts": ("Each name's records: the fewer, the more two records sharing it weigh.", ["person_name", "n"]),
     "cands": ("The latest batch's candidate pairs.", ["l", "r", "generators"]),
     "scored": ("Every pair kept, with its points.", ["id_l", "id_r", "points", "rule"]),
     "decisions": ("Every decision people gave, by round.", ["id_l", "id_r", "decision", "latest"]),

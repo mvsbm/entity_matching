@@ -322,9 +322,23 @@ WHERE (t.held > 1 OR @lookup)  -- records holds two of the block's records or mo
 --    Each array lists the model's levels in order of gamma, so OFFSET(γ + 1) is level γ only if model holds every
 --    gamma of the comparison from 0 up, without a gap. It does: fit.sql writes a row for each of functions.sql's
 --    levels.
+--    A pair of the same name (name's level 6, exact) weighs by its name: the fewer records hold it, the more. Two
+--    records of a name n of the run's named records hold share it by chance (n − 1)/(named − 1) of the time, its u,
+--    against the level's u for a name at large; weighed over the records, the names' u average to the level's. So the
+--    pair's bits are the level's, plus log2(the level's u / the name's u): name_most − log2(n − 1), name_most being a
+--    name two records hold, the most the level gives, which the bound, the gate and the key plan take.
+
+-- name_counts gives each name the run's records that hold it, the batch's among them. A lookup reads the run's.
+-- shortcut: it is counted again from records each job, a scan of every name; keep it by batch should an update's
+-- bytes call for it. A pair scored keeps the points its name's count gave then.
+-- when: NOT @lookup
+CREATE OR REPLACE TABLE name_counts CLUSTER BY person_name AS
+SELECT person_name, COUNT(*) AS n FROM records WHERE person_name IS NOT NULL GROUP BY person_name;
+
 CREATE OR REPLACE TEMP TABLE level_bits AS
--- run_records counts the run's records. @outside counts those a lookup didn't read.
-WITH size AS (SELECT COUNT(*) + @outside AS run_records FROM records),
+-- run_records counts the run's records. @outside counts those a lookup didn't read. named counts the run's named
+-- records, name_counts' (a lookup's own record aside).
+WITH size AS (SELECT COUNT(*) + @outside AS run_records, (SELECT SUM(n) FROM name_counts) AS named FROM records),
 rate AS (  -- λ is a per-pair rate, so it is rescaled to the run's size, as em.fitted rescales it, and held a hair
            -- under 1, so that its log-odds stay finite (em.py's LAMBDA_CAP)
   SELECT LEAST(f.probability * (f.fit_records - 1) / GREATEST(size.run_records - 1, 1),
@@ -345,18 +359,27 @@ SELECT
   ARRAY_CONCAT([CAST(0 AS FLOAT64)], ARRAY(SELECT bits FROM model WHERE comparison = 'birth' ORDER BY gamma)) AS birth,
   -- Each *_after is the most bits a fuzzy comparison can still earn once its leading equalities fail.
   (SELECT MAX(bits) FROM model WHERE comparison = 'name' AND gamma <= 3) AS name_after,
-  (SELECT MAX(bits) FROM model WHERE comparison = 'company' AND gamma <= 1) AS company_after;
+  (SELECT MAX(bits) FROM model WHERE comparison = 'company' AND gamma <= 1) AS company_after,
+  (SELECT m.bits + LOG(m.file_u * GREATEST(size.named - 1, 1), 2) FROM model AS m, size
+   WHERE m.comparison = 'name' AND m.gamma = 6) AS name_most;
 
 -- bits_at returns level gamma's bits from one of level_bits' arrays, as functions.sql numbers the levels. A missing
 -- side (level -1) is at OFFSET(0) and weighs 0. gamma is ANY TYPE, as is could_reach's bound, because DuckDB binds a
 -- typed parameter's argument twice, and these arguments are whole comparisons.
 CREATE OR REPLACE TEMP FUNCTION bits_at(levels ANY TYPE, gamma ANY TYPE) AS (levels[OFFSET(gamma + 1)]);
 
+-- name_bits returns a pair's name bits: at the same name, by held, the run's records that hold it (name_counts); at
+-- any other level, the level's. A pair's two records both hold its name, so held is 2 at the least.
+CREATE OR REPLACE TEMP FUNCTION name_bits(gamma_name INT64, held INT64, w ANY TYPE) AS (
+  IF(gamma_name = 6, w.name_most - LOG(GREATEST(COALESCE(held, 2), 2) - 1, 2), bits_at(w.name, gamma_name))
+);
+
 -- points_of's level parameters are gamma_name, gamma_company and so on, not the names of w's fields (name,
 -- company…), because DuckDB would substitute a parameter into a field of the same name too.
-CREATE OR REPLACE TEMP FUNCTION points_of(gamma_name INT64, gamma_company INT64, gamma_address INT64, gamma_phone INT64,
-                                          gamma_cif INT64, gamma_birth INT64, w ANY TYPE) AS (
-  w.prior_bits + bits_at(w.name, gamma_name) + bits_at(w.company, gamma_company) + bits_at(w.address, gamma_address)
+CREATE OR REPLACE TEMP FUNCTION points_of(gamma_name INT64, name_held INT64, gamma_company INT64, gamma_address INT64,
+                                          gamma_phone INT64, gamma_cif INT64, gamma_birth INT64, w ANY TYPE) AS (
+  w.prior_bits + name_bits(gamma_name, name_held, w) + bits_at(w.company, gamma_company)
+  + bits_at(w.address, gamma_address)
   + bits_at(w.phone, gamma_phone) + bits_at(w.cif, gamma_cif) + bits_at(w.birth, gamma_birth)
 );
 
@@ -378,7 +401,7 @@ CREATE OR REPLACE TEMP FUNCTION probability_of(points FLOAT64) AS (
 -- Jaro–Winkler level that the names' letters still allow, whichever is higher.
 CREATE OR REPLACE TEMP FUNCTION name_bound(x ANY TYPE, y ANY TYPE, w ANY TYPE) AS (
   CASE WHEN x.person_name IS NULL OR y.person_name IS NULL THEN bits_at(w.name, -1)
-       WHEN x.person_name = y.person_name THEN bits_at(w.name, 6)                                     -- exact
+       WHEN x.person_name = y.person_name THEN w.name_most                                            -- exact
        WHEN x.person_name__kana_fold = y.person_name__kana_fold THEN bits_at(w.name, 5)               -- fold exact
        WHEN x.person_name__kana_fold_long_vowel = y.person_name__kana_fold_long_vowel
          THEN bits_at(w.name, 4)                                                                      -- same reading
@@ -466,7 +489,9 @@ CREATE OR REPLACE TEMP TABLE key_costs AS SELECT g, SUM(n - 1) AS cost FROM key_
 -- when: NOT @lookup
 CREATE OR REPLACE TEMP TABLE key_plan AS
 SELECT plan_keys(TO_JSON_STRING(STRUCT(
-  (SELECT ARRAY_AGG(STRUCT(comparison, gamma, label, bits)) FROM model) AS model,
+  (SELECT ARRAY_AGG(STRUCT(comparison, gamma, label,  -- the same name at its most, as the bound takes it
+                            IF(comparison = 'name' AND gamma = 6, (SELECT name_most FROM level_bits), bits) AS bits))
+   FROM model) AS model,
   (SELECT prior_bits FROM level_bits) AS prior_bits, @keep_from AS floor,
   (SELECT ARRAY_AGG(STRUCT(gen.g AS g, gen.name AS name, COALESCE(costs.cost, 0) AS cost)) FROM generators AS gen
    LEFT JOIN key_costs AS costs USING (g) WHERE gen.used) AS generators,
@@ -565,10 +590,10 @@ CREATE OR REPLACE TEMP TABLE gated AS
 -- here; this is observed behaviour, not documented.
 WITH gate_scored AS (
   SELECT p.l, p.r,
-         points_of(name_level(x, y, name_score(x, y)), gamma_company(x, y), gamma_address(x, y), gamma_phone(x, y),
-                   gamma_cif(x, y), gamma_birth(x, y), w) AS points
+         points_of(name_level(x, y, name_score(x, y)), nc.n, gamma_company(x, y), gamma_address(x, y),
+                   gamma_phone(x, y), gamma_cif(x, y), gamma_birth(x, y), w) AS points
   FROM (SELECT DISTINCT l, r FROM gate_pairs) AS p JOIN compared AS x ON x.id = p.l JOIN compared AS y ON y.id = p.r
-  CROSS JOIN level_bits AS w
+  LEFT JOIN name_counts AS nc ON nc.person_name = x.person_name CROSS JOIN level_bits AS w
   WHERE could_reach(bound_of(x, y, w), @search_floor)
 ),
 -- sampled counts every sampled pair of a block, those the bound dropped among them. best and hits read only the pairs
@@ -645,19 +670,22 @@ SELECT l, r, c.generators, p.rule FROM cands AS c FULL JOIN rule_pairs AS p USIN
 
 CREATE OR REPLACE TEMP TABLE batch_scored AS
 WITH in_bound AS (  -- in_bound computes the names' Jaro–Winkler (s_name) once for each pair the bound keeps
-  SELECT p.l, p.r, p.generators, p.rule, x, y, name_score(x, y) AS s_name
-  FROM batch_pairs AS p JOIN compared AS x ON x.id = p.l JOIN compared AS y ON y.id = p.r CROSS JOIN level_bits AS w
+  SELECT p.l, p.r, p.generators, p.rule, x, y, name_score(x, y) AS s_name, nc.n AS name_held
+  FROM batch_pairs AS p JOIN compared AS x ON x.id = p.l JOIN compared AS y ON y.id = p.r
+  LEFT JOIN name_counts AS nc ON nc.person_name = x.person_name CROSS JOIN level_bits AS w
   WHERE p.rule IS NOT NULL OR could_reach(bound_of(x, y, w), @keep_from)
 ),
 levelled AS (
-  SELECT l, r, generators, rule, name_level(x, y, s_name) AS gamma_name, gamma_company(x, y) AS gamma_company,
+  SELECT l, r, generators, rule, name_held, name_level(x, y, s_name) AS gamma_name,
+         gamma_company(x, y) AS gamma_company,
          gamma_address(x, y) AS gamma_address, gamma_phone(x, y) AS gamma_phone, gamma_cif(x, y) AS gamma_cif,
          gamma_birth(x, y) AS gamma_birth
   FROM in_bound
 ),
 weighed AS (
   SELECT lv.*,
-         points_of(gamma_name, gamma_company, gamma_address, gamma_phone, gamma_cif, gamma_birth, w) AS points
+         points_of(gamma_name, name_held, gamma_company, gamma_address, gamma_phone, gamma_cif, gamma_birth,
+                   w) AS points
   FROM levelled AS lv CROSS JOIN level_bits AS w
 )
 SELECT

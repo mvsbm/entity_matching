@@ -294,7 +294,11 @@ def report_model(engine: Engine, c: dict, notes: dict) -> list[str]:
                               u=levels["file_u"].map(lambda x: f"{x:.2e}"),
                               bits=levels["bits"].map(lambda x: f"{x:.2f}")))
     adjusted = [f"  {k} {lv}: {why} (EM said {was:+.2f} bits)" for k, lv, why, was in notes.get("file_adjusted", [])]
-    return [head, *em, *text_table(table), *adjusted, ""]
+    most, commonest, held = engine.rows("SELECT w.name_most, w.name_most - LOG(GREATEST(MAX(c.n), 2) - 1, 2), MAX(c.n) "
+                                        "FROM level_bits AS w, name_counts AS c GROUP BY w.name_most")[0]
+    named = [f"  name exact weighs by its name: {most:.2f} bits for a name two records hold, {commonest:.2f} for the "
+             f"commonest, held by {number(held)}; the level's bits above are its average"]
+    return [head, *em, *text_table(table), *adjusted, *named, ""]
 
 
 def report_blocks(generators: pd.DataFrame, counts) -> list[str]:
@@ -561,15 +565,17 @@ def report_trials(engine: Engine, c: dict, sample: int, points: float) -> list[s
             FROM sized AS a JOIN s USING (id) JOIN sized AS b ON b.trial = a.trial AND b.key = a.key AND b.id <> a.id
             WHERE a.n < @oversized),
       levelled AS (
-        SELECT q.l, q.r, name_level(x, y, name_score(x, y)) AS gamma_name,
+        SELECT q.l, q.r, name_level(x, y, name_score(x, y)) AS gamma_name, nc.n AS name_held,
                gamma_company(x, y) AS gamma_company,
                gamma_address(x, y) AS gamma_address, gamma_phone(x, y) AS gamma_phone, gamma_cif(x, y) AS gamma_cif,
                gamma_birth(x, y) AS gamma_birth
         FROM (SELECT DISTINCT l, r FROM p) AS q JOIN compared AS x ON x.id = q.l JOIN compared AS y ON y.id = q.r
+        LEFT JOIN name_counts AS nc ON nc.person_name = x.person_name
         CROSS JOIN level_bits AS w WHERE could_reach(bound_of(x, y, w), @keep_from)),
       weighed AS (
         SELECT l, r, gamma_name >= 0 OR gamma_company >= 0 AS named,
-               points_of(gamma_name, gamma_company, gamma_address, gamma_phone, gamma_cif, gamma_birth, w) AS points
+               points_of(gamma_name, name_held, gamma_company, gamma_address, gamma_phone, gamma_cif, gamma_birth,
+                         w) AS points
         FROM levelled CROSS JOIN level_bits AS w)
       SELECT p.trial, p.l, p.r, w.points, w.named,
              s.id_l IS NOT NULL AS kept
@@ -609,7 +615,8 @@ def trial_gains(engine: Engine, keep_from: float) -> dict[str, int]:
     rows = engine.con.execute
     given = dict(
         model=[dict(comparison=c, gamma=g, label=lb, bits=b)
-               for c, g, lb, b in rows("SELECT comparison, gamma, label, bits FROM model").fetchall()],
+               for c, g, lb, b in rows("SELECT comparison, gamma, label, IF(comparison = 'name' AND gamma = 6, "  # as
+                                       "(SELECT name_most FROM level_bits), bits) FROM model").fetchall()],  # key_plan
         prior_bits=engine.value("SELECT prior_bits FROM level_bits"), floor=keep_from,
         generators=[*(dict(name=n, cost=0) for (n,) in rows("SELECT name FROM generators WHERE used").fetchall()),
                     *(dict(name=n, cost=0, used=False) for n in TRIALS)],
@@ -633,14 +640,17 @@ def report_missed(engine: Engine, sample: int, points: float) -> list[str]:
             FROM k AS a JOIN s USING (id) JOIN k AS b ON b.wide = a.wide AND b.key = a.key AND b.id <> a.id
             GROUP BY 1, 2),
       levelled AS (
-        SELECT l, r, wide, name_level(x, y, name_score(x, y)) AS gamma_name, gamma_company(x, y) AS gamma_company,
+        SELECT l, r, wide, name_level(x, y, name_score(x, y)) AS gamma_name, nc.n AS name_held,
+               gamma_company(x, y) AS gamma_company,
                gamma_address(x, y) AS gamma_address, gamma_phone(x, y) AS gamma_phone, gamma_cif(x, y) AS gamma_cif,
                gamma_birth(x, y) AS gamma_birth
-        FROM p JOIN compared AS x ON x.id = p.l JOIN compared AS y ON y.id = p.r CROSS JOIN level_bits AS w
+        FROM p JOIN compared AS x ON x.id = p.l JOIN compared AS y ON y.id = p.r
+        LEFT JOIN name_counts AS nc ON nc.person_name = x.person_name CROSS JOIN level_bits AS w
         WHERE could_reach(bound_of(x, y, w), @points)),
       weighed AS (
         SELECT lv.*,
-               points_of(gamma_name, gamma_company, gamma_address, gamma_phone, gamma_cif, gamma_birth, w) AS points
+               points_of(gamma_name, name_held, gamma_company, gamma_address, gamma_phone, gamma_cif, gamma_birth,
+                         w) AS points
         FROM levelled AS lv CROSS JOIN level_bits AS w WHERE gamma_name >= 0 OR gamma_company >= 0)
       SELECT m.*, s.id_l IS NOT NULL AS listed FROM weighed AS m LEFT JOIN scored AS s ON s.id_l = m.l AND s.id_r = m.r
       WHERE m.points >= @points""", {"sample": sample, "points": points})

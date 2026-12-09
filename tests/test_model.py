@@ -86,6 +86,25 @@ def test_phone_s_another_number_is_counted_as_its_pairs_compare(tmp_path, popula
         assert engine.value(one, dict(a=a, b=b, c=c, d=d)) == level, (a, b, c, d)
 
 
+def test_a_rarer_name_weighs_more_and_the_names_u_average_to_the_level_s(tmp_path, population):
+    # score.sql's name_bits: a pair of the same name weighs by the run's records that hold it. A name held by n of the
+    # named records has u = (n − 1)/(named − 1); weighed by its n records, the names' u average to the level's u, which
+    # fit.sql counts on the file. The bound takes a name two hold, so no pair's points pass it.
+    population.df.to_parquet(tmp_path / "in.parquet", index=False)
+    engine = DuckDB()
+    nayose.build(engine, [tmp_path / "in.parquet"])
+    bits = lambda n: engine.value("SELECT name_bits(6, @n, w) FROM level_bits AS w", {"n": n})
+    level, named = engine.rows("SELECT bits, (SELECT SUM(n) FROM name_counts) FROM model "
+                               "WHERE comparison = 'name' AND gamma = 6")[0]
+    average = sum(n * 2 ** (level - bits(n)) for (n,) in engine.rows("SELECT n FROM name_counts WHERE n > 1")) / named
+    assert bits(2) > bits(3) > bits(50) and abs(average - 1) < 1e-9
+    over = engine.value("SELECT COUNT(*) FROM scored AS s JOIN compared AS x ON x.id = s.id_l "
+                        "JOIN compared AS y ON y.id = s.id_r CROSS JOIN level_bits AS w "
+                        "WHERE s.points > bound_of(x, y, w) + CAST(1e-9 AS FLOAT64)")
+    same = engine.value("SELECT COUNT(*) FROM scored WHERE gamma_name = 6")
+    assert over == 0 and same > 0
+
+
 @pytest.mark.parametrize("cif_bits, left_out", [(0.0, ["customer_id_deletions"]), (3.0, [])])
 def test_a_key_on_a_field_whose_agreement_weighs_nothing_lists_nothing(cif_bits, left_out):
     # A CIF one a record, handed out in sequence (prod's): one digit off is a neighbour, m = u, and its deletion key
