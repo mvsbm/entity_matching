@@ -18,15 +18,8 @@
 -- item.
 -- Each field takes the first of its sources, in order, whose columns are all filled. A source of two columns joins
 -- them, as LAST_NAME_KANA || GIVEN_NAME_KANA does.
--- config.toml's [input] columns lists every column read here.
-
--- input_rows holds each distinct input row's hash (row_hash), with its ID read as mapped reads it (nayose_id): two
--- small columns, whatever the input's width. records.sql counts the hashes per ID to find an ID given with different
--- content, and reads the rows it sets aside from input by their hash. Rows identical in every column are one hash.
--- shortcut: two different rows of one 64-bit hash would be one, about one chance in 20 million at 1.3M rows.
-CREATE OR REPLACE TEMP TABLE input_rows AS
-SELECT DISTINCT read_value(CONT_ID, TRUE, @nulls) AS nayose_id, row_hash(given_row) AS row_hash
-FROM input AS given_row;
+-- config.toml's [input] columns lists every column read here, and its id the column a record's ID is read from, as
+-- read_value(<id>, TRUE, @nulls): records.sql reads it so to find the rows it sets aside.
 
 -- firsts takes each list's first item, in a step of its own: read_value reads its argument in several places.
 CREATE OR REPLACE TEMP TABLE mapped AS
