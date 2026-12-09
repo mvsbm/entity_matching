@@ -4,8 +4,8 @@ optional test:
     .venv/bin/python scripts/console_files.py                       # data/console/, YOUR_PROJECT.cif_dm_masked_data
     .venv/bin/python scripts/console_files.py OUT --dataset PROJECT.DATASET     # for your own names
 
-- deploy.sql: deploy/deploy.py --sql, with nayose/mapping.sql reading the table TABLE of the
-  dataset (input_records), not the table input;
+- deploy.sql: deploy/deploy.py --sql, every read of the table input (mapping.sql's, and records.sql's of the rows
+  it sets aside) a read of the table TABLE of the dataset (input_records);
 - full_run.sql: data/console/smoke_run.sql for every CONT_ID, not the first 100,000;
 - synthetic_first.parquet: a generated population's records, for a build, every column the mapping reads among them
   (a column the generator doesn't fill is empty), as text, or as a list of text for [input] lists;
@@ -18,7 +18,6 @@ import importlib.util
 import os
 import re
 import sys
-import tempfile
 from dataclasses import replace
 from pathlib import Path
 
@@ -44,15 +43,14 @@ def main(argv: list[str] | None = None) -> int:
         p.error("NAYOSE_CONFIG is set: these files hold nayose/config.toml's values; unset it")
     if a.out == ROOT / "data" / "console" and (a.dataset, a.table) != (DATASET, TABLE):
         p.error(f"give OUT for your own names: data/console holds {DATASET}'s files, which the repository keeps")
-    read = (nayose.HERE / "mapping.sql").read_text(encoding="utf-8")
-    mapping, n = re.subn(r"\bFROM\s+input\b", f"FROM `{a.dataset}.{a.table}`", read, flags=re.I)
-    assert n and not re.search(r"\binput\b", re.sub(r"--[^\n]*", "", mapping)), "mapping.sql reads input otherwise"
     spec = importlib.util.spec_from_file_location("deploy", ROOT / "deploy" / "deploy.py")
     deploy = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(deploy)
-    with tempfile.TemporaryDirectory() as tmp:
-        (Path(tmp) / "mapping.sql").write_text(mapping, encoding="utf-8", newline="\n")
-        deploy.main([a.dataset, "--mapping", str(Path(tmp) / "mapping.sql"), "--sql", str(a.out)])
+    deploy.main([a.dataset, "--mapping", str(nayose.HERE / "mapping.sql"), "--sql", str(a.out)])
+    made = a.out / "deploy.sql"  # each table it reads is `dataset`.name (procedures.in_dataset), input among them
+    sql, n = re.subn(rf"`{re.escape(a.dataset)}`\.input\b", f"`{a.dataset}.{a.table}`", made.read_text(encoding="utf-8"))
+    assert n, "deploy.sql reads no table input"
+    made.write_text(sql, encoding="utf-8", newline="\n")
     smoke = (ROOT / "data" / "console" / "smoke_run.sql").read_text(encoding="utf-8")
     (a.out / "full_run.sql").write_text(full_run(smoke), encoding="utf-8", newline="\n")
     if a.sql_only:

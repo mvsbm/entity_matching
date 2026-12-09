@@ -225,6 +225,8 @@ def test_the_smoke_run_makes_every_column_the_mapping_reads_and_checks_each_colu
     statements = [s for s in sqlglot.parse(text, read="bigquery") if s is not None]
     check, made = statements[0], next(s for s in statements if isinstance(s, sqlglot.exp.Create))
     assert made.this.sql(dialect="bigquery") == f"`{CONSOLE_DATASET}.input_records`"  # what deploy.sql reads
+    deploy = (DEPLOY.parent / "data" / "console" / "deploy.sql").read_text(encoding="utf-8")
+    assert not re.search(rf"`{CONSOLE_DATASET}`\.input\b", deploy), "deploy.sql reads a table input the run lacks"
     assert set(nayose.config()["input"]["columns"]) <= {a.alias for a in made.find_all(sqlglot.exp.Alias)}
     checked = {lit.this for lit in check.find_all(sqlglot.exp.Literal) if lit.is_string}
     read = {c.name for c in made.find_all(sqlglot.exp.Column)} - {"*", *nayose.config()["input"]["lists"]}
