@@ -17,7 +17,7 @@ What a run costs, and how each figure is measured. BigQuery bills in one of two 
 | L | the characters in a name or an address |
 | K | the comparisons in the model (6) |
 | b | the pairs one record's keys list: the records of its blocks, every key's together |
-| G | the keys a record has (one a generator, and L + 1 a deletion generator: 28 generators, 5 of them deletion ones) |
+| G | the keys a record has (one a generator, and L + 1 a deletion generator: 30 generators, 6 of them deletion ones) |
 | ΣP | the pairs inside every generator's blocks, before they are deduplicated |
 | C, C_Δ | the candidate pairs; those touching the batch |
 | P_em | the pairs in EM's blocks (equal phone, equal address) within the sample |
@@ -171,10 +171,9 @@ compared, or a rule's pair.
   those at `keep_from` or more and the matches among them, how many of each the run didn't keep, and the patterns of
   levels at `keep_from` it would surely list that no key used surely lists (the key plan's). A trial that finds new
   matches at few pairs a record is worth using. The trials are a name with one character dropped, alone or with the
-  prefecture; a name's reading with the city or the town code; a phone with one digit dropped; a reading's letters in
-  order (a swapped family and given name); a given name with the city; and every number of a phone list, its pairs
-  scored with a shared number as phones the same (every_phone: the file's phone lists often hold two numbers, and
-  `phone` is their first).
+  prefecture; a name's reading with the city or the town code; a reading's letters in order (a swapped family and given
+  name); and a given name with the city. A phone with one digit dropped (`phone_deletions`) and every number of a phone
+  list (`every_phone`) were trials until the prod report of 2026-12-09; they are generators now.
 - **MISSED:** 10,000 records by hash (`[report] sample_records`), each paired with every record sharing its postal
   code, phone, address code or birth date, scored as score.sql scores. The matches among them the run didn't list:
   those a key holds whose block the gate skipped, and those no key holds, by their levels. On 1M generated records it

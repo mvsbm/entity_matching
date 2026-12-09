@@ -63,6 +63,29 @@ def test_the_planned_keys_score_every_pair_at_the_floor_that_every_key_scores(tm
         plan(json.dumps(dict(model=[], prior_bits=0, floor=0, generators=[dict(g=0, name="x", cost=0)], keys=[], levels=[])))
 
 
+def test_phone_s_another_number_is_counted_as_its_pairs_compare(tmp_path, population):
+    # fit.sql counts the level by inclusion–exclusion over the numbers of each record's list; gamma_phone tests it pair
+    # by pair. Phone lists as the real file holds them: a chain, each record's other number the next one's first, and
+    # three records holding the same two numbers, two of them in the other order (a pair sharing both is one pair).
+    lists = [[f"0311{i:06d}", f"0311{i + 1:06d}"] for i in range(60)] + [["0322000001", "0322000002"]] * 2
+    lists += [["0322000002", "0322000001"]]
+    df = population.df.copy()
+    df["PHONE_NUM_PHONE"] = lists + [None] * (len(df) - len(lists))
+    df.to_parquet(tmp_path / "in.parquet", index=False)
+    engine = DuckDB()
+    nayose.records(engine, [tmp_path / "in.parquet"])
+    nayose.fit(engine)
+    counted = engine.value("SELECT pairs FROM u_counted WHERE scope = 'file' AND comparison = 'phone' "
+                           "AND label = 'another number'")
+    paired = engine.value("SELECT COUNT(*) FROM compared AS x JOIN compared AS y ON x.id < y.id "
+                          "WHERE gamma_phone(x, y) = 2")
+    assert counted == paired > 0
+    one = "SELECT gamma_phone(STRUCT(@a AS phone, @b AS other_phone), STRUCT(@c AS phone, @d AS other_phone))"
+    for (a, b, c, d), level in {("1", None, "1", "2"): 3, ("1", "2", "3", "2"): 2, ("1", "2", "2", None): 2,
+                                ("12", None, "13", "1"): 1, ("1234", "5", "5678", None): 0, (None, "1", "1", None): -1}.items():
+        assert engine.value(one, dict(a=a, b=b, c=c, d=d)) == level, (a, b, c, d)
+
+
 @pytest.mark.parametrize("cif_bits, left_out", [(0.0, ["customer_id_deletions"]), (3.0, [])])
 def test_a_key_on_a_field_whose_agreement_weighs_nothing_lists_nothing(cif_bits, left_out):
     # A CIF one a record, handed out in sequence (prod's): one digit off is a neighbour, m = u, and its deletion key

@@ -92,7 +92,7 @@ FILES = {  # each SQL file: in short, and in the code
                 "`nayose/em.py`) on pairs blocked on phone, then address, birth date and name; u counted exactly where equality allows and sampled elsewhere, on the sample and on the "
                 "file. Writes `model` and `fit`."),
     "score.sql": ("Stage 3: finds the pairs worth comparing and gives each its points. Nothing merges here.",
-                  "The rules' pairs (`rule_keys`); the 28 generators' keys (`every_key`: exact, deletion and reading "
+                  "The rules' pairs (`rule_keys`); the 30 generators' keys (`every_key`: exact, deletion and reading "
                   "keys); the gate on blocks of `oversized` records (kept only if a sample holds a pair at "
                   "`search_floor`); `bound_of`, an upper bound from cheap tests, so the costly comparisons run only "
                   "where needed; then each comparison's level and `points_of` (the prior plus each level's bits). "

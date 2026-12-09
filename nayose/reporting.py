@@ -534,14 +534,11 @@ TRIALS = {
     "name_reading_city": (pair_key("person_name__kana_fold_long_vowel", "city"), ["name_reading", "city"]),
     "name_reading_town_code": (pair_key("person_name__kana_fold_long_vowel", "town_code"),
                                ["name_reading", "town_code"]),
-    "phone_deletions": (deletions("phone"), ["phone_del1"]),  # one digit off
     "name_letters": (  # the reading's letters in order: a family and a given name swapped, or two letters
         "SELECT ARRAY_TO_STRING(ARRAY(SELECT ch FROM UNNEST(SPLIT(person_name__kana_fold_long_vowel, '')) AS ch "
         "ORDER BY ch), '') AS key, id FROM records WHERE person_name__kana_fold_long_vowel IS NOT NULL",
         ["name_letters"]),
     "given_name_city": (pair_key("given_name__kana_fold", "city"), ["given", "city"]),  # a family name changed
-    # every number of a phone list, its first or its other: its pairs score a shared number as phones the same
-    "every_phone": ("SELECT phone AS key, id FROM records UNION ALL SELECT other_phone, id FROM records", ["phone"]),
 }
 
 
@@ -551,9 +548,7 @@ def report_trials(engine: Engine, c: dict, sample: int, points: float) -> list[s
     [score] oversized records (a bigger one the gate would sample), and the pairs scored as the run scores them. For
     each trial: its pairs a record, those at keep_from or more and the matches among them (`points` or more, a name
     compared), and how many of each the run didn't keep (new); and, from em.plan, the patterns of levels at keep_from
-    that it would surely list and no generator used surely lists. every_phone's pairs are scored with a shared
-    number, first or other, as phones the same.
-    shortcut: that number weighs as a shared first number does; the model learned it on first numbers alone.
+    that it would surely list and no generator used surely lists.
     O(K + S·B) for K trial keys and B records a block."""
     keys = " UNION ALL ".join(f"SELECT '{name}' AS trial, key, id FROM ({sql})" for name, (sql, _) in TRIALS.items())
     engine.run(f"CREATE OR REPLACE TEMP TABLE trial_keys AS SELECT * FROM ({keys}) WHERE key IS NOT NULL")
@@ -565,23 +560,18 @@ def report_trials(engine: Engine, c: dict, sample: int, points: float) -> list[s
       p AS (SELECT DISTINCT a.trial, LEAST(a.id, b.id) AS l, GREATEST(a.id, b.id) AS r
             FROM sized AS a JOIN s USING (id) JOIN sized AS b ON b.trial = a.trial AND b.key = a.key AND b.id <> a.id
             WHERE a.n < @oversized),
-      other AS (  -- other: the two share a number that isn't both their first
-        SELECT q.l, q.r, COALESCE(a.phone = b.other_phone OR a.other_phone IN (b.phone, b.other_phone), FALSE) AS other
-        FROM (SELECT DISTINCT l, r FROM p) AS q JOIN records AS a ON a.id = q.l JOIN records AS b ON b.id = q.r),
       levelled AS (
-        SELECT q.l, q.r, q.other, name_level(x, y, name_score(x, y)) AS gamma_name,
+        SELECT q.l, q.r, name_level(x, y, name_score(x, y)) AS gamma_name,
                gamma_company(x, y) AS gamma_company,
                gamma_address(x, y) AS gamma_address, gamma_phone(x, y) AS gamma_phone, gamma_cif(x, y) AS gamma_cif,
                gamma_birth(x, y) AS gamma_birth
-        FROM other AS q JOIN compared AS x ON x.id = q.l JOIN compared AS y ON y.id = q.r
-        CROSS JOIN level_bits AS w WHERE q.other OR could_reach(bound_of(x, y, w), @keep_from)),
+        FROM (SELECT DISTINCT l, r FROM p) AS q JOIN compared AS x ON x.id = q.l JOIN compared AS y ON y.id = q.r
+        CROSS JOIN level_bits AS w WHERE could_reach(bound_of(x, y, w), @keep_from)),
       weighed AS (
         SELECT l, r, gamma_name >= 0 OR gamma_company >= 0 AS named,
-               points_of(gamma_name, gamma_company, gamma_address, gamma_phone, gamma_cif, gamma_birth, w) AS points,
-               points_of(gamma_name, gamma_company, gamma_address, IF(other, 2, gamma_phone), gamma_cif, gamma_birth,
-                         w) AS any_phone  -- 2: phone's exact level
+               points_of(gamma_name, gamma_company, gamma_address, gamma_phone, gamma_cif, gamma_birth, w) AS points
         FROM levelled CROSS JOIN level_bits AS w)
-      SELECT p.trial, p.l, p.r, IF(p.trial = 'every_phone', w.any_phone, w.points) AS points, w.named,
+      SELECT p.trial, p.l, p.r, w.points, w.named,
              s.id_l IS NOT NULL AS kept
       FROM p LEFT JOIN weighed AS w USING (l, r) LEFT JOIN scored AS s ON s.id_l = p.l AND s.id_r = p.r""",
                {"sample": sample, "oversized": oversized, "keep_from": keep_from})
@@ -606,11 +596,10 @@ def report_trials(engine: Engine, c: dict, sample: int, points: float) -> list[s
     counted = ["at_floor", "new_at_floor", "matches", "new_matches", "index_rows", "largest", "gated"]
     table[counted] = table[counted].map(number)
     runs = engine.value("SELECT COUNT(*) FROM cands") * 2 / max(engine.value("SELECT COUNT(*) FROM records"), 1)
-    others = engine.value("SELECT COUNT(other_phone) FROM records")
     return [f"TRIAL KEYS  (keys no generator makes yet, tried on {sample:,} records by hash: each one's pairs through "
             f"a trial's blocks of fewer than {oversized} records; new: the run didn't keep the pair. The run's own "
             f"keys list {runs:.2f} pairs a record. patterns: at keep_from, those it would surely list and no key "
-            f"used surely lists. {others:,} records hold a phone number besides their first)",
+            f"used surely lists)",
             *text_table(table[["trial", "per_record", *counted[:4], "patterns", *counted[4:]]]), ""]
 
 

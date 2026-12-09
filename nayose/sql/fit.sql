@@ -46,7 +46,7 @@ SELECT
   person_name__kana_fold_one_byte, person_name__kana_fold_letters_lo, person_name__kana_fold_letters_hi,
   company_name, company_name__nfkc_strip_legal_form_kana_fold,
   company_name__nfkc_strip_legal_form_kana_fold_one_byte, address_code, address__address,
-  address__address_one_byte_hash, postal_code, phone, customer_id, birth_date
+  address__address_one_byte_hash, postal_code, phone, other_phone, customer_id, birth_date
 FROM records;
 
 -- A build given a model (@refit false) learns none, so its sample is empty.
@@ -104,8 +104,10 @@ JOIN all_pairs USING (scope) LEFT JOIN missing USING (scope, comparison);
 -- 2b. u_counted counts each comparison's equality levels, up to its first fuzzy level. The pairs equal on a set of
 --     columns, all filled, number Σ n(n−1)/2, with n the number of records holding each combination of values. A
 --     level that follows others counts only the pairs equal on it and on no level before it. Address's 'same address'
---     level counts the pairs equal on the address code or on the address. Both come by inclusion–exclusion, and sign
---     adds or takes away each term.
+--     level counts the pairs equal on the address code or on the address. Phone's 'another number' counts the pairs
+--     that share a number of their phone lists, first or other (each number's holders, n of them, make n(n−1)/2; a
+--     pair that shares both its numbers holds the same two, and is taken away once), less those equal on the first.
+--     All come by inclusion–exclusion, and sign adds or takes away each term.
 CREATE OR REPLACE TEMP TABLE u_counted AS
 WITH u_records AS (SELECT 'sample' AS scope, * FROM fit_sample UNION ALL SELECT 'file', * FROM compared)
 SELECT scope, comparison, label, SUM(sign * pairs_of(n)) AS pairs
@@ -140,6 +142,15 @@ FROM (
   FROM u_records WHERE address_code IS NOT NULL AND address__address IS NOT NULL
   GROUP BY scope, address_code, address__address
   UNION ALL SELECT scope, 'phone', 'exact', 1, COUNT(*) FROM u_records WHERE phone IS NOT NULL GROUP BY scope, phone
+  UNION ALL SELECT scope, 'phone', 'another number', 1, COUNT(*)
+  FROM (SELECT scope, phone AS number FROM u_records WHERE phone IS NOT NULL
+        UNION ALL SELECT scope, other_phone FROM u_records WHERE phone IS NOT NULL AND other_phone IS NOT NULL)
+  GROUP BY scope, number
+  UNION ALL SELECT scope, 'phone', 'another number', -1, COUNT(*)
+  FROM u_records WHERE phone IS NOT NULL AND other_phone IS NOT NULL
+  GROUP BY scope, LEAST(phone, other_phone), GREATEST(phone, other_phone)
+  UNION ALL SELECT scope, 'phone', 'another number', -1, COUNT(*)
+  FROM u_records WHERE phone IS NOT NULL GROUP BY scope, phone
   UNION ALL SELECT scope, 'cif', 'exact', 1, COUNT(*)
   FROM u_records WHERE customer_id IS NOT NULL GROUP BY scope, customer_id
   UNION ALL SELECT scope, 'birth', 'exact', 1, COUNT(*)
@@ -206,7 +217,9 @@ LEFT JOIN longer AS lg USING (scope, comparison);
 -- 2d. The other levels' u is sampled as Splink samples it. A scope's records are drawn if the hash of their ID and
 --     @seed falls under the scope's cut. Every pair of a scope's drawn records gets its level in each comparison,
 --     and the levels are counted. A comparison isn't sampled if all its levels are counted exactly. That happens if
---     its exact and one-edit levels both hold pairs, and some pairs are left for its else level. u_plan tells, for
+--     its counted levels (exact, and phone's another number) and its one-edit level all hold pairs, and some pairs are
+--     left for its else level (shortcut: a pair one digit off that also shares another number is counted at both,
+--     and the else level's u is that much short). u_plan tells, for
 --     each scope, whether phone, cif and birth are sampled. The other comparisons have fuzzy levels, so they are
 --     always sampled.
 --     A comparison that no record of a scope fills has no exact count (u_counted), so it is sampled, and its u is
@@ -220,9 +233,10 @@ SELECT
   NOT LOGICAL_OR(comparison = 'birth' AND counted_whole) AS birth
 FROM (  -- one row per scope and comparison. counted_whole is TRUE if all its levels are counted exactly.
   SELECT o.scope, o.comparison,
-         COALESCE(c.pairs > 0 AND one_edit.pairs > 0 AND c.pairs + one_edit.pairs < o.pairs, FALSE) AS counted_whole
+         COALESCE(c.each_held AND one_edit.pairs > 0 AND c.pairs + one_edit.pairs < o.pairs, FALSE) AS counted_whole
   FROM u_outside AS o
-  LEFT JOIN u_counted AS c ON c.scope = o.scope AND c.comparison = o.comparison AND c.label = 'exact'
+  LEFT JOIN (SELECT scope, comparison, LOGICAL_AND(pairs > 0) AS each_held, SUM(pairs) AS pairs
+             FROM u_counted GROUP BY scope, comparison) AS c ON c.scope = o.scope AND c.comparison = o.comparison
   LEFT JOIN u_one_edit AS one_edit ON one_edit.scope = o.scope AND one_edit.comparison = o.comparison
 )
 GROUP BY scope;
@@ -302,7 +316,8 @@ levels AS (
     STRUCT(3, 'address', 2, 'address close', 'fuzzy'),
     STRUCT(3, 'address', 1, 'same postal', 'exact'),
     STRUCT(3, 'address', 0, 'else', 'else'),
-    STRUCT(4, 'phone', 2, 'exact', 'exact'),
+    STRUCT(4, 'phone', 3, 'exact', 'exact'),
+    STRUCT(4, 'phone', 2, 'another number', 'exact'),
     STRUCT(4, 'phone', 1, 'one digit off', 'fuzzy'),
     STRUCT(4, 'phone', 0, 'else', 'else'),
     STRUCT(5, 'cif', 2, 'exact', 'exact'),

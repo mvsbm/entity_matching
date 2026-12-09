@@ -33,7 +33,7 @@ Records as Parquet. Locally, a file, a folder of them or a quoted glob, joined b
 | `prefecture` | ADDRESS_ONE_ADDRESS, else ADDRESS_ONE | generators |
 | `town_code`, `city` | ADDR_CD_ADDRESS, ADDRESS_TWO_ADDRESS, else ADDR_CD, ADDRESS_TWO | report.txt only |
 | `phone` | PHONE_NUM_PHONE (the whole number), else PHONE_NUM_4 (its last four digits) | the phone comparison, rules, generators, the prior |
-| `other_phone` | PHONE_NUM_PHONE's last number, if it isn't the first | report.txt's TRIAL KEYS only (every_phone) |
+| `other_phone` | PHONE_NUM_PHONE's last number, if it isn't the first | phone's another number level, and every_phone's keys |
 | `customer_id` | CIF_ID_IDENTIFIER, else CIF_ID | the cif comparison, rules, generators |
 | `birth_date` | BIRTH_DT, else BIRTH_DATE | the birth comparison, generators, the household label, the prior |
 

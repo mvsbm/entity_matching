@@ -265,10 +265,15 @@ CREATE OR REPLACE TEMP FUNCTION may_be_one_edit(a STRING, b STRING) AS (
 -- pads the shorter value at its end. cif and birth use Damerau–Levenshtein, which also counts two swapped neighbours
 -- as one edit. Each test has its own CASE branch, because both engines try a CASE's branches in order. So the
 -- distance is computed only if the cheaper tests don't settle the level.
+-- phone also has another number: the two records' first numbers differ, but a number of one's phone list (its first
+-- or its other) is one of the other's. A record whose first number is missing is missing, its other number aside
+-- (shortcut: records.sql reads a placeholder first number as missing, so a real other number behind it compares as
+-- nothing; map the list so that its first number is a real one to compare it).
 CREATE OR REPLACE TEMP FUNCTION gamma_phone(x ANY TYPE, y ANY TYPE) AS (
   CASE
     WHEN x.phone IS NULL OR y.phone IS NULL THEN -1
-    WHEN x.phone = y.phone THEN 2                                                                      -- exact
+    WHEN x.phone = y.phone THEN 3                                                                      -- exact
+    WHEN x.phone = y.other_phone OR x.other_phone IN (y.phone, y.other_phone) THEN 2                  -- another number
     WHEN NOT may_be_one_edit(x.phone, y.phone) THEN 0
     WHEN cl_hamming_cut(x.phone, y.phone, 1) <= 1 THEN 1                                               -- one digit off
     ELSE 0

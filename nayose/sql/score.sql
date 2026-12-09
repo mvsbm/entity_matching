@@ -93,7 +93,8 @@ SELECT g, name, name IN UNNEST(@generators) AND g IN (SELECT g FROM planned_keys
   'person_name_deletions_postal_area', 'given_name_postal', 'address_phone', 'address_code_phone', 'address_name_initial',
   'address_code_name_initial', 'given_name_address_code', 'customer_id_deletions', 'birth_date', 'given_name_phone',
   'birth_date_deletions_prefecture', 'name_reading', 'phone_name_tail', 'postal_name_tail', 'postal_area_name_tail',
-  'name_birth_date_deletions', 'given_name_birth_date', 'phone', 'birth_postal', 'birth_address_code', 'birth_address'
+  'name_birth_date_deletions', 'given_name_birth_date', 'phone', 'birth_postal', 'birth_address_code', 'birth_address',
+  'phone_deletions', 'every_phone'
 ]) AS name WITH OFFSET AS g;
 
 -- key_atoms says what two records that share one of a generator's keys share: its atoms, each a field equal on both
@@ -120,15 +121,18 @@ SELECT * FROM UNNEST([
   STRUCT('name_birth_date_deletions', 1, ['name_fold_del1', 'birth']),
   STRUCT('given_name_birth_date', 0, ['given', 'birth']), STRUCT('phone', 0, ['phone']),
   STRUCT('birth_postal', 0, ['birth', 'postal']), STRUCT('birth_address_code', 0, ['birth', 'address_code']),
-  STRUCT('birth_address', 0, ['birth', 'address'])
+  STRUCT('birth_address', 0, ['birth', 'address']), STRUCT('phone_deletions', 0, ['phone_del1']),
+  STRUCT('every_phone', 0, ['any_phone'])
 ]);
 
 -- level_atoms says what the pairs at a level share, as functions.sql's levels test them: every pair (sure), or nearly
 -- every pair (likely). Equal names are equal folded and read, so their tails are too; the initial is any name's,
 -- a person's first, and a fold can change what a legal form leaves. Address's same address is the code's or the
 -- address's equality: two variants, each with the postal code it likely shares. One digit off, as cif and birth
--- measure it (Damerau–Levenshtein), and as phone does (Hamming), leaves the values one deletion apart. Names with a
--- high Jaro–Winkler are nearly always one edit apart. A level that shares nothing (else, and the other fuzzy levels)
+-- measure it (Damerau–Levenshtein), and as phone does (Hamming), leaves the values one deletion apart. A phone's
+-- another number is a number of a phone list (first or other) on both records, though not the first on both
+-- (any_phone: every_phone's keys); the same first number is one too. Names with a high Jaro–Winkler are nearly always
+-- one edit apart. A level that shares nothing (else, and the other fuzzy levels)
 -- has no row. A trial key (nayose/reporting.py's TRIALS) may read an atom no generator reads (city, town_code, a
 -- name's letters in order).
 CREATE OR REPLACE TEMP TABLE level_atoms AS
@@ -145,7 +149,8 @@ SELECT * FROM UNNEST([
   STRUCT('address', 3, 1, ['address'], ['postal', 'postal_area', 'prefecture', 'city', 'town_code']),
   STRUCT('address', 2, 0, ARRAY<STRING>[], ['prefecture', 'city', 'town_code']),
   STRUCT('address', 1, 0, ['postal', 'postal_area'], ['prefecture', 'city', 'town_code']),
-  STRUCT('phone', 2, 0, ['phone', 'phone_del1'], ARRAY<STRING>[]), STRUCT('phone', 1, 0, ['phone_del1'], ARRAY<STRING>[]),
+  STRUCT('phone', 3, 0, ['phone', 'phone_del1', 'any_phone'], ARRAY<STRING>[]),
+  STRUCT('phone', 2, 0, ['any_phone'], ARRAY<STRING>[]), STRUCT('phone', 1, 0, ['phone_del1'], ARRAY<STRING>[]),
   STRUCT('cif', 2, 0, ['cif', 'cif_del1'], ARRAY<STRING>[]), STRUCT('cif', 1, 0, ['cif_del1'], ARRAY<STRING>[]),
   STRUCT('birth', 2, 0, ['birth', 'birth_del1'], ARRAY<STRING>[]), STRUCT('birth', 1, 0, ['birth_del1'], ARRAY<STRING>[])
 ]);
@@ -266,6 +271,12 @@ SELECT generators.g, key, id FROM (
   UNION ALL SELECT 'birth_postal', birth_date || CHR(31) || postal_code, id FROM changed_records
   UNION ALL SELECT 'birth_address_code', birth_date || CHR(31) || address_code, id FROM changed_records
   UNION ALL SELECT 'birth_address', birth_date || CHR(31) || address__address, id FROM changed_records
+  UNION ALL SELECT 'phone_deletions', SUBSTR(x, 1, i - 1) || SUBSTR(x, i + 1), id
+    FROM (SELECT phone AS x, id FROM changed_records WHERE phone IS NOT NULL),
+      UNNEST(GENERATE_ARRAY(1, LENGTH(x) + 1)) AS i
+    WHERE i = 1 OR i > LENGTH(x) OR SUBSTR(x, i - 1, 1) <> SUBSTR(x, i, 1)
+  UNION ALL SELECT 'every_phone', phone, id FROM changed_records  -- a phone list's every number: its first, its other
+  UNION ALL SELECT 'every_phone', other_phone, id FROM changed_records
 ) JOIN generators USING (name)
 WHERE key IS NOT NULL AND generators.used;
 
