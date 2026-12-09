@@ -17,7 +17,7 @@ What a run costs, and how each figure is measured. BigQuery bills in one of two 
 | L | the characters in a name or an address |
 | K | the comparisons in the model (6) |
 | b | the pairs one record's keys list: the records of its blocks, every key's together |
-| G | the keys a record has (one a generator, and L + 1 a deletion generator: 24 generators, 5 of them deletion ones) |
+| G | the keys a record has (one a generator, and L + 1 a deletion generator: 28 generators, 5 of them deletion ones) |
 | ΣP | the pairs inside every generator's blocks, before they are deduplicated |
 | C, C_Δ | the candidate pairs; those touching the batch |
 | P_em | the pairs in EM's blocks (equal phone, equal address) within the sample |
@@ -86,7 +86,12 @@ These use the US list price; the region's price differs (`asia-northeast1` is th
   even when it set nothing aside. Two changes took the total from 15.2 GB: the gate and the candidates read the oversized blocks
   from a table of their own (score 9.2 → 7.8 GB), and match's household label tests equalities and lengths before an
   edit distance (match's JavaScript calls 981,855 → 1,107). Every table is as it was.
-- **At 1B records** (each statement's a·N^b, b from 200k and 1M): records 1.2 TiB (0.3 TiB since it reads the input once, b from 250k and 1.27M: 2.9 TiB before), fit 0.3 TiB, decide and match under 0.1 TiB. Score's projection, 5,487 TiB, is no estimate: a phone generator's blocks grow with the square of the file only until the gate caps them at 64 records, which no power law fitted between 200k and 1M sees.
+  With `keep_from` at -7 points (it was 0), score bills 8.3 GB: 8.0 GB with every generator listing, and the key
+  plan's reading of each block's size (0.34 GB) is most of the difference; its candidates are 3% fewer. On the same
+  file with its truth, a build at -7 finds 750,092 of its true pairs, 71 more than every generator before the four
+  that pair a birth date or a phone with nothing else (`phone`, `birth_postal`, `birth_address_code`,
+  `birth_address`), in 21.1 s on DuckDB (21.9 s).
+- **At 1B records** (each statement's a·N^b, b from 250k and 1.27M): score 97 TiB with the key plan at -7 points, 123 TiB with every generator listing (112 TiB at 0 points). No power law fitted at that size sees a block grow past `largest_listed`, which the gate then never lists. Before (b from 200k and 1M): records 1.2 TiB (0.3 TiB since it reads the input once, b from 250k and 1.27M: 2.9 TiB before), fit 0.3 TiB, decide and match under 0.1 TiB. Score's projection, 5,487 TiB, is no estimate: a phone generator's blocks grow with the square of the file only until the gate caps them at 64 records, which no power law fitted between 200k and 1M sees.
 - **On BigQuery itself:** see the next section.
 
 ## On BigQuery itself
@@ -179,7 +184,8 @@ Every speed-up keeps every table the same: `tests/test_parity.py` holds each job
 - **A fitting sample of fixed size:** whole postal areas by hash, so households stay together, and the fit's cost doesn't grow with the file.
 - **u counted, not sampled, where it can be:** equality and one edit come from how many records hold each value, never from listing pairs, and a sample would miss an agreement rarer than one pair in a billion.
 - **Only the columns compared are read:** fit and score read records through `fit.sql`'s view `compared`, so only those columns are billed.
-- **Oversized blocks checked first:** a block of `oversized` (64) records or more is listed only if a sample of its pairs holds one at `search_floor` or more. A rule leaves out a value held that often.
+- **Only the keys the floor needs:** each pattern of levels that reaches `keep_from` at the run's size keeps its cheapest generator whose key its pairs surely share, and the others list nothing (`key_plan`). As a run grows its prior falls and the plan leaves out more: a birth date's own blocks, which at a billion records hold about 27,000 records each, give way to the keys pairing it with a postal code, an address or a phone.
+- **Oversized blocks checked first:** a block of `oversized` (64) records or more is listed only if a sample of its pairs holds one at `search_floor` or more. A rule leaves out a value held that often. A block of more than `largest_listed` (2,000) records is never listed whole.
 - **Placeholders read as missing,** so a dummy phone's block never forms.
 - **A bound before the comparisons:** a pair is compared in full only if the most points its equalities allow reach `keep_from`; every rule pair is compared whatever its bound.
 - **Cheap tests before a comparison call:** an edit distance is never less than the two lengths' difference, nor less than the distance between the values' `one_byte_hash` copies. A Jaro–Winkler is never more than the lengths and the common start allow (`jaro_winkler_most`), nor, for two katakana names, more than the letters both hold allow (`name_jw_most`, from each record's letter bits). Those are tested first, so many pairs never reach the JavaScript (or, on DuckDB, rapidfuzz). match.sql's household label tests equality and `may_be_one_edit` before its edit distances, as `gamma_birth` does.

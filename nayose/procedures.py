@@ -45,7 +45,7 @@ def functions(dataset: str) -> list[str]:
     They are: each comparison of FUNCTIONS, as cl_<name>, in JavaScript or over BigQuery's own function (BUILT_IN),
     and cl_<name>_cut over it (a JavaScript one's the same score, the threshold unread: its library is deployed once);
     the portable hash er_hash; first_item and row_hash, for the mapping; nfkc; one_byte_hash; and the Python UDFs,
-    EM's fit_model (nayose/em.py) and decide's entities_of (nayose/entities.py).
+    EM's fit_model and score's plan_keys (nayose/em.py), and decide's entities_of (nayose/entities.py).
     """
     library = STRINGS.read_text(encoding="utf-8")
     out = []
@@ -71,7 +71,7 @@ def functions(dataset: str) -> list[str]:
                "(CODE_POINTS_TO_STRING(ARRAY(SELECT 33 + MOD(c, 94) "
                "FROM UNNEST(TO_CODE_POINTS(x)) AS c WITH OFFSET AS i ORDER BY i)))")
     python_udfs = ((em, "fit_model", "counts STRING, settings STRING, given_fit STRING", "fit"),
-                   (entities, "entities_of", "pairs STRING", "of"))
+                   (em, "plan_keys", "given STRING", "plan"), (entities, "entities_of", "pairs STRING", "of"))
     for module, name, args, entry in python_udfs:
         source = Path(module.__file__).read_text(encoding="utf-8")  # python-3.11 there, and the standard library only
         assert "'''" not in source, f"{module.__name__}: no triple single quotes, which end BigQuery's raw string"

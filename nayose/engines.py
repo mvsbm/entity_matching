@@ -2,7 +2,7 @@
 
     BigQuery   runs it as written, in a session of the job's own. A run's tables are in its dataset, and so are the
                functions it calls by name (cl_*, er_hash, first_item, row_hash, nfkc, one_byte_hash, and the Python
-               UDFs fit_model and entities_of), which the deploy makes there (nayose.procedures).
+               UDFs fit_model, plan_keys and entities_of), which the deploy makes there (nayose.procedures).
     DuckDB     translates it first (sqlglot, BigQuery → DuckDB), refusing a form whose translation changes what it
                gives (AVOID, avoided()). It calls twins of the same functions: for cl_*, DuckDB's own where both
                strings are one byte a character (native), else rapidfuzz; Arrow's utf8_normalize for nfkc; numpy for
@@ -287,6 +287,7 @@ class DuckDB:
         three = ["VARCHAR", "VARCHAR", "VARCHAR"]
         self.con.create_function("fit_model", em.fit, three, "VARCHAR", null_handling="special")
         self.con.create_function("entities_of", entities.of, ["VARCHAR"], "VARCHAR")
+        self.con.create_function("plan_keys", em.plan, ["VARCHAR"], "VARCHAR")
 
     def run(self, sql: str, values: dict | None = None) -> None:
         """Run a statement, translated (duckdb_sql), with `values` as its @parameters."""
@@ -376,7 +377,7 @@ def calls_of(names, flags: int = 0) -> re.Pattern:
 
 # a call of the method's JavaScript, Python and portable functions, which functions() makes
 CALLS = calls_of([*(f"cl_{n}(?:_cut)?" for n in FUNCTIONS), "er_hash", "first_item", "row_hash", "nfkc",
-                  "one_byte_hash", "fit_model", "entities_of"], re.I)
+                  "one_byte_hash", "fit_model", "plan_keys", "entities_of"], re.I)
 OWN = calls_of(method_functions())  # a call of the method's SQL functions: the deploy made each in the dataset
 
 

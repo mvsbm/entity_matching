@@ -25,6 +25,7 @@
 --   @keep_from            a scored pair with this many points or more is kept
 --   @search_floor         a sampled pair with this many points or more keeps its block
 --   @oversized            a block of this many records or more is checked first on a sample of as many of its records
+--   @largest_listed       a block of more records than this is never listed whole
 --   @lookup               true if the batch is a record asked about. Each of its keys is then kept, even in a block
 --                         of one, so that lookup.sql can report it.
 --   @outside              how many of the run's records the records table doesn't hold. A lookup's records table
@@ -66,7 +67,7 @@ CREATE OR REPLACE TEMP TABLE batch_records AS SELECT id FROM records WHERE batch
 -- config.toml says which ones this run uses, and a name it gives that isn't listed here is refused.
 -- The rules, in rank order. An X rule is exact: its key alone finds its pairs. An F rule is fuzzy: its key finds the
 -- pairs, and its test then keeps those whose ~ fields are close. In a rule's name, ~ marks a field tested fuzzily,
--- outside the key (section 6's tests, functions.sql's near_*).
+-- outside the key (section 7's tests, functions.sql's near_*).
 --   rule                           its key's fields                          its test
 --   X1_CIF_FULL_NAME               customer_id, full_name                    none
 --   X2_CIF_COMPANY_NAME            customer_id, company_name                 none
@@ -86,8 +87,60 @@ SELECT g, name, name IN UNNEST(@generators) AS used FROM UNNEST([
   'person_name_deletions_postal_area', 'given_name_postal', 'address_phone', 'address_code_phone', 'address_name_initial',
   'address_code_name_initial', 'given_name_address_code', 'customer_id_deletions', 'birth_date', 'given_name_phone',
   'birth_date_deletions_prefecture', 'name_reading', 'phone_name_tail', 'postal_name_tail', 'postal_area_name_tail',
-  'name_birth_date_deletions', 'given_name_birth_date'
+  'name_birth_date_deletions', 'given_name_birth_date', 'phone', 'birth_postal', 'birth_address_code', 'birth_address'
 ]) AS name WITH OFFSET AS g;
+
+-- key_atoms says what two records that share one of a generator's keys share: its atoms, each a field equal on both
+-- records, both filled, or one deletion apart (…_del1: deleting one character, or none, from each gives the same
+-- value, as a deletion generator's keys are made). A generator of two alternatives (alt) is shared if all atoms of
+-- either hold. A field that no comparison reads (prefecture, a name's initial or tail) is an atom too.
+CREATE OR REPLACE TEMP TABLE key_atoms AS
+SELECT * FROM UNNEST([
+  STRUCT('customer_id' AS name, 0 AS alt, ['cif'] AS atoms), STRUCT('phone_prefecture', 0, ['phone', 'prefecture']),
+  STRUCT('phone_postal_area', 0, ['phone', 'postal_area']), STRUCT('phone_name_initial', 0, ['phone', 'name_initial']),
+  STRUCT('person_name', 0, ['name_fold']), STRUCT('company_name', 0, ['company']),
+  STRUCT('company_name_deletions', 0, ['company_del1']),
+  STRUCT('person_name_deletions_postal_area', 0, ['name_fold_del1', 'postal_area']),
+  STRUCT('given_name_postal', 0, ['given', 'postal']), STRUCT('address_phone', 0, ['address', 'phone']),
+  STRUCT('address_code_phone', 0, ['address_code', 'phone']),
+  STRUCT('address_name_initial', 0, ['address', 'name_initial']),
+  STRUCT('address_code_name_initial', 0, ['address_code', 'name_initial']),
+  STRUCT('given_name_address_code', 0, ['given', 'address_code']), STRUCT('customer_id_deletions', 0, ['cif_del1']),
+  STRUCT('birth_date', 0, ['birth']), STRUCT('given_name_phone', 0, ['given', 'phone']),
+  STRUCT('birth_date_deletions_prefecture', 0, ['birth_del1', 'prefecture']), STRUCT('name_reading', 0, ['name_reading']),
+  STRUCT('phone_name_tail', 0, ['phone', 'name_last3']), STRUCT('postal_name_tail', 0, ['postal', 'name_last3']),
+  STRUCT('postal_area_name_tail', 0, ['postal_area', 'name_last3']),
+  STRUCT('name_birth_date_deletions', 0, ['name_fold', 'birth_del1']),
+  STRUCT('name_birth_date_deletions', 1, ['name_fold_del1', 'birth']),
+  STRUCT('given_name_birth_date', 0, ['given', 'birth']), STRUCT('phone', 0, ['phone']),
+  STRUCT('birth_postal', 0, ['birth', 'postal']), STRUCT('birth_address_code', 0, ['birth', 'address_code']),
+  STRUCT('birth_address', 0, ['birth', 'address'])
+]);
+
+-- level_atoms says what the pairs at a level share, as functions.sql's levels test them: every pair (sure), or nearly
+-- every pair (likely). Equal names are equal folded and read, so their tails are too; the initial is any name's,
+-- a person's first, and a fold can change what a legal form leaves. Address's same address is the code's or the
+-- address's equality: two variants, each with the postal code it likely shares. One digit off, as cif and birth
+-- measure it (Damerau–Levenshtein), and as phone does (Hamming), leaves the values one deletion apart. Names with a
+-- high Jaro–Winkler are nearly always one edit apart. A level that shares nothing (else, and the other fuzzy levels)
+-- has no row.
+CREATE OR REPLACE TEMP TABLE level_atoms AS
+SELECT * FROM UNNEST([
+  STRUCT('name' AS comparison, 6 AS gamma, 0 AS variant,
+         ['name_fold', 'name_fold_del1', 'name_reading', 'name_last3', 'name_initial'] AS sure,
+         ARRAY<STRING>[] AS likely),
+  STRUCT('name', 5, 0, ['name_fold', 'name_fold_del1', 'name_reading', 'name_last3'], ['name_initial']),
+  STRUCT('name', 4, 0, ['name_reading', 'name_last3'], ['name_initial']),
+  STRUCT('name', 3, 0, ARRAY<STRING>[], ['name_fold_del1', 'name_initial']),
+  STRUCT('name', 2, 0, ['given'], ARRAY<STRING>[]),
+  STRUCT('company', 2, 0, ['company', 'company_del1'], ['name_initial']),
+  STRUCT('address', 3, 0, ['address_code'], ['postal', 'postal_area', 'prefecture']),
+  STRUCT('address', 3, 1, ['address'], ['postal', 'postal_area', 'prefecture']),
+  STRUCT('address', 1, 0, ['postal', 'postal_area'], ['prefecture']),
+  STRUCT('phone', 2, 0, ['phone', 'phone_del1'], ARRAY<STRING>[]), STRUCT('phone', 1, 0, ['phone_del1'], ARRAY<STRING>[]),
+  STRUCT('cif', 2, 0, ['cif', 'cif_del1'], ARRAY<STRING>[]), STRUCT('cif', 1, 0, ['cif_del1'], ARRAY<STRING>[]),
+  STRUCT('birth', 2, 0, ['birth', 'birth_del1'], ARRAY<STRING>[]), STRUCT('birth', 1, 0, ['birth_del1'], ARRAY<STRING>[])
+]);
 
 CREATE OR REPLACE TEMP TABLE rules AS
 SELECT i, rule, rule IN UNNEST(@rules) AS used FROM UNNEST([
@@ -201,6 +254,10 @@ SELECT generators.g, key, id FROM (
       UNNEST(GENERATE_ARRAY(1, LENGTH(x) + 1)) AS i
     WHERE i = 1 OR i > LENGTH(x) OR SUBSTR(x, i - 1, 1) <> SUBSTR(x, i, 1)
   UNION ALL SELECT 'given_name_birth_date', given_name__kana_fold || CHR(31) || birth_date, id FROM changed_records
+  UNION ALL SELECT 'phone', phone, id FROM changed_records
+  UNION ALL SELECT 'birth_postal', birth_date || CHR(31) || postal_code, id FROM changed_records
+  UNION ALL SELECT 'birth_address_code', birth_date || CHR(31) || address_code, id FROM changed_records
+  UNION ALL SELECT 'birth_address', birth_date || CHR(31) || address__address, id FROM changed_records
 ) JOIN generators USING (name)
 WHERE key IS NOT NULL AND generators.used;
 
@@ -242,18 +299,9 @@ WHERE (t.held > 1 OR @lookup)  -- records holds two of the block's records or mo
   -- keeps a block of one only for the record it looks up.
   AND (COALESCE(u.n, t.held) > 1 OR t.id IN (SELECT id FROM batch_records));
 
--- big_blocks holds key_blocks' rows of the blocks of @oversized records or more, which only the gate (section 4) and
+-- big_blocks holds key_blocks' rows of the blocks of @oversized records or more, which only the gate (section 5) and
 -- the candidates read. They read them here, since BigQuery bills a scan of key_blocks whole whatever its WHERE keeps.
 CREATE OR REPLACE TEMP TABLE big_blocks AS SELECT * FROM key_blocks WHERE n >= @oversized;
-
--- listed holds every pair that touches the batch and shares a block of fewer than @oversized records. mask has one
--- bit set for each generator whose keys list the pair.
-CREATE OR REPLACE TEMP TABLE listed AS
-SELECT LEAST(a.id, b.id) AS l, GREATEST(a.id, b.id) AS r, BIT_OR(1 << a.g) AS mask
-FROM key_blocks AS a
-JOIN key_blocks AS b ON a.g = b.g AND a.key = b.key AND a.id <> b.id AND (NOT b.in_batch OR a.id < b.id)
-WHERE a.in_batch AND a.n < @oversized
-GROUP BY l, r;
 
 
 -- 3. The model's bits, as a score reads them. level_bits holds the prior and, for each comparison, an array of
@@ -379,19 +427,62 @@ CREATE OR REPLACE TEMP FUNCTION could_reach(bound ANY TYPE, floor ANY TYPE) AS (
 );
 
 
--- 4. The gate. A block of @oversized records or more is listed only if a sample of its pairs holds a pair with
+-- 4. The keys this job lists pairs with. key_plan (plan_keys: em.py's plan) finds the patterns of levels, one of each
+--    comparison, whose points reach @keep_from at the run's size, and keeps, for each, the cheapest generator whose
+--    keys surely list its pairs (key_atoms and level_atoms say what they share), else the cheapest that likely does.
+--    A generator's cost is the pairs its blocks hold with the batch's records. listing holds the generators kept. The
+--    others list nothing in this job, though their keys stay in the index: a cheaper key lists every pair they would
+--    have listed and could score at the floor. As a run grows, its prior falls, fewer patterns reach the floor, and a
+--    crowded field's own generator (a birth date's, a reading's) leaves its pairs to the keys pairing it with another
+--    field. A lookup lists with every generator, as the keys of its record are what it reports.
+--    shortcut: a pattern that no key surely lists keeps its cheapest key that likely does (a name of a high
+--    Jaro–Winkler is most often one deletion away), and a pair of it that doesn't share that key is lost, as it is
+--    with every key listing; report.txt's COVERAGE names those patterns.
+-- when: NOT @lookup
+CREATE OR REPLACE TEMP TABLE key_plan AS
+WITH costs AS (SELECT g, SUM(n - 1) AS cost FROM key_blocks WHERE in_batch GROUP BY g)
+SELECT plan_keys(TO_JSON_STRING(STRUCT(
+  (SELECT ARRAY_AGG(STRUCT(comparison, gamma, label, bits)) FROM model) AS model,
+  (SELECT prior_bits FROM level_bits) AS prior_bits, @keep_from AS floor,
+  (SELECT ARRAY_AGG(STRUCT(gen.g AS g, gen.name AS name, COALESCE(costs.cost, 0) AS cost)) FROM generators AS gen
+   LEFT JOIN costs USING (g) WHERE gen.used) AS generators,
+  (SELECT ARRAY_AGG(t) FROM key_atoms AS t) AS keys, (SELECT ARRAY_AGG(t) FROM level_atoms AS t) AS levels
+))) AS plan;
+
+-- when: @lookup
+CREATE OR REPLACE TEMP TABLE key_plan AS
+SELECT TO_JSON_STRING(STRUCT(ARRAY_AGG(STRUCT(g, name)) AS kept)) AS plan FROM generators WHERE used;
+
+CREATE OR REPLACE TEMP TABLE listing AS
+SELECT CAST(JSON_VALUE(k, '$.g') AS INT64) AS g FROM key_plan, UNNEST(JSON_QUERY_ARRAY(plan, '$.kept')) AS k;
+
+-- listed holds every pair that touches the batch and shares a block of fewer than @oversized records, of a generator
+-- listing. mask has one bit set for each generator whose keys list the pair.
+CREATE OR REPLACE TEMP TABLE listed AS
+SELECT LEAST(a.id, b.id) AS l, GREATEST(a.id, b.id) AS r, BIT_OR(1 << a.g) AS mask
+FROM key_blocks AS a
+JOIN key_blocks AS b ON a.g = b.g AND a.key = b.key AND a.id <> b.id AND (NOT b.in_batch OR a.id < b.id)
+WHERE a.in_batch AND a.n < @oversized AND a.g IN (SELECT g FROM listing)
+GROUP BY l, r;
+
+
+-- 5. The gate. A block of @oversized records or more is listed only if a sample of its pairs holds a pair with
 --    @search_floor points or more. The sample pairs the block's first @oversized batch records, by hash, with its
 --    first @oversized records. It leaves out the pairs another block already listed, and it is scored as the run
 --    scores. So a block of 200 records whose batch holds 10 gives at most 10 × 64 sampled pairs, where its pairs
 --    touching the batch number about 10 × 200.
 --    A big block holds few true matches. A placeholder makes no key, as records.sql blanks it first, so a big block
 --    is a crowded value that records.sql's test let through: a dummy phone held by too few customers, say.
+--    The gate tests only the blocks of the generators listing, and never lists a block of more than @largest_listed
+--    records: its pairs touching the batch would number up to its size squared, and the keys pairing its field with
+--    another list the pairs that could reach the floor (shortcut: a pair that only such a block holds is lost; the
+--    report counts the blocks it leaves).
 CREATE OR REPLACE TEMP TABLE gate_pairs AS
 WITH ranked AS (  -- nth_in_block is a record's place in its block by hash, and nth_in_batch its place among the batch's
   SELECT g, key, id, in_batch,
          ROW_NUMBER() OVER (PARTITION BY g, key ORDER BY er_hash(id)) AS nth_in_block,
          IF(in_batch, ROW_NUMBER() OVER (PARTITION BY g, key, in_batch ORDER BY er_hash(id)), NULL) AS nth_in_batch
-  FROM big_blocks
+  FROM big_blocks WHERE g IN (SELECT g FROM listing) AND n <= @largest_listed
 )
 SELECT DISTINCT a.g, a.key, LEAST(a.id, b.id) AS l, GREATEST(a.id, b.id) AS r
 FROM ranked AS a JOIN ranked AS b ON a.g = b.g AND a.key = b.key AND a.id <> b.id
@@ -419,13 +510,16 @@ stats AS (
 )
 SELECT z.g, z.key, z.n AS records, pairs_of(z.n) AS pairs,
        COALESCE(s.sampled, 0) AS sampled, s.best, COALESCE(s.hits, 0) AS hits,
-       CASE WHEN COALESCE(s.hits, 0) > 0 THEN 'listed' WHEN COALESCE(s.sampled, 0) = 0 THEN 'skipped: other keys list its sampled pairs'
+       CASE WHEN z.g NOT IN (SELECT g FROM listing) THEN 'skipped: a cheaper key lists its pairs'
+            WHEN z.n > @largest_listed THEN 'skipped: too big to list whole'
+            WHEN COALESCE(s.hits, 0) > 0 THEN 'listed'
+            WHEN COALESCE(s.sampled, 0) = 0 THEN 'skipped: other keys list its sampled pairs'
             ELSE 'skipped: no sampled pair reaches the floor' END AS verdict
 FROM (SELECT DISTINCT g, key, n FROM big_blocks) AS z
 LEFT JOIN stats AS s ON s.g = z.g AND s.key = z.key;
 
 
--- 5. The candidates. They are the pairs in listed, and every pair of a listed oversized block that touches the batch.
+-- 6. The candidates. They are the pairs in listed, and every pair of a listed oversized block that touches the batch.
 --    Each comes with the generators whose keys listed it.
 CREATE OR REPLACE TABLE cands AS
 WITH listed_or_gated AS (
@@ -448,7 +542,7 @@ generator_names AS (  -- each mask becomes the generators' names, in their order
 SELECT pairs.l, pairs.r, generator_names.generators FROM pairs JOIN generator_names USING (mask);
 
 
--- 6. The scores. Each candidate that the bound keeps, and every rule pair, gets its levels and its points. The pairs
+-- 7. The scores. Each candidate that the bound keeps, and every rule pair, gets its levels and its points. The pairs
 --    with @keep_from points or more are kept, and so is every rule pair. named is true if a name was compared, the
 --    person's or the company's. The batch's pairs are added to the run's scored. Each pair is scored once, in the
 --    batch that brings its later record, and again in each job that makes one of its records again.

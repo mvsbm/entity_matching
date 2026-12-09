@@ -3,12 +3,13 @@
 -- batch's pairs.
 --
 -- Reads: records, this_batch, set_aside, gold, decisions, cands, batch_pairs and batch_scored (score.sql), key_blocks,
--- gated and generators. nayose.report_text reads placeholders, model and fit itself.
+-- gated and generators. nayose.report_text reads placeholders, model, fit and key_plan (score.sql) itself.
 -- Values:
 --   @looks      as JSON, the regular expression that each field's values look like (config.toml [report.looks],
 --               and for company_name the legal forms)
 --   @edges      the points at which each score band starts
 --   @floor      the review floor, in points
+--   @keep_from  the points from which the run keeps a pair ([score] keep_from)
 --   @oversized  how many records make a block oversized
 --   @sample_records, @patterns_shown   the records FIELDS samples, and the patterns each band shows (config.toml
 --               [report])
@@ -84,25 +85,25 @@ SELECT
 FROM sampled_values LEFT JOIN top USING (field) LEFT JOIN looks USING (field)
 GROUP BY field;
 
--- report_scores counts the batch's pairs by band. A pair scored at 0 points or more is in band k if k of @edges are
--- at or below its points. Band -1 counts the rest of the batch's pairs (batch_pairs). With [score] keep_from at 0,
--- those are the pairs that scored below 0 points, and the pairs that the bound kept from being scored.
+-- report_scores counts the batch's pairs by band. A pair scored at @keep_from points or more is in band k if k of
+-- @edges are at or below its points. Band -1 counts the rest of the batch's pairs (batch_pairs): those that scored
+-- below @keep_from, and those that the bound kept from being scored.
 CREATE OR REPLACE TEMP TABLE report_scores AS
 SELECT band, COUNT(*) AS pairs
 FROM (SELECT ARRAY_LENGTH(ARRAY(SELECT e FROM UNNEST(@edges) AS e WHERE e <= points)) AS band
-      FROM batch_scored WHERE points >= 0)
+      FROM batch_scored WHERE points >= @keep_from)
 GROUP BY band
 UNION ALL
-SELECT -1, (SELECT COUNT(*) FROM batch_pairs) - (SELECT COUNT(*) FROM batch_scored WHERE points >= 0);
+SELECT -1, (SELECT COUNT(*) FROM batch_pairs) - (SELECT COUNT(*) FROM batch_scored WHERE points >= @keep_from);
 
--- report_patterns splits the batch's pairs at 0 points or more into two bands, below the review floor (@floor) and
--- from it up. For each band it keeps the @patterns_shown most common patterns of levels, each with its pairs and their
--- mean points. It also gives the band's total pairs and how many patterns the band holds (patterns).
+-- report_patterns splits the batch's pairs at @keep_from points or more into two bands, below the review floor
+-- (@floor) and from it up. For each band it keeps the @patterns_shown most common patterns of levels, each with its
+-- pairs and their mean points. It also gives the band's total pairs and how many patterns the band holds (patterns).
 CREATE OR REPLACE TEMP TABLE report_patterns AS
 WITH p AS (
   SELECT points >= @floor AS up, gamma_name, gamma_company, gamma_address, gamma_phone, gamma_cif, gamma_birth,
          COUNT(*) AS n, AVG(points) AS mean_points
-  FROM batch_scored WHERE points >= 0
+  FROM batch_scored WHERE points >= @keep_from
   GROUP BY up, gamma_name, gamma_company, gamma_address, gamma_phone, gamma_cif, gamma_birth
 )
 SELECT * FROM (
