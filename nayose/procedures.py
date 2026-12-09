@@ -123,7 +123,7 @@ def stage_statements(stage: str, mapping: Path | None) -> list[str]:
     """Return a stage's statements: its file's, or, for the stage mapping, the deployment's mapping, checked."""
     if stage == "mapping":
         return nayose.mapping_statements(mapping or nayose.mapping())  # the one fingerprint() hashes
-    return nayose.statements((nayose.SQL / f"{stage}.sql").read_text(encoding="utf-8"))
+    return nayose.statements(nayose.stage_text(nayose.SQL / f"{stage}.sql"))
 
 
 def procedures(dataset: str, mapping: Path | None = None) -> list[str]:

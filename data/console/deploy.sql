@@ -1295,6 +1295,7 @@ DECLARE v_patterns_shown INT64 DEFAULT 12;
 DECLARE v_condition_1 BOOL DEFAULT FALSE;
 DECLARE v_condition_2 BOOL DEFAULT FALSE;
 DECLARE v_condition_3 BOOL DEFAULT FALSE;
+DECLARE v_condition_4 BOOL DEFAULT FALSE;
 IF v_new_run THEN
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.records;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.placeholders;
@@ -1307,7 +1308,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.nayose`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'fa96e9a631dbd824c439c7283c51b9b407b2790ed59f684ea5a607e64819d8b7', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '8483a71d3e879bee532ee80912dfd9549becb17210dd0f49fc876ad5773d7eb1', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 -- This file maps the input's columns to the fields that records.sql reads. It reads two inputs, each column a file
 -- lacks read as missing:
@@ -1329,15 +1330,8 @@ END IF;
 -- item.
 -- Each field takes the first of its sources, in order, whose columns are all filled. A source of two columns joins
 -- them, as LAST_NAME_KANA || GIVEN_NAME_KANA does.
--- config.toml's [input] columns lists every column read here.
-
--- input_rows holds each distinct input row's hash (row_hash), with its ID read as mapped reads it (nayose_id): two
--- small columns, whatever the input's width. records.sql counts the hashes per ID to find an ID given with different
--- content, and reads the rows it sets aside FROM `YOUR_PROJECT.nayose.synthetic_records` by their hash. Rows identical in every column are one hash.
--- shortcut: two different rows of one 64-bit hash would be one, about one chance in 20 million at 1.3M rows.
-CREATE OR REPLACE TEMP TABLE input_rows AS
-SELECT DISTINCT `YOUR_PROJECT.nayose`.read_value(CONT_ID, TRUE, v_nulls) AS nayose_id, `YOUR_PROJECT.nayose`.row_hash(given_row) AS row_hash
-FROM `YOUR_PROJECT.nayose.synthetic_records` AS given_row;
+-- config.toml's [input] columns lists every column read here, and its id the column a record's ID is read from, as
+-- `YOUR_PROJECT.nayose`.read_value(<id>, TRUE, v_nulls): records.sql reads it so to find the rows it sets aside.
 
 -- firsts takes each list's first item, in a step of its own: read_value reads its argument in several places.
 CREATE OR REPLACE TEMP TABLE mapped AS
@@ -1421,12 +1415,13 @@ FROM source;
 -- and the deployed procedure wraps the statement in IF … END IF.
 --
 -- Reads:
---   input_rows and mapped, the batch as mapping.sql maps it;
+--   mapped, the batch as mapping.sql maps it, and input, the batch as given, only if a row is set aside;
 --   the run's records and placeholders, which are empty before the run's first batch.
 -- Values: config.toml's [records], and the regexes that nayose builds from its lists (legal_regex,
---   prefecture_regex). With v_lookup, the batch holds the records asked about (nayose.lookup). They are prepared
---   as the run's own records are, but none of their values becomes a placeholder, and every table is written as a
---   temporary table.
+--   prefecture_regex); v_nulls, as mapping.sql reads it. In set_aside, CONT_ID stands for config.toml's [input] id,
+--   which nayose writes in its place (stage_text). With v_lookup, the batch holds the records asked about
+--   (nayose.lookup). They are prepared as the run's own records are, but none of their values becomes a placeholder,
+--   and every table is written as a temporary table.
 -- Writes:
 --   set_aside, the batch's rows that are set aside, each with its reason;
 --   placeholders, the run's placeholders and the new ones this batch brings;
@@ -1453,29 +1448,38 @@ CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.nayose`.placeholders (field STRING, val
 CREATE OR REPLACE TEMP TABLE this_batch AS SELECT COALESCE(MAX(batch) + 1, 0) AS batch FROM `YOUR_PROJECT.nayose`.records;
 
 
--- 1. This section sets aside the rows that can't be resolved. Rows identical in every column count once (mapping.sql's
---    input_rows). A row is set aside if it has no ID, if its ID is already in the run, or if another row gives
---    its ID with different content. An ID that is empty or whitespace alone, as Python counts whitespace, is no ID.
---    Since an ID already in the run is set aside, a batch given twice adds no record the second time. Every row of
---    an ID with different content is set aside, because the run can't tell which row is right.
---    The list of IDs held twice leaves out a missing ID, because a NULL in a NOT IN list fails the test for every row.
+-- 1. This section sets aside the rows that can't be resolved. A row is set aside if it has no ID, if its ID is already
+--    in the run, or if another row gives its ID with different fields. An ID that is empty or whitespace alone, as
+--    Python counts whitespace, is no ID. Rows are compared as mapped: two rows of an ID that differ only in columns
+--    the mapping doesn't read are one record. Since an ID already in the run is set aside, a batch given twice adds
+--    no record the second time. Every row of an ID with different fields is set aside, because the run can't tell
+--    which row is right.
+--    flagged holds each ID set aside, with its reason. A missing ID is CHR(31), which read_value removes from a value.
+CREATE OR REPLACE TEMP TABLE flagged AS
+WITH mapped_once AS (SELECT DISTINCT * FROM mapped),  -- each record once
+twice AS (SELECT id FROM mapped_once WHERE id IS NOT NULL GROUP BY id HAVING COUNT(*) > 1)
+SELECT DISTINCT COALESCE(id, CHR(31)) AS id,
+  CASE WHEN id IS NULL OR `YOUR_PROJECT.nayose`.blank(id) THEN 'no ID'
+       WHEN id IN (SELECT id FROM `YOUR_PROJECT.nayose`.records) THEN 'already in the run'
+       ELSE 'the same ID with different content' END AS reason
+FROM mapped_once
+WHERE id IS NULL OR `YOUR_PROJECT.nayose`.blank(id) OR id IN (SELECT id FROM `YOUR_PROJECT.nayose`.records) OR id IN (SELECT id FROM twice);
+SET v_condition_1 = (EXISTS(SELECT 1 FROM flagged));
+IF v_condition_1 THEN
+
+-- set_aside holds the rows set aside as the input gives them, rows identical in every column once. It reads input
+-- whole, so it reads it only if a row is set aside: BigQuery bills a scan of a table whole whatever a join keeps,
+-- and nothing for a table made WHERE FALSE.
+CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.set_aside AS
+SELECT given_row.*, flagged.reason
+FROM `YOUR_PROJECT.nayose`.input AS given_row JOIN flagged ON COALESCE(`YOUR_PROJECT.nayose`.read_value(given_row.`CONT_ID`, TRUE, v_nulls), CHR(31)) = flagged.id
+WHERE TRUE QUALIFY ROW_NUMBER() OVER (PARTITION BY `YOUR_PROJECT.nayose`.row_hash(given_row)) = 1;
+END IF;
+IF NOT v_condition_1 THEN
 
 CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.set_aside AS
-WITH flagged AS (  -- the hashes of the rows set aside: DuckDB reads input only if there is one, BigQuery scans it
-  SELECT row_hash,
-    CASE WHEN nayose_id IS NULL OR `YOUR_PROJECT.nayose`.blank(nayose_id) THEN 'no ID'
-         WHEN nayose_id IN (SELECT id FROM `YOUR_PROJECT.nayose`.records) THEN 'already in the run'
-         ELSE 'the same ID with different content' END AS reason
-  FROM input_rows
-  WHERE nayose_id IS NULL
-     OR `YOUR_PROJECT.nayose`.blank(nayose_id)
-     OR nayose_id IN (SELECT id FROM `YOUR_PROJECT.nayose`.records)
-     OR nayose_id IN (SELECT nayose_id FROM input_rows WHERE nayose_id IS NOT NULL
-                      GROUP BY nayose_id HAVING COUNT(*) > 1)
-)
-SELECT given_row.*, flagged.reason
-FROM `YOUR_PROJECT.nayose`.input AS given_row JOIN flagged ON `YOUR_PROJECT.nayose`.row_hash(given_row) = flagged.row_hash
-WHERE TRUE QUALIFY ROW_NUMBER() OVER (PARTITION BY flagged.row_hash) = 1;
+SELECT given_row.*, CAST(NULL AS STRING) AS reason FROM `YOUR_PROJECT.nayose`.input AS given_row WHERE FALSE;
+END IF;
 
 
 -- 2. Each field is standardized by its chain of steps, in order. A value that its chain leaves empty is missing.
@@ -1495,9 +1499,7 @@ WITH admitted AS (  -- Each record that isn't set aside is admitted once.
   FROM mapped AS m
   WHERE m.id IS NOT NULL
     AND NOT `YOUR_PROJECT.nayose`.blank(m.id)
-    AND m.id NOT IN (SELECT id FROM `YOUR_PROJECT.nayose`.records)
-    AND m.id NOT IN (SELECT nayose_id FROM input_rows WHERE nayose_id IS NOT NULL
-                     GROUP BY nayose_id HAVING COUNT(*) > 1)
+    AND m.id NOT IN (SELECT id FROM flagged)
 )
 SELECT
   id,
@@ -1625,8 +1627,8 @@ WHERE f.held
 CREATE OR REPLACE TEMP TABLE new_placeholders AS
 SELECT p.field, p.value, p.n FROM `YOUR_PROJECT.nayose`.placeholders AS p LEFT JOIN known AS k ON k.field = p.field AND k.value = p.value
 WHERE k.field IS NULL;
-SET v_condition_1 = (EXISTS(SELECT 1 FROM new_placeholders));
-IF v_condition_1 THEN
+SET v_condition_2 = (EXISTS(SELECT 1 FROM new_placeholders));
+IF v_condition_2 THEN
 
 -- 5. The records are written with the copies of their fields that the keys and comparisons read. Each copy is a chain
 --    of steps from a field, and is named field__steps, as person_name__kana_fold is. The batch's records are
@@ -1655,7 +1657,7 @@ WHERE person_name IN (SELECT value FROM new_placeholders WHERE field = 'person_n
    OR birth_date IN (SELECT value FROM new_placeholders WHERE field = 'birth_date')
    OR customer_id IN (SELECT value FROM new_placeholders WHERE field = 'customer_id');
 END IF;
-IF NOT v_condition_1 THEN
+IF NOT v_condition_2 THEN
 
 -- If the batch found no placeholder, redone is empty, with the same columns, and no record is made again.
 CREATE OR REPLACE TEMP TABLE redone AS
@@ -2305,15 +2307,15 @@ WHERE key IS NOT NULL AND rules.used;
 
 -- rule_keys holds every record's rule keys. The records made again leave it, and the changed records' keys join it.
 CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.nayose`.rule_keys CLUSTER BY key AS SELECT i, key, id FROM made_rule_keys WHERE FALSE;
-SET v_condition_2 = (EXISTS(SELECT 1 FROM changed WHERE redone));
-IF v_condition_2 THEN
+SET v_condition_3 = (EXISTS(SELECT 1 FROM changed WHERE redone));
+IF v_condition_3 THEN
 
 DELETE FROM `YOUR_PROJECT.nayose`.rule_keys WHERE id IN (SELECT id FROM changed WHERE redone);
 END IF;
 
 INSERT INTO `YOUR_PROJECT.nayose`.rule_keys SELECT i, key, id FROM made_rule_keys;
-SET v_condition_3 = (EXISTS(SELECT 1 FROM this_batch WHERE batch = 0));
-IF v_condition_3 THEN
+SET v_condition_4 = (EXISTS(SELECT 1 FROM this_batch WHERE batch = 0));
+IF v_condition_4 THEN
 
 -- rule_blocks holds every record of each rule key the batch holds. in_batch is TRUE for the batch's records, and n is
 -- the number of records that hold the key.
@@ -2322,7 +2324,7 @@ IF v_condition_3 THEN
 CREATE OR REPLACE TEMP TABLE rule_blocks AS
 SELECT i, key, id, TRUE AS in_batch, COUNT(*) OVER (PARTITION BY i, key) AS n FROM `YOUR_PROJECT.nayose`.rule_keys;
 END IF;
-IF NOT v_condition_3 THEN
+IF NOT v_condition_4 THEN
 
 CREATE OR REPLACE TEMP TABLE rule_blocks AS
 SELECT i, key, id, id IN (SELECT id FROM batch_records) AS in_batch, COUNT(*) OVER (PARTITION BY i, key) AS n
@@ -2387,7 +2389,7 @@ WHERE key IS NOT NULL AND generators.used;
 -- every_key holds every record's keys, which are the index a lookup reads by key. The records made again leave it,
 -- and the changed records' keys join it.
 CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.nayose`.every_key CLUSTER BY key AS SELECT g, key, id FROM made_keys WHERE FALSE;
-IF v_condition_2 THEN
+IF v_condition_3 THEN
 
 DELETE FROM `YOUR_PROJECT.nayose`.every_key WHERE id IN (SELECT id FROM changed WHERE redone);
 END IF;
@@ -2397,7 +2399,7 @@ INSERT INTO `YOUR_PROJECT.nayose`.every_key SELECT g, key, id FROM made_keys;
 -- block_size gives a block's whole size if records holds only part of it. A lookup makes the table first, with the
 -- blocks it read in part. In any other job, this statement makes it empty.
 CREATE TEMP TABLE IF NOT EXISTS block_size (g INT64, key STRING, n INT64);
-IF v_condition_3 THEN
+IF v_condition_4 THEN
 
 -- key_blocks gives each key its block's size n among all the run's records. It keeps only the blocks that touch the
 -- batch and hold two records or more, since only those can make a pair. A lookup also keeps its record's blocks of
@@ -2407,7 +2409,7 @@ CREATE OR REPLACE TEMP TABLE key_blocks AS
 SELECT g, key, id, TRUE AS in_batch, n FROM (SELECT g, key, id, COUNT(*) OVER (PARTITION BY g, key) AS n FROM `YOUR_PROJECT.nayose`.every_key)
 WHERE n > 1;
 END IF;
-IF NOT v_condition_3 THEN
+IF NOT v_condition_4 THEN
 
 CREATE OR REPLACE TEMP TABLE key_blocks AS
 -- touched holds every record of each block that a key of the batch names. held is the number of records the run
@@ -2595,7 +2597,7 @@ FROM weighed
 WHERE points >= v_keep_from OR rule IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.nayose`.scored AS SELECT * FROM batch_scored WHERE FALSE;
-IF v_condition_2 THEN
+IF v_condition_3 THEN
 
 -- The pairs a record made again had leave scored, as batch_scored holds them scored again. A pair that its keys or
 -- rules no longer find, or that now scores under v_keep_from, is not kept. On BigQuery this DELETE bills scored whole,
@@ -2777,14 +2779,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.nayose`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT 'fa96e9a631dbd824c439c7283c51b9b407b2790ed59f684ea5a607e64819d8b7' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.nayose`.method AS SELECT '8483a71d3e879bee532ee80912dfd9549becb17210dd0f49fc876ad5773d7eb1' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'fa96e9a631dbd824c439c7283c51b9b407b2790ed59f684ea5a607e64819d8b7', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '8483a71d3e879bee532ee80912dfd9549becb17210dd0f49fc876ad5773d7eb1', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -2881,7 +2883,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.nayose`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM 'fa96e9a631dbd824c439c7283c51b9b407b2790ed59f684ea5a607e64819d8b7', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.nayose`.method) IS DISTINCT FROM '8483a71d3e879bee532ee80912dfd9549becb17210dd0f49fc876ad5773d7eb1', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

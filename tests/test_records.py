@@ -165,6 +165,28 @@ def test_records_without_an_id_are_set_aside_and_the_rest_of_the_batch_kept(tmp_
     assert engine.rows("SELECT reason, COUNT(*) FROM set_aside GROUP BY reason") == [("no ID", 2)]
 
 
+def test_rows_of_an_id_are_compared_as_mapped_and_input_is_read_again_only_for_a_row_set_aside(tmp_path):
+    rows = pd.DataFrame({c: [""] * 4 for c in COLUMNS} | {"SOURCE_SYSTEM": ["x", "y", "x", "x"]})  # read by no field
+    rows["CONT_ID"] = ["a1", "a1", "a2", "a2"]
+    rows["FULL_NAME_KANA"] = ["ヤマダタロウ", "ヤマダタロウ", "サトウハナコ", "サトウハナエ"]
+    rows.to_parquet(tmp_path / "in.parquet", index=False)
+    engine = DuckDB()
+    nayose.records(engine, [tmp_path / "in.parquet"])
+    assert engine.rows("SELECT id FROM records") == [("a1",)]  # its rows differ in SOURCE_SYSTEM alone: one record
+    assert sorted(engine.rows("SELECT CONT_ID, FULL_NAME_KANA, reason FROM set_aside")) == [
+        ("a2", "サトウハナエ", "the same ID with different content"), ("a2", "サトウハナコ", "the same ID with different content")]
+    rows.iloc[:1].to_parquet(tmp_path / "in.parquet", index=False)
+    nayose.records(engine := DuckDB(), [tmp_path / "in.parquet"])
+    assert engine.rows("SELECT COUNT(*) FROM set_aside") == [(0,)] and "SOURCE_SYSTEM" in dict(engine.columns("set_aside"))
+
+
+def test_records_sql_reads_a_row_s_id_from_the_column_config_toml_names(monkeypatch):
+    values = nayose.config() | {"input": nayose.config()["input"] | {"id": "KEY"}}
+    monkeypatch.setattr(nayose, "config", lambda: values)
+    text = nayose.stage_text(nayose.SQL / "records.sql")
+    assert "read_value(given_row.`KEY`, TRUE, @nulls)" in text and "given_row.CONT_ID" not in text
+
+
 def test_a_space_nfkc_makes_is_stripped_from_every_name_copy(tmp_path):  # U+00A0, U+2000-200A: a space only once read
     row = {c: None for c in COLUMNS} | {"CONT_ID": "00001", "FULL_NAME_KANA": "ヤマダ タロウ", "NYS_CNV_O_NAME_KANA": "ヤマダ タロウ"}
     pd.DataFrame([row], columns=COLUMNS).astype("string").to_parquet(tmp_path / "in.parquet", index=False)

@@ -8,12 +8,13 @@
 -- and the deployed procedure wraps the statement in IF … END IF.
 --
 -- Reads:
---   input_rows and mapped, the batch as mapping.sql maps it;
+--   mapped, the batch as mapping.sql maps it, and input, the batch as given, only if a row is set aside;
 --   the run's records and placeholders, which are empty before the run's first batch.
 -- Values: config.toml's [records], and the regexes that nayose builds from its lists (legal_regex,
---   prefecture_regex). With @lookup, the batch holds the records asked about (nayose.lookup). They are prepared
---   as the run's own records are, but none of their values becomes a placeholder, and every table is written as a
---   temporary table.
+--   prefecture_regex); @nulls, as mapping.sql reads it. In set_aside, CONT_ID stands for config.toml's [input] id,
+--   which nayose writes in its place (stage_text). With @lookup, the batch holds the records asked about
+--   (nayose.lookup). They are prepared as the run's own records are, but none of their values becomes a placeholder,
+--   and every table is written as a temporary table.
 -- Writes:
 --   set_aside, the batch's rows that are set aside, each with its reason;
 --   placeholders, the run's placeholders and the new ones this batch brings;
@@ -40,29 +41,35 @@ CREATE TABLE IF NOT EXISTS placeholders (field STRING, value STRING, n INT64);
 CREATE OR REPLACE TEMP TABLE this_batch AS SELECT COALESCE(MAX(batch) + 1, 0) AS batch FROM records;
 
 
--- 1. This section sets aside the rows that can't be resolved. Rows identical in every column count once (mapping.sql's
---    input_rows). A row is set aside if it has no ID, if its ID is already in the run, or if another row gives
---    its ID with different content. An ID that is empty or whitespace alone, as Python counts whitespace, is no ID.
---    Since an ID already in the run is set aside, a batch given twice adds no record the second time. Every row of
---    an ID with different content is set aside, because the run can't tell which row is right.
---    The list of IDs held twice leaves out a missing ID, because a NULL in a NOT IN list fails the test for every row.
+-- 1. This section sets aside the rows that can't be resolved. A row is set aside if it has no ID, if its ID is already
+--    in the run, or if another row gives its ID with different fields. An ID that is empty or whitespace alone, as
+--    Python counts whitespace, is no ID. Rows are compared as mapped: two rows of an ID that differ only in columns
+--    the mapping doesn't read are one record. Since an ID already in the run is set aside, a batch given twice adds
+--    no record the second time. Every row of an ID with different fields is set aside, because the run can't tell
+--    which row is right.
+--    flagged holds each ID set aside, with its reason. A missing ID is CHR(31), which read_value removes from a value.
+CREATE OR REPLACE TEMP TABLE flagged AS
+WITH mapped_once AS (SELECT DISTINCT * FROM mapped),  -- each record once
+twice AS (SELECT id FROM mapped_once WHERE id IS NOT NULL GROUP BY id HAVING COUNT(*) > 1)
+SELECT DISTINCT COALESCE(id, CHR(31)) AS id,
+  CASE WHEN id IS NULL OR blank(id) THEN 'no ID'
+       WHEN id IN (SELECT id FROM records) THEN 'already in the run'
+       ELSE 'the same ID with different content' END AS reason
+FROM mapped_once
+WHERE id IS NULL OR blank(id) OR id IN (SELECT id FROM records) OR id IN (SELECT id FROM twice);
 
+-- set_aside holds the rows set aside as the input gives them, rows identical in every column once. It reads input
+-- whole, so it reads it only if a row is set aside: BigQuery bills a scan of a table whole whatever a join keeps,
+-- and nothing for a table made WHERE FALSE.
+-- when: EXISTS (SELECT 1 FROM flagged)
 CREATE OR REPLACE TABLE set_aside AS
-WITH flagged AS (  -- the hashes of the rows set aside: DuckDB reads input only if there is one, BigQuery scans it
-  SELECT row_hash,
-    CASE WHEN nayose_id IS NULL OR blank(nayose_id) THEN 'no ID'
-         WHEN nayose_id IN (SELECT id FROM records) THEN 'already in the run'
-         ELSE 'the same ID with different content' END AS reason
-  FROM input_rows
-  WHERE nayose_id IS NULL
-     OR blank(nayose_id)
-     OR nayose_id IN (SELECT id FROM records)
-     OR nayose_id IN (SELECT nayose_id FROM input_rows WHERE nayose_id IS NOT NULL
-                      GROUP BY nayose_id HAVING COUNT(*) > 1)
-)
 SELECT given_row.*, flagged.reason
-FROM input AS given_row JOIN flagged ON row_hash(given_row) = flagged.row_hash
-WHERE TRUE QUALIFY ROW_NUMBER() OVER (PARTITION BY flagged.row_hash) = 1;
+FROM input AS given_row JOIN flagged ON COALESCE(read_value(given_row.CONT_ID, TRUE, @nulls), CHR(31)) = flagged.id
+WHERE TRUE QUALIFY ROW_NUMBER() OVER (PARTITION BY row_hash(given_row)) = 1;
+
+-- when: NOT EXISTS (SELECT 1 FROM flagged)
+CREATE OR REPLACE TABLE set_aside AS
+SELECT given_row.*, CAST(NULL AS STRING) AS reason FROM input AS given_row WHERE FALSE;
 
 
 -- 2. Each field is standardized by its chain of steps, in order. A value that its chain leaves empty is missing.
@@ -82,9 +89,7 @@ WITH admitted AS (  -- Each record that isn't set aside is admitted once.
   FROM mapped AS m
   WHERE m.id IS NOT NULL
     AND NOT blank(m.id)
-    AND m.id NOT IN (SELECT id FROM records)
-    AND m.id NOT IN (SELECT nayose_id FROM input_rows WHERE nayose_id IS NOT NULL
-                     GROUP BY nayose_id HAVING COUNT(*) > 1)
+    AND m.id NOT IN (SELECT id FROM flagged)
 )
 SELECT
   id,

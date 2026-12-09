@@ -48,7 +48,7 @@ KATAKANA = "".join(chr(c + 0x60) for c in range(0x3041, 0x3097))  # the katakana
 KATAKANA_BLOCK = "".join(map(chr, range(0x30A0, 0x3100)))
 ONE_BYTE = "".join(map(chr, range(1, 0x61)))  # one byte for each character of the katakana block: 0x01–0x60
 NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")  # a column name config.toml may give
-MAPPED = ("input_rows", "mapped")  # the tables a mapping makes, for records.sql
+MAPPED = ("mapped",)  # the table a mapping makes, for records.sql
 TIMES: dict[str, float] = {}  # each statement's seconds, by '<file>: <table it makes>': an entry a statement of the
 # stage files, whatever the jobs; a build starts it again (report_slowest)
 # The temporary tables of a build's stage files that nothing reads past the statement of that file naming them last:
@@ -315,7 +315,8 @@ def values_of(name: str, refit: bool = True, lookup: bool = False, given: bool =
                     kana_fold_from=r["kana_fold_from"], kana_fold_to=r["kana_fold_to"], legal_regex=legal_regex(r),
                     prefecture_regex=f"^(?:{'|'.join(map(re.escape, r['prefectures']))})",
                     placeholder_min=int(r["placeholder_min"]),
-                    spread=int(r["spread"]), crowd=int(r["crowd"]), lookup=lookup)
+                    spread=int(r["spread"]), crowd=int(r["crowd"]), lookup=lookup,
+                    nulls=null_regex(c["input"]["nulls"]))
     if name == "fit":
         f = c["fit"]
         return dict(fit_records=int(f["fit_records"]), seed=str(f["seed"]), fit_u_max_pairs=float(f["fit_u_max_pairs"]),
@@ -710,10 +711,18 @@ def statements(text: str) -> list[str]:
     return out
 
 
+def stage_text(path: Path) -> str:
+    """Return the SQL of the file at `path`. In records.sql, given_row.CONT_ID names the input's ID column:
+    config.toml's [input] id is written in its place, as the mapping reads a record's ID from that column."""
+    text = path.read_text(encoding="utf-8")
+    if path.name != "records.sql":
+        return text
+    return re.sub(r"\bgiven_row\.CONT_ID\b", lambda _: f"given_row.`{config()['input']['id']}`", text)
+
+
 def statement_making(stage_name: str, table: str) -> str:
     """Return the statement of nayose/sql/<stage_name>.sql that makes `table`."""
-    stage_file = (SQL / f"{stage_name}.sql").read_text(encoding="utf-8")
-    return next(s for s in statements(stage_file) if table_made(s) == table)
+    return next(s for s in statements(stage_text(SQL / f"{stage_name}.sql")) if table_made(s) == table)
 
 
 def stage(engine: Engine, name: str, temp: set | None = None, until: str | None = None, **values: object) -> None:
@@ -732,7 +741,7 @@ def run_file(engine: Engine, path: Path, temp: set | None = None, until: str | N
     file stops after the statement that makes that table, whether or not it ran. On a DuckDB build, each of the file's
     SPENT tables is dropped after the statement that names it last.
     """
-    sqls = statements(path.read_text(encoding="utf-8"))
+    sqls = statements(stage_text(path))
     spent = SPENT[path.name] if path.name in SPENT and temp is None and engine.name == "duckdb" else ()
     last = {t: max(i for i, s in enumerate(sqls) if re.search(rf"\b{t}\b", NOT_CODE.sub("", s))) for t in spent}
     for i, sql in enumerate(sqls):
