@@ -1,7 +1,7 @@
 """Write data/console's deploy.sql, for the BigQuery console (docs/console.md), and the generated records of its
 optional test:
 
-    .venv/bin/python scripts/console_files.py                                   # data/console/, YOUR_PROJECT.nayose_poc
+    .venv/bin/python scripts/console_files.py                       # data/console/, YOUR_PROJECT.cif_dm_masked_data
     .venv/bin/python scripts/console_files.py OUT --dataset PROJECT.DATASET     # for your own names
 
 - deploy.sql: deploy/deploy.py --sql, with nayose/mapping.sql reading the table TABLE of the
@@ -84,9 +84,9 @@ def full_run(smoke: str) -> str:
         (" To take\n--    more records, raise the LIMIT.", ""),
         (" ORDER BY CONT_ID LIMIT 100000", ""),
         ("(config.toml's keep_from), best first: both", "(config.toml's keep_from): both"),
-        ("SELECT * FROM `YOUR_PROJECT.nayose_poc`.matched ORDER BY points DESC, id_l, id_r;",
+        ("SELECT * FROM `YOUR_PROJECT.cif_dm_masked_data`.matched ORDER BY points DESC, id_l, id_r;",
          "-- The pairs are too many to show here: open the table matched in the Explorer, its Preview tab (free).\n"
-         "SELECT COUNT(*) AS pairs, MAX(points) AS most_points FROM `YOUR_PROJECT.nayose_poc`.matched;"),
+         "SELECT COUNT(*) AS pairs, MAX(points) AS most_points FROM `YOUR_PROJECT.cif_dm_masked_data`.matched;"),
     ]
     for old, new in edits:
         assert smoke.count(old) == 1, f"smoke_run.sql changed: {old!r}"

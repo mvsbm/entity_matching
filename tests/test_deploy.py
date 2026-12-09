@@ -229,12 +229,13 @@ def test_the_smoke_run_makes_every_column_the_mapping_reads_and_checks_each_colu
     checked = {lit.this for lit in check.find_all(sqlglot.exp.Literal) if lit.is_string}
     read = {c.name for c in made.find_all(sqlglot.exp.Column)} - {"*", *nayose.config()["input"]["lists"]}
     assert read <= checked, f"statement 1 doesn't check {read - checked}"
-    assert set(re.findall(r"`(YOUR_PROJECT\.\w+)", text)) == {CONSOLE_DATASET, "YOUR_PROJECT.cif_dm_masked_data"}
+    assert set(re.findall(r"`(YOUR_PROJECT\.\w+)", text)) == {CONSOLE_DATASET} == {"YOUR_PROJECT.cif_dm_masked_data"}
     assert re.findall(r"\.match\((.*?)\)", text) == [str(float(nayose.config()["score"]["keep_from"]))]  # the floor
 
 
 def test_data_console_holds_what_scripts_console_files_writes(tmp_path):  # docs/console.md's first test, never stale
     import pyarrow.parquet as pq
+    from nayose.procedures import CONSOLE_DATASET
     spec = importlib.util.spec_from_file_location("console_files", DEPLOY.parent / "scripts" / "console_files.py")
     files = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(files)
@@ -244,7 +245,7 @@ def test_data_console_holds_what_scripts_console_files_writes(tmp_path):  # docs
         assert (tmp_path / name).read_bytes() == (kept / name).read_bytes(), \
             f"data/console/{name} is stale: python scripts/console_files.py --sql-only"
     full = (kept / "full_run.sql").read_text(encoding="utf-8")
-    assert "LIMIT" not in full and "match(-7.0)" in full and "SELECT * FROM `YOUR_PROJECT.nayose_poc`.matched" not in full
+    assert "LIMIT" not in full and "match(-7.0)" in full and f"SELECT * FROM `{CONSOLE_DATASET}`.matched" not in full
     lists = set(nayose.config()["input"]["lists"])
     for name in ("synthetic_first.parquet", "synthetic_batch.parquet"):  # what the mapping reads: text, or lists of text
         schema = pq.read_schema(kept / name)

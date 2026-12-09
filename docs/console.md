@@ -12,24 +12,23 @@ Every file here is written for:
 
 - `YOUR_PROJECT`: your project ID, the one name you replace. Open the file in a text editor, *Replace all*
   `YOUR_PROJECT` with your project ID, and save it.
-- `nayose_poc`: nayose's dataset, where it installs itself and keeps the run. Make it once if your project lacks it:
-  in the Explorer, on your project, ⋮ → *Create dataset*, Dataset ID `nayose_poc`, the location of
-  `cif_dm_masked_data` (BigQuery doesn't read across locations).
-- `cif_dm_masked_data`: the records, its external tables `ext_tbl_contact`, `ext_tbl_address`,
-  `ext_tbl_contactmethod`, `ext_tbl_phone` and `ext_tbl_identifier`. nayose reads them, never writes them.
+- `cif_dm_masked_data`: the one dataset. It holds the records, in the external tables `ext_tbl_contact`,
+  `ext_tbl_address`, `ext_tbl_contactmethod`, `ext_tbl_phone` and `ext_tbl_identifier` (CIF_DM's tables, each
+  named `ext_tbl_` and its own name, every column a STRING), and nayose installs itself and keeps its run there too.
+  nayose reads the `ext_tbl_` tables and never writes them: none of the tables it makes is named so.
 
-You need the roles *BigQuery User* on the project and *BigQuery Data Editor* on `nayose_poc`.
+You need the roles *BigQuery User* on the project and *BigQuery Data Editor* on `cif_dm_masked_data`.
 
 ## The smoke run: three files, in this order
 
-1. **[data/console/deploy.sql](../data/console/deploy.sql): install nayose.** It makes nayose's functions and its
-   three jobs in `nayose_poc`: `build` (the matching), `match` (the list to review) and `decide` (people's decisions
-   read back). It takes about a minute. Run it once, and again with each new version of the repository: a run built
-   by an older version is then built again.
+1. **[data/console/deploy.sql](../data/console/deploy.sql): install nayose.** It makes nayose's functions and its three
+   jobs in `cif_dm_masked_data`: `build` (the matching), `match` (the list to review) and `decide` (people's decisions
+   read back). It takes about a minute. Run it once, and again with each new version of the repository: a run built by
+   an older version is then built again.
 2. **`bigquery_model.sql`, from the PC's run folder (`runs\prod`): the PC's model.** Each build on the PC writes it
-   beside `report.txt`. It makes the table `given_model` in `nayose_poc`, the model the PC learned (rates and counts,
-   no record's value). The build on BigQuery then keeps that model and learns none. Run it again after each build on
-   the PC; to have BigQuery learn its own model instead, `DROP TABLE` it.
+   beside `report.txt`. It makes the table `given_model` in `cif_dm_masked_data`, the model the PC learned (rates and
+   counts, no record's value). The build on BigQuery then keeps that model and learns none. Run it again after each
+   build on the PC; to have BigQuery learn its own model instead, `DROP TABLE` it.
 3. **[data/console/smoke_run.sql](../data/console/smoke_run.sql): the run.** It
    1. checks that every column it reads is in the table it reads it from;
    2. makes `input_records`, the table nayose reads, from the first 100,000 `CONT_ID`s: one row a `CONT_ID`, the
@@ -41,7 +40,8 @@ You need the roles *BigQuery User* on the project and *BigQuery Data Editor* on 
       125,000, the PC's sample;
    5. lists every pair the run kept, from −7 points up (config.toml's `keep_from`), best first, both records side
       by side (their CIF IDs in `customer_id_l` and `customer_id_r`). They stay in the table `matched` of
-      `nayose_poc`. To list fewer, raise the number in `match(-7.0)`: it lists the pairs from that many points up.
+      `cif_dm_masked_data`. To list fewer, raise the number in `match(-7.0)`: it lists the pairs from that many
+      points up.
 
    Each statement's result is under *Results*: click *View results* on it. It bills about 1.5 GB for 100,000
    records, plus its read of the columns it names of the whole external tables.
@@ -49,11 +49,11 @@ You need the roles *BigQuery User* on the project and *BigQuery Data Editor* on 
 ## The full run: every record
 
 Once the smoke run went through, run **[data/console/full_run.sql](../data/console/full_run.sql)** the same way. It is
-`smoke_run.sql` for every `CONT_ID` (scripts/console_files.py writes it from that file), so it replaces the smoke
-run's tables. Its last statement counts the pairs `match(-7.0)` listed rather than showing them: on 1.27 million
-records the PC scored about 22 million, more than the console shows, and reading them all bills the table whole.
-Look at them in the Explorer: the table `matched` of `nayose_poc`, its *Preview* tab, which bills nothing. It bills
-about 10 GB for 1.27 million records, plus its read of the external tables; a first cap, as below, ten times that:
+`smoke_run.sql` for every `CONT_ID` (scripts/console_files.py writes it from that file), so it replaces the smoke run's
+tables. Its last statement counts the pairs `match(-7.0)` listed rather than showing them: on 1.27 million records the
+PC scored about 22 million, more than the console shows, and reading them all bills the table whole. Look at them in the
+Explorer: the table `matched` of `cif_dm_masked_data`, its *Preview* tab, which bills nothing. It bills about 10 GB for
+1.27 million records, plus its read of the external tables; a first cap, as below, ten times that:
 100 GB (`107374182400`).
 
 The PC and `deploy.sql` must be of the same version of the repository: after downloading a new one, build on the PC
@@ -76,27 +76,27 @@ again and run all three files.
 
 One person runs one job at a time: nothing here stops two, and two at once can lose people's decisions.
 
-- **Each record's entity:** `` SELECT * FROM `YOUR_PROJECT.nayose_poc`.gold; ``. `entity` is the record's entity, named
-  by its smallest ID; records with one `entity` are one customer.
+- **Each record's entity:** `` SELECT * FROM `YOUR_PROJECT.cif_dm_masked_data`.gold; ``. `entity` is the record's
+  entity, named by its smallest ID; records with one `entity` are one customer.
 - **Review.** In the sheet `smoke_run.sql` lists, people write `match` or `no_match` in the column `decision`, row by
   row, and a reason in `why` if they like. A row left empty is skipped. Keep the columns as they are: the next step
   reads the first four (`decision`, `why`, `id_l`, `id_r`) by their place.
-- **Give the decisions back.** Download the sheet as CSV (*File* → *Download* → *CSV*). On the dataset `nayose_poc`,
-  click ⋮ → *Create table*. Source: *Upload*, that CSV, format *CSV*. Table: `given`. Schema: click *Edit as text*
-  and paste `decision:STRING,why:STRING,id_l:STRING,id_r:STRING`. Under *Advanced options*: *Write preference*
-  *Overwrite table*, *Unknown values* ticked (the other columns are left out), and *Header rows to skip* `1`. Click
-  *Create table*. Then run:
+- **Give the decisions back.** Download the sheet as CSV (*File* → *Download* → *CSV*). On the dataset
+  `cif_dm_masked_data`, click ⋮ → *Create table*. Source: *Upload*, that CSV, format *CSV*. Table: `given`. Schema:
+  click *Edit as text* and paste `decision:STRING,why:STRING,id_l:STRING,id_r:STRING`. Under *Advanced options*: *Write
+  preference* *Overwrite table*, *Unknown values* ticked (the other columns are left out), and *Header rows to skip*
+  `1`. Click *Create table*. Then run:
 
   ```sql
-  CALL `YOUR_PROJECT.nayose_poc`.decide();
-  DROP TABLE `YOUR_PROJECT.nayose_poc`.given;
+  CALL `YOUR_PROJECT.cif_dm_masked_data`.decide();
+  DROP TABLE `YOUR_PROJECT.cif_dm_masked_data`.given;
   ```
 
   `gold` then holds the entities as people decided them. A wrong file is refused with what to fix, for example
   "given: a decision is match or no_match, not maybe; correct those rows, or leave them empty". IDs that lost their
   leading zeros (`151` for `0000000151`) mean the sheet read them as numbers: tell your technical contact.
 - **New records later.** Replace the contents of `input_records` with only the new records, then run
-  `` CALL `YOUR_PROJECT.nayose_poc`.build(FALSE); `` and `SELECT * FROM report_counts;`. `build(FALSE)` is the
+  `` CALL `YOUR_PROJECT.cif_dm_masked_data`.build(FALSE); `` and `SELECT * FROM report_counts;`. `build(FALSE)` is the
   update: it adds the batch to the run and scores it with the run's model.
 
 ## Capping what a job costs
@@ -125,7 +125,7 @@ open *More* → *Query settings* → *Advanced options*, and set *Maximum bytes 
   read as text: `CAST(x AS STRING)`. `python scripts/console_files.py OUT --dataset YOUR_PROJECT.YOUR_DATASET` writes
   `deploy.sql` for other names with the repository's mapping.
 - **A test with generated records**, no real record: [data/console](../data/console) also holds
-  `synthetic_first.parquet` and `synthetic_batch.parquet`. Install with `deploy.sql`. On `nayose_poc`, click ⋮ →
+  `synthetic_first.parquet` and `synthetic_batch.parquet`. Install with `deploy.sql`. On `cif_dm_masked_data`, click ⋮ →
   *Create table*, Source *Upload*, `synthetic_first.parquet`, format *Parquet*, Table `input_records`, and under
   *Advanced options* tick *Enable list inference*. Then run statements 3 to 6 of `smoke_run.sql` (from its
   `CALL ... build(TRUE)` down). For an update, upload `synthetic_batch.parquet` the same way with *Write preference*
