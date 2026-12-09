@@ -14,7 +14,9 @@ A run is a folder: run.duckdb (its tables), report.txt and matched/. A job that 
 on a copy of run.duckdb, and puts the copy in place whole when it is done. So a run is never half written, and readers
 never wait: a match works on a copy of its own, and a lookup reads the run itself, read-only (on Windows, a copy).
 
-Each job prints one JSON object on stdout, and each stage, as it ends, one JSON line on stderr. Exit codes: 0; 2 for a
+Each job prints one JSON object on stdout, and each stage, as it ends, one JSON line on stderr. In a terminal, a build
+and an update also keep a progress line on stderr: how much is done, the time so far and the time left, and the
+statement running (Progress). Exit codes: 0; 2 for a
 mistake people fix, where the JSON says what is wrong and the fix; 75 when another job is writing the run, to try
 again later. The method is nayose/sql/, its values nayose/config.toml, and the input's columns mapping.sql.
 """
@@ -27,6 +29,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -50,6 +53,132 @@ class NothingNew(Exception):
 
     def __init__(self, result: dict) -> None:
         self.result = result
+
+
+# The progress line's first guess at each statement's weight, before a job has run in its folder: its seconds in a
+# build of the 1.27M-record prod-shaped file, and the report's (any other statement OTHER: the rest of the 180 took
+# 0.7 s together). The job's own seconds, kept in the folder's timings.json, replace them the next time.
+PROFILE = {
+    "report": 7.19, "score.sql: batch_scored": 3.17, "records.sql: records #2": 2.15, "records.sql: standardized": 1.77,
+    "score.sql: made_keys": 1.74, "score.sql: every_key #2": 1.59, "fit.sql: u_one_edit": 1.43,
+    "score.sql: cands": 1.36, "score.sql: listed": 1.29, "fit.sql: u_patterns": 1.21, "mapping.sql: mapped": 1.12,
+    "score.sql: key_blocks": 1.11,
+    "score.sql: batch_pairs": 0.72, "records.sql: sided": 0.43, "score.sql: gated": 0.37, "fit.sql: u_counted": 0.36,
+    "fit.sql: learned": 0.34, "records.sql: placeholders #2": 0.3, "score.sql: rule_keys #2": 0.24,
+    "score.sql: scored #2": 0.2, "score.sql: gate_pairs": 0.2, "score.sql: made_rule_keys": 0.19,
+    "fit.sql: fit_sample": 0.18, "decide.sql: gold": 0.15, "records.sql: flagged": 0.13, "score.sql: key_plan": 0.13,
+    "fit.sql: u_drawn": 0.12}
+OTHER = 0.005
+DRAWING = threading.Lock()  # the progress line and the lines written above it take turns on stderr
+
+
+def estimate(weights: dict, done: set, running: str | None, running_for: float, elapsed: float,
+             percent: float) -> tuple[float, float | None, bool]:
+    """Return the share of a job done; its seconds left, None while too little is done to know its pace; and whether
+    the running statement is past its own estimate by 3 s or more, DuckDB saying nothing of it (its seconds left then
+    0).
+    `weights` holds each statement's expected seconds by its key (OTHER if it lacks one), `done` the keys of those
+    done, and `running` the one running for `running_for` seconds of the job's `elapsed`, `percent` of it done as
+    DuckDB says (-1: it can't). The pace is the time the done ones took, the job's own work between statements in it,
+    over their weight: on a machine twice as slow as the weights', the time left doubles.
+    """
+    weight = lambda key: weights.get(key, OTHER)  # noqa: E731
+    total = sum(weights.values()) + sum(OTHER for key in done if key not in weights)
+    behind = sum(weight(key) for key in done)
+    now = weight(running) if running else 0.0
+    pace = (elapsed - running_for) / behind if behind >= 0.02 * total else None
+    share = percent / 100 if percent > 0 else min(running_for / (pace * now), 0.95) if pace and now else 0.0
+    now_left = running_for * (1 - share) / share if percent >= 5 else max(pace * now - running_for, 0.0) if pace else 0
+    left = pace * max(total - behind - now, 0.0) + now_left if pace else None
+    over = bool(pace and now and percent < 5 and running_for > pace * now + 3)
+    return min((behind + now * share) / total, 1.0), left, over
+
+
+def clock(seconds: float) -> str:
+    """Return `seconds` as h:mm:ss, or m:ss under an hour."""
+    m, s = divmod(int(seconds), 60)
+    return f"{m // 60}:{m % 60:02d}:{s:02d}" if m >= 60 else f"{m}:{s:02d}"
+
+
+def say(line: str) -> None:
+    """Write a line on stderr, over the progress line if one is drawn: the next draw puts it back below."""
+    with DRAWING:
+        if sys.stderr.isatty():
+            sys.stderr.write("\r" + " " * (shutil.get_terminal_size().columns - 1) + "\r")
+        print(line, file=sys.stderr, flush=True)
+
+
+class Progress:
+    """A build's or an update's progress line on stderr, if stderr is a terminal, drawn again twice a second: how much
+    is done, the time so far and the time left (estimate), and the statement running and its time. A statement, keyed
+    by its label and, from its second time in the job on, how many times the label ran (CREATE TABLE IF NOT EXISTS
+    records, then INSERT INTO records), weighs the seconds it took the last time the job ran in the folder
+    (timings.json), else PROFILE's; DuckDB says how far a running one is, where it can. The report is one statement:
+    the statements it runs aren't told. A job that ends writes its statements' seconds to timings.json, for the
+    next."""
+
+    def __init__(self, out: Path, job: str, engine: DuckDB) -> None:
+        self.path, self.job, self.engine = out / "timings.json", job, engine
+        try:
+            self.kept = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.kept = {}
+        self.kept = self.kept if isinstance(self.kept, dict) else {}  # damaged: the next job writes it anew
+        first = {k: v for k, v in PROFILE.items() if job == "build" or not k.startswith("fit.sql")}  # an update: no fit
+        self.weights = self.kept.get(job) or first
+        self.done, self.times, self.running, self.began = {}, {}, None, time.perf_counter()
+        self.lock, self.stop, self.shown = threading.Lock(), threading.Event(), sys.stderr.isatty()
+
+    def __enter__(self) -> "Progress":
+        nayose.ON_STATEMENT = self.told
+        if self.shown:  # DuckDB then counts a statement's progress, and doesn't draw its own bar
+            self.engine.con.execute("SET enable_progress_bar = true; SET enable_progress_bar_print = false")
+            threading.Thread(target=self.draw, daemon=True).start()
+        return self
+
+    def __exit__(self, kind, *_) -> None:
+        nayose.ON_STATEMENT = None
+        self.stop.set()
+        with DRAWING:
+            if self.shown:
+                sys.stderr.write("\r" + " " * (shutil.get_terminal_size().columns - 1) + "\r")
+        if kind is None:
+            self.kept[self.job] = {label: round(seconds, 3) for label, seconds in self.done.items()}
+            self.path.write_text(json.dumps(self.kept, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    def told(self, label: str, seconds: float | None = None) -> None:
+        """Take a statement's start (no `seconds`) or its end (nayose.ON_STATEMENT, report)."""
+        with self.lock:
+            if self.running and self.running[0] == "report" and label != "report":
+                return  # one of the report's own
+            if seconds is None:
+                n = self.times[label] = self.times.get(label, 0) + 1
+                self.running = (label if n == 1 else f"{label} #{n}", time.perf_counter())
+            elif self.running:
+                self.done[self.running[0]], self.running = seconds, None
+
+    def draw(self) -> None:
+        """Draw the line twice a second, until the job ends."""
+        while not self.stop.wait(0.5):
+            with self.lock:
+                done, (key, since) = set(self.done), self.running or (None, 0.0)
+            percent = -1.0
+            if key and key != "report":  # the report is many statements: DuckDB's share is one's
+                with contextlib.suppress(Exception):  # the statement may end as it is asked
+                    percent = self.engine.con.query_progress()
+            now = time.perf_counter()
+            running_for, elapsed = now - since if key else 0.0, now - self.began
+            share, left, over = estimate(self.weights, done, key, running_for, elapsed, percent)
+            tail = ("working out the time left" if left is None
+                    else f"this step is past its estimate, then about {clock(left)}" if over and left >= 1
+                    else "this step is past its estimate" if over else f"about {clock(left)} left")
+            text = (f"[{'#' * round(share * 20):-<20}] {share:4.0%}  {clock(elapsed)} so far | {tail}"
+                    + (f" | now: {key} ({clock(running_for)})" if key else ""))  # ASCII: any console's code page
+            width = shutil.get_terminal_size().columns - 1
+            with DRAWING:
+                if not self.stop.is_set():
+                    sys.stderr.write("\r" + text[:width].ljust(width))
+                    sys.stderr.flush()
 
 
 def files(given: str) -> list[Path]:
@@ -138,7 +267,7 @@ def timed(steps: dict, name: str, do, *args) -> None:
     t = time.perf_counter()
     do(*args)
     steps[name] = round(time.perf_counter() - t, 2)
-    print(json.dumps(dict(severity="INFO", stage=name, seconds=steps[name])), file=sys.stderr, flush=True)
+    say(json.dumps(dict(severity="INFO", stage=name, seconds=steps[name])))
 
 
 def build(a: argparse.Namespace) -> dict:
@@ -148,7 +277,7 @@ def build(a: argparse.Namespace) -> dict:
         raise InputError(f"{out} already holds a run",
                          fix="choose another folder, or replace the run: "
                              f"python -m nayose build {a.given} --out {out} --overwrite")
-    with writing(out, make=True, compute=limits(a)) as engine:
+    with writing(out, make=True, compute=limits(a)) as engine, Progress(out, "build", engine):
         if (out / RUN).is_file() and (decisions_file := saved_decisions(out)):  # they stay with the run replacing it
             engine.con.execute(f"CREATE TABLE decisions AS SELECT * FROM read_parquet('{decisions_file}')")
             Path(decisions_file).unlink()
@@ -181,7 +310,7 @@ def saved_decisions(out: Path) -> str | None:
 def update(a: argparse.Namespace) -> dict:
     """Run the update job: add a batch to the run. A batch with no new record raises NothingNew, or InputError."""
     out, given, steps = a.out, files(a.given), {}
-    with writing(out, compute=limits(a)) as engine:
+    with writing(out, compute=limits(a)) as engine, Progress(out, "update", engine):
         nayose.unchanged(engine, nayose.build_again("update", out))
         before = engine.value("SELECT COUNT(*) FROM records")
         timed(steps, "records", nayose.records, engine, given)
@@ -273,8 +402,11 @@ def typed(item: str) -> tuple[str, str]:
 
 
 def report(engine: DuckDB, out: Path, steps: dict, job: str) -> None:
-    """Write report.txt beside the run: what it holds and how it was made."""
+    """Write report.txt beside the run: what it holds and how it was made. A progress line counts it a statement."""
+    tell, started = nayose.ON_STATEMENT or (lambda *_: None), time.perf_counter()
+    tell("report")
     (out / "report.txt").write_text(nayose.report(engine, steps, job), encoding="utf-8")
+    tell("report", time.perf_counter() - started)
 
 
 def parser() -> argparse.ArgumentParser:

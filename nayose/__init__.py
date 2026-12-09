@@ -51,6 +51,7 @@ NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")  # a column name config.toml may 
 MAPPED = ("mapped",)  # the table a mapping makes, for records.sql
 TIMES: dict[str, float] = {}  # each statement's seconds, by '<file>: <table it makes>': an entry a statement of the
 # stage files, whatever the jobs; a build starts it again (report_slowest)
+ON_STATEMENT = None  # the CLI's progress line, if any (__main__.Progress): told a statement's label, then its seconds
 # The temporary tables of a build's stage files that nothing reads past the statement of that file naming them last:
 # run_file drops each there, as DuckDB holds it in memory, or spills it to disk, until the job ends. The tables of 1M
 # rows or more at 1.27M records (made_keys: 34.5M). A lookup's are kept: it reads made_keys (score_in_scratch).
@@ -765,10 +766,15 @@ def run_statement(engine: Engine, sql: str, values: dict, temp: set | None, file
     runnable = sql if temp is None else for_lookup(sql, temp)
     if runnable is None:  # a table the lookup holds already: for_lookup skips it
         return
+    label = f"{file}: {table_made(sql) or '(no table)'}"
+    if ON_STATEMENT:
+        ON_STATEMENT(label)
     started = time.perf_counter()
     engine.run(runnable, {k: values[k] for k in parameters})
-    label = f"{file}: {table_made(sql) or '(no table)'}"
-    TIMES[label] = TIMES.get(label, 0.0) + time.perf_counter() - started
+    seconds = time.perf_counter() - started
+    TIMES[label] = TIMES.get(label, 0.0) + seconds
+    if ON_STATEMENT:
+        ON_STATEMENT(label, seconds)
 
 
 def table_made(sql: str) -> str | None:
