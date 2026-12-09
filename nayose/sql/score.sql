@@ -81,8 +81,14 @@ CREATE OR REPLACE TEMP TABLE batch_records AS SELECT id FROM records WHERE batch
 --   F5_COMPANY~_PHONE_POSTAL       phone, postal_code                        near_company
 --   F6_COMPANY~_ADDRCD_PHONE       address_code, phone                       near_company
 --   X6_GIVEN_ADDRCD_PHONE          given_name, address_code, phone           none
+-- planned_keys holds the generators the build's key plan kept (key_plan, section 4), the only ones whose keys the
+-- index holds: every later job makes and lists only theirs. A build plans with every generator config.toml names, so
+-- until its plan the table holds every position a mask has.
+-- when: NOT @lookup AND EXISTS (SELECT 1 FROM this_batch WHERE batch = 0)
+CREATE OR REPLACE TABLE planned_keys AS SELECT g FROM UNNEST(GENERATE_ARRAY(0, 63)) AS g;
+
 CREATE OR REPLACE TEMP TABLE generators AS
-SELECT g, name, name IN UNNEST(@generators) AS used FROM UNNEST([
+SELECT g, name, name IN UNNEST(@generators) AND g IN (SELECT g FROM planned_keys) AS used FROM UNNEST([
   'customer_id', 'phone_prefecture', 'phone_postal_area', 'phone_name_initial', 'person_name', 'company_name', 'company_name_deletions',
   'person_name_deletions_postal_area', 'given_name_postal', 'address_phone', 'address_code_phone', 'address_name_initial',
   'address_code_name_initial', 'given_name_address_code', 'customer_id_deletions', 'birth_date', 'given_name_phone',
@@ -263,13 +269,15 @@ SELECT generators.g, key, id FROM (
 ) JOIN generators USING (name)
 WHERE key IS NOT NULL AND generators.used;
 
--- every_key holds every record's keys, which are the index a lookup reads by key. The records made again leave it,
--- and the changed records' keys join it.
+-- every_key holds every record's keys of the generators planned, which are the index a lookup reads by key. The
+-- records made again leave it, and the changed records' keys join it: here in an update, and in the build once its
+-- plan has said which generators the index holds (section 4).
 CREATE TABLE IF NOT EXISTS every_key CLUSTER BY key AS SELECT g, key, id FROM made_keys WHERE FALSE;
 
 -- when: EXISTS (SELECT 1 FROM changed WHERE redone)
 DELETE FROM every_key WHERE id IN (SELECT id FROM changed WHERE redone);
 
+-- when: @lookup OR NOT EXISTS (SELECT 1 FROM this_batch WHERE batch = 0)
 INSERT INTO every_key SELECT g, key, id FROM made_keys;
 
 -- block_size gives a block's whole size if records holds only part of it. A lookup makes the table first, with the
@@ -278,13 +286,7 @@ CREATE TEMP TABLE IF NOT EXISTS block_size (g INT64, key STRING, n INT64);
 
 -- key_blocks gives each key its block's size n among all the run's records. It keeps only the blocks that touch the
 -- batch and hold two records or more, since only those can make a pair. A lookup also keeps its record's blocks of
--- one, so that lookup.sql can report every key.
--- In the run's first batch every record is the batch's, so every block is.
--- when: NOT @lookup AND EXISTS (SELECT 1 FROM this_batch WHERE batch = 0)
-CREATE OR REPLACE TEMP TABLE key_blocks AS
-SELECT g, key, id, TRUE AS in_batch, n FROM (SELECT g, key, id, COUNT(*) OVER (PARTITION BY g, key) AS n FROM every_key)
-WHERE n > 1;
-
+-- one, so that lookup.sql can report every key. The build makes it once its plan is made (section 4).
 -- when: @lookup OR NOT EXISTS (SELECT 1 FROM this_batch WHERE batch = 0)
 CREATE OR REPLACE TEMP TABLE key_blocks AS
 -- touched holds every record of each block that a key of the batch names. held is the number of records the run
@@ -300,10 +302,6 @@ WHERE (t.held > 1 OR @lookup)  -- records holds two of the block's records or mo
   -- and the block at its whole size (block_size) holds two records or more, or the record is the batch's. So a lookup
   -- keeps a block of one only for the record it looks up.
   AND (COALESCE(u.n, t.held) > 1 OR t.id IN (SELECT id FROM batch_records));
-
--- big_blocks holds key_blocks' rows of the blocks of @oversized records or more, which only the gate (section 5) and
--- the candidates read. They read them here, since BigQuery bills a scan of key_blocks whole whatever its WHERE keeps.
-CREATE OR REPLACE TEMP TABLE big_blocks AS SELECT * FROM key_blocks WHERE n >= @oversized;
 
 
 -- 3. The model's bits, as a score reads them. level_bits holds the prior and, for each comparison, an array of
@@ -435,21 +433,32 @@ CREATE OR REPLACE TEMP FUNCTION could_reach(bound ANY TYPE, floor ANY TYPE) AS (
 --    A comparison whose agreeing levels weigh nothing (m = u) lends no key its atoms: on a file whose IDs are one a
 --    record, handed out in sequence, a deletion key on the ID lists neighbours by chance.
 --    A generator's cost is the pairs its blocks hold with the batch's records. listing holds the generators kept. The
---    others list nothing in this job, though their keys stay in the index: a cheaper key lists every pair they would
---    have listed and could score at the floor. As a run grows, its prior falls, fewer patterns reach the floor, and a
---    crowded field's own generator (a birth date's, a reading's) leaves its pairs to the keys pairing it with another
---    field. A lookup lists with every generator, as the keys of its record are what it reports.
+--    others list nothing in this job: a cheaper key lists every pair they would have listed and could score at the
+--    floor. As a run grows, its prior falls, fewer patterns reach the floor, and a crowded field's own generator (a
+--    birth date's, a reading's) leaves its pairs to the keys pairing it with another field. A lookup lists with every
+--    generator planned, as the keys of its record are what it reports.
 --    shortcut: a pattern that no key surely lists keeps its cheapest key that likely does (a name of a high
 --    Jaro–Winkler is most often one deletion away), and a pair of it that doesn't share that key is lost, as it is
 --    with every key listing; report.txt's COVERAGE names those patterns.
+--    The build plans once, with every generator config.toml names, and the index holds only the keys of those it
+--    keeps (planned_keys). A later job plans again among those, as its run is bigger and may need fewer.
+-- key_costs gives each generator its cost. In the build every record is the batch's, so it is counted from the keys
+-- made, before the index holds them: a block of n records holds n·(n - 1) pairs with the batch, counted from both
+-- ends as key_blocks' rows count them.
+-- when: NOT @lookup AND EXISTS (SELECT 1 FROM this_batch WHERE batch = 0)
+CREATE OR REPLACE TEMP TABLE key_costs AS
+SELECT g, SUM(n * (n - 1)) AS cost FROM (SELECT g, key, COUNT(*) AS n FROM made_keys GROUP BY g, key) GROUP BY g;
+
+-- when: NOT @lookup AND NOT EXISTS (SELECT 1 FROM this_batch WHERE batch = 0)
+CREATE OR REPLACE TEMP TABLE key_costs AS SELECT g, SUM(n - 1) AS cost FROM key_blocks WHERE in_batch GROUP BY g;
+
 -- when: NOT @lookup
 CREATE OR REPLACE TEMP TABLE key_plan AS
-WITH costs AS (SELECT g, SUM(n - 1) AS cost FROM key_blocks WHERE in_batch GROUP BY g)
 SELECT plan_keys(TO_JSON_STRING(STRUCT(
   (SELECT ARRAY_AGG(STRUCT(comparison, gamma, label, bits)) FROM model) AS model,
   (SELECT prior_bits FROM level_bits) AS prior_bits, @keep_from AS floor,
   (SELECT ARRAY_AGG(STRUCT(gen.g AS g, gen.name AS name, COALESCE(costs.cost, 0) AS cost)) FROM generators AS gen
-   LEFT JOIN costs USING (g) WHERE gen.used) AS generators,
+   LEFT JOIN key_costs AS costs USING (g) WHERE gen.used) AS generators,
   (SELECT ARRAY_AGG(t) FROM key_atoms AS t) AS keys, (SELECT ARRAY_AGG(t) FROM level_atoms AS t) AS levels
 ))) AS plan;
 
@@ -459,6 +468,23 @@ SELECT TO_JSON_STRING(STRUCT(ARRAY_AGG(STRUCT(g, name)) AS kept)) AS plan FROM g
 
 CREATE OR REPLACE TEMP TABLE listing AS
 SELECT CAST(JSON_VALUE(k, '$.g') AS INT64) AS g FROM key_plan, UNNEST(JSON_QUERY_ARRAY(plan, '$.kept')) AS k;
+
+-- The build's plan is the run's: its generators are the only ones whose keys the index holds.
+-- when: NOT @lookup AND EXISTS (SELECT 1 FROM this_batch WHERE batch = 0)
+CREATE OR REPLACE TABLE planned_keys AS SELECT g FROM listing;
+
+-- when: NOT @lookup AND EXISTS (SELECT 1 FROM this_batch WHERE batch = 0)
+INSERT INTO every_key SELECT g, key, id FROM made_keys WHERE g IN (SELECT g FROM listing);
+
+-- In the run's first batch every record is the batch's, so every block is.
+-- when: NOT @lookup AND EXISTS (SELECT 1 FROM this_batch WHERE batch = 0)
+CREATE OR REPLACE TEMP TABLE key_blocks AS
+SELECT g, key, id, TRUE AS in_batch, n FROM (SELECT g, key, id, COUNT(*) OVER (PARTITION BY g, key) AS n FROM every_key)
+WHERE n > 1;
+
+-- big_blocks holds key_blocks' rows of the blocks of @oversized records or more, which only the gate (section 5) and
+-- the candidates read. They read them here, since BigQuery bills a scan of key_blocks whole whatever its WHERE keeps.
+CREATE OR REPLACE TEMP TABLE big_blocks AS SELECT * FROM key_blocks WHERE n >= @oversized;
 
 -- twins gives each oversized block of a generator listing its head: the block that gates and lists its pairs. Blocks
 -- of two generators that hold the same records are twins, as a name's and its reading's are where every name is

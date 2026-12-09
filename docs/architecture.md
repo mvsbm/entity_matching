@@ -228,7 +228,7 @@ all of the run's.
 7. The scores: each kept pair gets its level of each comparison and its points (`points_of`). `scored` keeps every
    pair from `keep_from` points up, and every rule pair.
 
-The key index is kept: a job makes the keys of its batch's records and of the records made again, and those join the index once the records made again have left it. Reading the index for the blocks the batch's keys name is the `O(N·L)` term, a scan. Nothing merges here.
+The key index is kept: a job makes the keys of its batch's records and of the records made again, and those join the index once the records made again have left it. It holds only the keys of the generators the build's plan kept (`planned_keys`): the build costs every generator from the keys it made, plans, and indexes the kept ones' keys alone; an update and a lookup make only theirs, and an update plans again among them, as its bigger run may need fewer. Reading the index for the blocks the batch's keys name is the `O(N·L)` term, a scan. Nothing merges here.
 
 **decide.sql · `O(D + N)`**, then **report.sql · `O(N·F + C)`**: the entities ([6](#6--decisions)), then the run's
 numbers for `report.txt` (temporary `report_*` tables, which the job prints from before it ends), with no record's value in them.
