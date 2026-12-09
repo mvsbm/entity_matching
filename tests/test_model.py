@@ -57,7 +57,7 @@ def test_the_planned_keys_score_every_pair_at_the_floor_that_every_key_scores(tm
     monkeypatch.setattr(em, "plan", lambda given: json.dumps(dict(kept=json.loads(given)["generators"])))
     every = DuckDB()
     nayose.build(every, [tmp_path / "in.parquet"])
-    assert left_out and json.loads(every.value("SELECT plan FROM key_plan"))["kept"][-1]["name"] == "birth_address"
+    assert left_out and len(json.loads(every.value("SELECT plan FROM key_plan"))["kept"]) == len(c["score"]["generators"])
     assert planned.rows(at_floor) == every.rows(at_floor)
     with pytest.raises(ValueError, match="key_atoms says nothing of x"):  # a generator no atom describes would list nothing
         plan(json.dumps(dict(model=[], prior_bits=0, floor=0, generators=[dict(g=0, name="x", cost=0)], keys=[], levels=[])))

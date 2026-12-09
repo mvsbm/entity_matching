@@ -137,7 +137,7 @@ def test_a_build_s_report_shows_what_helps_make_keys_and_the_matches_they_miss_a
     sections = reporting.report_keys(engine, c)
     text = "\n".join(line for section in sections for line in section)
     heads = [section[0].split("  (")[0] for section in sections]
-    assert heads == ["FILLED TOGETHER", "SHAPES", "KEYS", "MISSED", "DIFFERENCES", "CONFUSED"]
+    assert heads == ["FILLED TOGETHER", "SHAPES", "KEYS", "TRIAL KEYS", "MISSED", "DIFFERENCES", "CONFUSED"]
     matches = engine.value("SELECT COUNT(*) FROM scored WHERE rule IS NOT NULL OR (points >= 6 AND named)")
     assert f"  matches ({min(matches, reporting.READ):,} pairs)" in text and "can go together, losing no match: " in text
     values = {str(v) for v in population.df.stack().unique() if len(str(v)) > 3}
@@ -148,6 +148,10 @@ def test_a_build_s_report_shows_what_helps_make_keys_and_the_matches_they_miss_a
     found, lost, keyed = engine.rows("SELECT (SELECT COUNT(*) FROM probe), COUNT(*), COUNT(CASE WHEN keyed THEN 1 END) "
                                      "FROM missed_pairs")[0]
     assert found == lost > keyed > 0 and f"the run listed 0; a key holds {keyed:,}" in text
+    text = "\n".join(reporting.report_trials(engine, c, 10_000, 6.0))  # a generator config.toml leaves out is tried
+    trials = list(reporting.TRIALS)
+    new = engine.value("SELECT COUNT(DISTINCT (l, r)) FROM trial_pairs WHERE points >= 6 AND named AND NOT kept")
+    assert trials and all(f"\n  {name} " in text for name in trials) and new > 0
     assert reporting.difference("サトウ", "サトオ", "サトウ", "サトオ") == ("1 replaced, end", ("ウ", "オ"))
     assert reporting.difference("ガク", "カク", "カク", "カク")[0] == "same once folded" and reporting.shape("03-1234 ｱ") == "D2-D4_ｋ"
 
