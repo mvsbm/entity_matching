@@ -63,7 +63,7 @@ procedures of the run's dataset, and Jenkins calls them ([operations](docs/opera
 
 ```bash
 .venv/bin/python -m nayose build records/ --out runs/prod --compute temp_directory=runs/spill
-.venv/bin/python -m nayose match --out runs/prod --threshold 0 --sample 400   # pairs from every band, for people
+.venv/bin/python -m nayose match --out runs/prod --threshold -7 --sample N    # N pairs from every band, for people
 .venv/bin/python -m nayose decide decided.parquet --out runs/prod             # their decisions: report.txt's REVIEWED
 ```
 

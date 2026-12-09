@@ -3,8 +3,8 @@
 
     python -m nayose build records.parquet --out runs/main          a run's first batch: records, model, scores
     python -m nayose update batch.parquet --out runs/main           a batch added to the run
-    python -m nayose match --out runs/main --threshold 8            the pairs at 8 points or more, as a table for people
-    python -m nayose match --out runs/main --threshold 0 --sample 400   400 of them spread over the bands of points
+    python -m nayose match --out runs/main --threshold -7           the pairs at keep_from (-7) or more, for people
+    python -m nayose match --out runs/main --threshold -7 --sample N    N of them, spread over the bands of points
     python -m nayose decide decided.parquet --out runs/main         people's decisions applied (a match table filled in)
     python -m nayose lookup --out runs/main --record 1234           a stored record looked up, as if it were new
     python -m nayose lookup --out runs/main FULL_NAME_KANA=ヤマダタロウ PHONE_NUM_4=1234

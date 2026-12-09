@@ -409,12 +409,15 @@ def sensible_m(model: dict, filled: set[tuple[str, str]]) -> list[list]:
       exact level's m was filled as its u), a fuzzy agreement only means neighbouring values, such as IDs handed out
       in sequence: no evidence, so m = u and the level weighs 0 bits.
     - Partial agreement is never more evidence against a match than none: a level weighs at least its else level.
+    - A closer agreement is never less evidence than a looser one: a level weighs at least each level the comparison
+      reads after it (a same address at least a same postal code), so more points never mean a match less likely.
     """
     out = []
     for name in comparisons(model["levels"]):
         its_levels = [lv for lv in model["levels"] if lv["comparison"] == name]
         out += fuzzy_without_exact(name, its_levels, filled)
         out += at_least_else(name, its_levels)
+        out += at_least_looser(name, its_levels)
     return out
 
 
@@ -444,6 +447,19 @@ def at_least_else(name: str, its_levels: list[dict]) -> list[list]:
             was = round(math.log2(lv["m"] / lv["u"]), 2)
             out.append([name, lv["label"], "less than no agreement: the else level's weight", was])
             lv["m"] = lv["u"] * floor
+    return out
+
+
+def at_least_looser(name: str, its_levels: list[dict]) -> list[list]:
+    """Raise each level of a comparison that weighs less than a level read after it (a lower gamma, not else) to that
+    weight; return what changed."""
+    out, floor = [], 0.0
+    for lv in sorted((lv for lv in its_levels if lv["agreement"] != ELSE), key=lambda lv: lv["gamma"]):
+        if floor and lv["m"] / lv["u"] < floor:
+            was = round(math.log2(lv["m"] / lv["u"]), 2)
+            out.append([name, lv["label"], "less than a looser agreement: that level's weight", was])
+            lv["m"] = lv["u"] * floor
+        floor = max(floor, lv["m"] / lv["u"])
     return out
 
 

@@ -117,23 +117,32 @@ FROM admitted;
 
 
 -- 3. A name counts once, even if it is in two fields. If a person field and the company field hold the same name
---    once kana_fold is applied, as they do when one column is mapped to both, the name is one piece of evidence. It is
---    kept in the company field if it holds a written legal form (@legal_regex), and in the person fields otherwise.
---    sided holds each record once, with each name in its one field.
+--    as the company comparison reads it, without a legal form (@legal_regex) once kana_fold is applied, or one of the
+--    two begins the other (a column cut short), the name is one piece of evidence. So it is when one column is mapped
+--    to both, or when an organization's record holds its name in the person columns with its legal form and in
+--    NYS_CNV_O_NAME_KANA without. It is kept in the company field if that holds a written legal form, and in the
+--    person fields otherwise, there the longer of the two (the company's if neither is), where person_name weighs it
+--    by how many records hold it. sided holds each record once, with each name in its one field.
 CREATE OR REPLACE TEMP TABLE sided AS
-WITH same AS (
+WITH read_as AS (
+  SELECT *,
+    NULLIF(TRANSLATE(REGEXP_REPLACE(full_name, @legal_regex, ''), @kana_fold_from, @kana_fold_to), '') AS f,
+    NULLIF(TRANSLATE(REGEXP_REPLACE(person_name, @legal_regex, ''), @kana_fold_from, @kana_fold_to), '') AS p,
+    NULLIF(TRANSLATE(REGEXP_REPLACE(company_name, @legal_regex, ''), @kana_fold_from, @kana_fold_to), '') AS c
+  FROM standardized
+),
+same AS (
   SELECT *,
     COALESCE(REGEXP_CONTAINS(company_name, @legal_regex), FALSE) AS written,
-    COALESCE(NULLIF(TRANSLATE(full_name, @kana_fold_from, @kana_fold_to), '')
-             = NULLIF(TRANSLATE(company_name, @kana_fold_from, @kana_fold_to), ''), FALSE) AS same_full,
-    COALESCE(NULLIF(TRANSLATE(person_name, @kana_fold_from, @kana_fold_to), '')
-             = NULLIF(TRANSLATE(company_name, @kana_fold_from, @kana_fold_to), ''), FALSE) AS same_person
-  FROM standardized
+    COALESCE(STARTS_WITH(f, c) OR STARTS_WITH(c, f), FALSE) AS same_full,
+    COALESCE(STARTS_WITH(p, c) OR STARTS_WITH(c, p), FALSE) AS same_person
+  FROM read_as
 )
 SELECT
-  * EXCEPT (full_name, person_name, company_name, written, same_full, same_person),
+  * EXCEPT (full_name, person_name, company_name, written, same_full, same_person, f, p, c),
   IF(same_full AND written, NULL, full_name) AS full_name,
-  IF(same_person AND written, NULL, person_name) AS person_name,
+  IF(same_person AND written, NULL, IF(same_person AND LENGTH(c) >= LENGTH(p), company_name, person_name))
+    AS person_name,
   IF((same_full OR same_person) AND NOT written, NULL, company_name) AS company_name
 FROM same;
 

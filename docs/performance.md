@@ -184,7 +184,7 @@ compared, or a rule's pair.
 - **CONFUSED:** the characters that replace each other in those one-character differences, 20 times or more.
 
 Every report on DuckDB ends with **REVIEWED**: people's latest decisions on the scored pairs, by band of points, so
-each band's share of true matches is measured. `python -m nayose match --threshold 0 --sample 400` lists as many pairs
+each band's share of true matches is measured. `python -m nayose match --threshold -7 --sample N` lists N pairs
 from each band for people to decide, and `decide` makes REVIEWED again.
 
 ## What keeps the cost down

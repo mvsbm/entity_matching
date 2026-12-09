@@ -33,9 +33,11 @@ def test_a_run_is_built_updated_matched_decided_and_looked_up_in_its_folder(tmp_
     code, said = job("build", tmp_path / "first.parquet", "--out", run)
     built = (run / "report.txt").read_text(encoding="utf-8")
     assert code == 0 and said["records"] == half and (run / "run.duckdb").is_file() and "· build ·" in built
-    assert "\nMISSED  (" in built and built.endswith("none yet: python -m nayose match --out RUN --threshold 0 --sample 400 "
-                                                    "lists pairs across the bands for people to decide; python -m nayose "
-                                                    "decide FILE --out RUN reads them back\n\n")  # REVIEWED: last
+    assert "\nMISSED  (" in built and built.endswith("none yet: python -m nayose match --out RUN --threshold "
+                                                    f"{nayose.config()['score']['keep_from']:g} --sample N lists N "
+                                                    "pairs "
+                                                    "across the bands for people to decide; python -m nayose "
+                                                    "decide FILE --out RUN reads them back\n\n")  # REVIEWED: keep_from
     con = duckdb.connect(str(run / "run.duckdb"), read_only=True)
     fitted = con.execute("SELECT fitted FROM fit").fetchone()[0]
     con.close()

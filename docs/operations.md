@@ -89,7 +89,7 @@ By hand, with no Python, Terraform or Jenkins: [console](console.md). The deploy
 ```
 python -m nayose build records.parquet --out runs/main         a run's first batch
 python -m nayose update batch.parquet --out runs/main          a batch added
-python -m nayose match --out runs/main --threshold 8           matched/points-8.parquet
+python -m nayose match --out runs/main --threshold -7          matched/points--7.parquet
 python -m nayose decide decided.parquet --out runs/main        people's decisions applied
 python -m nayose lookup --out runs/main --record 1234          or COLUMN=VALUE …, or --file FILE
 ```

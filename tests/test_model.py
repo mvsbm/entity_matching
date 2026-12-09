@@ -138,3 +138,14 @@ def test_a_model_given_is_refused_unless_its_levels_are_the_ones_fit_sql_compare
     assert em.given(model, levels) is model
     with pytest.raises(ValueError, match="one digit off"):
         em.given(dict(levels=model["levels"][::2]), levels)
+
+
+def test_a_closer_agreement_never_weighs_less_than_a_looser_one():
+    levels = [dict(gamma=3, label="same address", agreement="exact", m=0.3396, u=7.65e-5),
+              dict(gamma=2, label="address close", agreement="fuzzy", m=0.0024, u=1.57e-4),
+              dict(gamma=1, label="same postal", agreement="exact", m=0.6444, u=4.65e-5),
+              dict(gamma=0, label="else", agreement="else", m=0.0069, u=1.0)]  # report.txt's, 2026-12-09
+    changed = em.at_least_looser("address", levels)
+    ratios = [lv["m"] / lv["u"] for lv in levels]
+    assert [c[1] for c in changed] == ["address close", "same address"]
+    assert ratios[0] == pytest.approx(ratios[2]) and ratios[1] == pytest.approx(ratios[2]) and levels[3]["m"] == 0.0069
