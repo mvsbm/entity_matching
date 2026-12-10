@@ -1982,7 +1982,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'f2755e2344ba7aeeb675fdd5576fe1eccf6dc05d34c5485046c287e762562413', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '3621d0a2ee90314567a4c8e51da92ed90fcdae81e00f459ace4dcda869352673', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 IF v_new_run AND EXISTS (SELECT 1 FROM `YOUR_PROJECT.cif_dm_masked_data`.INFORMATION_SCHEMA.TABLES WHERE table_name = 'given_model') THEN
 SET v_refit = FALSE;
@@ -2067,19 +2067,33 @@ source AS (
     `YOUR_PROJECT.cif_dm_masked_data`.read_value(PHONE_NUM_4, TRUE, v_nulls)          AS PHONE_NUM_4,
     `YOUR_PROJECT.cif_dm_masked_data`.read_value(CIF_ID, TRUE, v_nulls)               AS CIF_ID,
     `YOUR_PROJECT.cif_dm_masked_data`.read_value(BIRTH_DATE, TRUE, v_nulls)           AS BIRTH_DATE,
-    `YOUR_PROJECT.cif_dm_masked_data`.read_value(PERSON_ORG_CODE, TRUE, v_nulls)      AS PERSON_ORG_CODE
+    TRIM(`YOUR_PROJECT.cif_dm_masked_data`.nfkc(`YOUR_PROJECT.cif_dm_masked_data`.read_value(PERSON_ORG_CODE, TRUE, v_nulls))) AS PERSON_ORG_CODE  -- ２ and 2 alike
   FROM firsts
 )
+-- PERSON_ORG_CODE says whose record it is (the user, 2026-12-10): 1 a person's, 2 an organization's.
+-- - A person's record holds no company name. A name in its organization columns (NYS_CNV_O_NAME_KANA, ORG_NAME_KANA)
+--   is the person's own, written another way, or someone else's, as a policyholder's or an employer's: it is read as
+--   the person's name only where no person column holds one.
+-- - An organization's record holds no person name: its name, whichever column holds it, is the company's.
+-- - A record with neither code is read by its columns alone: a name only NYS_CNV_P_NAME_KANA holds is the person's or
+--   the company's, and records.sql keeps it in the company field if it holds a written legal form. Where a person's
+--   columns are filled, it is their name again, written its own way, and is not read as a company's.
 SELECT
   id,
-  FULL_NAME_KANA AS full_name,
-  COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA, NYS_CNV_P_NAME_KANA) AS person_name,
-  GIVEN_NAME_KANA AS given_name,
-  -- a name only NYS_CNV_P_NAME_KANA holds is the person's or the company's: records.sql keeps it in the company field
-  -- if it holds a written legal form. Where a person's columns are filled, it is their name again, written its own
-  -- way, and is not read as a company's.
-  COALESCE(IF(COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA) IS NULL,
-              NYS_CNV_P_NAME_KANA, NULL), NYS_CNV_O_NAME_KANA, ORG_NAME_KANA) AS company_name,
+  IF(PERSON_ORG_CODE = '2', NULL, FULL_NAME_KANA) AS full_name,
+  CASE PERSON_ORG_CODE
+    WHEN '2' THEN NULL
+    WHEN '1' THEN COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA, NYS_CNV_P_NAME_KANA,
+                           NYS_CNV_O_NAME_KANA, ORG_NAME_KANA)
+    ELSE COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA, NYS_CNV_P_NAME_KANA)
+  END AS person_name,
+  IF(PERSON_ORG_CODE = '2', NULL, GIVEN_NAME_KANA) AS given_name,
+  CASE PERSON_ORG_CODE
+    WHEN '1' THEN NULL
+    WHEN '2' THEN COALESCE(NYS_CNV_O_NAME_KANA, ORG_NAME_KANA, FULL_NAME_KANA, NYS_CNV_P_NAME_KANA, O_PERSON_NAME_KANA)
+    ELSE COALESCE(IF(COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA) IS NULL,
+                     NYS_CNV_P_NAME_KANA, NULL), NYS_CNV_O_NAME_KANA, ORG_NAME_KANA)
+  END AS company_name,
   COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA, NYS_CNV_P_NAME_KANA,
            NYS_CNV_O_NAME_KANA, ORG_NAME_KANA) AS any_name,
   COALESCE(STD_ADDRESS_ADDRESS, ORIGINAL_ADDRESS_ADDRESS, STD_ADDRESS, ORIGINAL_ADDRESS) AS address,
@@ -3688,14 +3702,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.cif_dm_masked_data`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT 'f2755e2344ba7aeeb675fdd5576fe1eccf6dc05d34c5485046c287e762562413' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT '3621d0a2ee90314567a4c8e51da92ed90fcdae81e00f459ace4dcda869352673' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'f2755e2344ba7aeeb675fdd5576fe1eccf6dc05d34c5485046c287e762562413', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '3621d0a2ee90314567a4c8e51da92ed90fcdae81e00f459ace4dcda869352673', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -3792,7 +3806,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'f2755e2344ba7aeeb675fdd5576fe1eccf6dc05d34c5485046c287e762562413', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '3621d0a2ee90314567a4c8e51da92ed90fcdae81e00f459ace4dcda869352673', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

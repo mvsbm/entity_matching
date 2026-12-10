@@ -13,9 +13,9 @@ Every file here is written for:
 - `YOUR_PROJECT`: your project ID, the one name you replace. Open the file in a text editor, *Replace all*
   `YOUR_PROJECT` with your project ID, and save it.
 - `cif_dm_masked_data`: the one dataset. It holds the records, in the external tables `ext_tbl_contact`,
-  `ext_tbl_contactstd` (names and birth date, one row a `CONT_ID`), `ext_tbl_address`, `ext_tbl_contactmethod`,
-  `ext_tbl_phone` and `ext_tbl_identifier` (CIF_DM's tables, each named `ext_tbl_` and its own name, every column a
-  STRING), and nayose installs itself and keeps its run there too.
+  `ext_tbl_contactstd` (names, birth date and `PERSON_ORG_CODE`, one row a `CONT_ID`), `ext_tbl_address`,
+  `ext_tbl_contactmethod`, `ext_tbl_phone` and `ext_tbl_identifier` (CIF_DM's tables, each named `ext_tbl_` and its
+  own name, every column a STRING), and nayose installs itself and keeps its run there too.
   nayose reads the `ext_tbl_` tables and never writes them: none of the tables it makes is named so.
 
 You need the roles *BigQuery User* on the project and *BigQuery Data Editor* on `cif_dm_masked_data`.
@@ -33,8 +33,8 @@ You need the roles *BigQuery User* on the project and *BigQuery Data Editor* on 
 3. **[data/console/smoke_run.sql](../data/console/smoke_run.sql): the run.** It
    1. checks that every column it reads is in the table it reads it from;
    2. makes `input_records`, the table nayose reads, from the first 100,000 `CONT_ID`s: one row a `CONT_ID`, the
-      names and birth date of `ext_tbl_contactstd` as they are and the address, phone and CIF tables' as lists, as
-      the PC's file holds them;
+      names, birth date and `PERSON_ORG_CODE` of `ext_tbl_contactstd` as they are and the address, phone and CIF
+      tables' as lists, as the PC's file holds them;
    3. runs the build (`CALL build(TRUE)`): it cleans and compares the records, makes their keys, scores the pairs with
       the PC's model and makes the entities;
    4. shows the run's counts, and the model it scored with: `the PC model, from given_model`, with `fit_records`

@@ -79,7 +79,7 @@ def full_run(smoke: str) -> str:
          "-- It bills about 10 GB for the build and match of 1.27 million records (docs/performance.md, on generated\n"
          "-- records shaped as yours), plus statement 2's read of the columns it names of the whole external tables."),
         ("one row a CONT_ID, the first 100,000.", "one row a CONT_ID, every one."),
-        (" To take\n--    more records, raise the LIMIT.", ""),
+        (" To take more records, raise the LIMIT.", ""),
         (" ORDER BY CONT_ID LIMIT 100000", ""),
         ("(config.toml's keep_from), best first: both", "(config.toml's keep_from): both"),
         ("SELECT * FROM `YOUR_PROJECT.cif_dm_masked_data`.matched ORDER BY points DESC, id_l, id_r;",
