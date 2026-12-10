@@ -90,7 +90,7 @@ most = 20          # the most entities a lookup shows
 sample_records = 10000  # records: FIELDS reads a sample of this many by hash, COLUMNS NOT MAPPED the input's first this many
 patterns_shown = 12     # PATTERNS BY SCORE shows each band's this many most common patterns of levels
 
-[report.looks]  # sql/report.sql, nayose.report: what each field's values look like, for FIELDS' "looks right" and
+[report.looks]  # sql/report.sql, nayose.reporting: what each field's values look like, for FIELDS' "looks right" and
 # COLUMNS NOT MAPPED's "looks like" (RE2)
 full_name = '^[ァ-ヴー・ｦ-ﾟ\s　]+$'
 person_name = '^[ァ-ヴー・ｦ-ﾟ\s　]+$'

@@ -28,13 +28,13 @@ from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))  # this checkout's nayose and design
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's nayose and design
 
 import nayose
 from nayose.engines import FUNCTIONS, BigQuery, DuckDB
 from nayose.procedures import TEMP_TABLE as TEMP
 
+ROOT = Path(__file__).resolve().parents[1]
 SCOPE = ["https://www.googleapis.com/auth/bigquery"]
 # US list prices (cloud.google.com/bigquery/pricing; asia-northeast1's are higher, in about the same ratio): on demand
 # bills bytes, a Standard edition reservation slot time, by the second with fluid scaling. Standard is the cheaper
@@ -105,7 +105,7 @@ class Sandbox:
 
     def load_table_from_uri(self, uris: list[str], table: str, job_config: object = None) -> object:
         (path,) = uris  # one file a job, here
-        with open(path, "rb") as f:
+        with Path(path).open("rb") as f:
             return self.client.load_table_from_file(f, table, job_config=job_config)
 
     def __getattr__(self, name: str) -> object:
@@ -118,7 +118,7 @@ class Counted:
     def __init__(self, job: object, sandbox: Sandbox) -> None:
         self.job, self.sandbox = job, sandbox
 
-    def result(self, *args, **kwargs) -> object:
+    def result(self, *args: object, **kwargs: object) -> object:
         out = self.job.result(*args, **kwargs)
         self.sandbox.bytes += self.job.total_bytes_processed or 0
         return out
@@ -143,6 +143,7 @@ def files(folder: Path, entities: int) -> tuple[dict[str, Path], str]:
     Return them, and a name of the first file's, for a typed lookup.
     """
     import pandas as pd
+
     from design.generate import generate, load_reference, load_spec
     spec = replace(load_spec(ROOT / "config" / "generator.toml")[0], entities=entities, households={})
     df = generate(spec, *load_reference(ROOT / "data" / "reference")).df
@@ -177,10 +178,11 @@ def normal(v: object) -> object:
 def same(what: str, ours: list, theirs: list) -> bool:
     """Print PASS or FAIL for two lists of rows, compared in order, and the first that differs; return whether same."""
     a, b = [normal(r) for r in ours], [normal(r) for r in theirs]
-    first = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), None if len(a) == len(b) else min(len(a), len(b)))
+    both = enumerate(zip(a, b, strict=False))  # as far as the shorter goes: the first row past it differs
+    first = next((i for i, (x, y) in both if x != y), None if len(a) == len(b) else min(len(a), len(b)))
     detail = f"{len(a)} rows" if first is None else f"DuckDB {len(a)} rows, BigQuery {len(b)}; row {first} differs"
     if first is not None and first < min(len(a), len(b)):
-        cut = [j for j, (x, y) in enumerate(zip(a[first], b[first])) if x != y][:3]
+        cut = [j for j, (x, y) in enumerate(zip(a[first], b[first], strict=True)) if x != y][:3]
         detail += ": " + "; ".join(f"column {j}: {a[first][j]!r} / {b[first][j]!r}" for j in cut)
     return say(what, first is None, detail)
 
@@ -208,8 +210,8 @@ def tables(duck: DuckDB, bq: BigQuery, step: str, rows: bool) -> None:
         if name not in kept:
             print(f"SKIP  {step}: {name}: temporary on BigQuery, gone with its job", flush=True)
             continue
-        sql = sql if rows else f"SELECT COUNT(*) FROM ({sql})"
-        same(f"{step}: {name}" + ("" if rows else ", rows counted"), duck.rows(sql), bq.rows(sql))
+        asked = sql if rows else f"SELECT COUNT(*) FROM ({sql})"
+        same(f"{step}: {name}" + ("" if rows else ", rows counted"), duck.rows(asked), bq.rows(asked))
 
 
 def same_functions(duck: DuckDB, bq: BigQuery) -> None:
@@ -230,7 +232,7 @@ def same_functions(duck: DuckDB, bq: BigQuery) -> None:
     points = [c for c in range(1, 0x30000) if not 0xD800 <= c <= 0xDFFF]
     got = [n for (n,) in bq.rows("SELECT nfkc(CODE_POINTS_TO_STRING([c])) FROM UNNEST(GENERATE_ARRAY(1, 196607)) AS c "
                                  "WHERE c NOT BETWEEN 55296 AND 57343 ORDER BY c")]
-    differ = [c for c, n in zip(points, got) if n != unicodedata.normalize("NFKC", chr(c))]
+    differ = [c for c, n in zip(points, got, strict=True) if n != unicodedata.normalize("NFKC", chr(c))]
     seen = [c for c in differ if any(lo <= c <= hi for lo, hi in SEEN)]
     say(f"nfkc as Python's NFKC (Unicode {unicodedata.unidata_version}) in the records' blocks", not seen,
         f"{len(points) - len(differ):,} of {len(points):,} code points the same; differ: "
@@ -256,10 +258,11 @@ def job(run: object, client: Sandbox, dataset: str, plans: list, *argv: str) -> 
     said = err.getvalue().strip().splitlines()[-1] if err.getvalue().strip() else ""
     print(f"      {argv[0]}: exit {code} {said if code else ''}", flush=True)
     for call in client.calls[calls:]:
-        statements, call = plan_of(client.client, call), client.client.get_job(call.job_id)  # its times, read again
-        plans.append({"job": argv[0], "seconds": (call.ended - call.started).total_seconds(), "statements": statements})
-        slot, done = sum(x["slot_ms"] for x in statements) / 1000, plans[-1]["seconds"]
-        print(f"      {len(statements)} statements in {done:,.0f} s: {slot:,.1f} slot-seconds, "
+        statements, ended = plan_of(client.client, call), client.client.get_job(call.job_id)  # its times, read again
+        seconds = (ended.ended - ended.started).total_seconds()
+        plans.append({"job": argv[0], "seconds": seconds, "statements": statements})
+        slot = sum(x["slot_ms"] for x in statements) / 1000
+        print(f"      {len(statements)} statements in {seconds:,.0f} s: {slot:,.1f} slot-seconds, "
               f"{sum(x['processed'] for x in statements) / 1e6:,.0f} MB processed, "
               f"{sum(x['billed'] for x in statements) / 1e6:,.0f} MB billed; the costliest:")
         billed, slot_hours = sum(x["billed"] for x in statements), slot * 1000 / 3_600_000

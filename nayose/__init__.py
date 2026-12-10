@@ -15,7 +15,7 @@ The stages the jobs run:
     records(engine, files)          stage 1: read the input files, map them (mapping.sql), make records (records.sql)
     fit(engine)                     stage 2: learn the model on a sample, then u on the file (fit.sql, nayose/em.py)
     score(engine)                   stage 3: the rules' pairs, the generators' candidates and their scores (score.sql)
-    report(engine, steps, job)      after a build or an update: report.sql, then report.txt (nayose/reporting.py)
+    reporting.report(engine, ...)   after a build or an update: report.sql, then report.txt (nayose/reporting.py)
 
 Running SQL:
     stage(engine, name, **values)   run a stage file's statements in order, each given the values it names (@name)
@@ -33,6 +33,7 @@ import re
 import time
 import tomllib
 import typing
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -116,7 +117,8 @@ class Engine(typing.Protocol):
     def frame(self, sql: str, values: dict | None = None) -> pd.DataFrame: ...  # a small result only
     def columns(self, table: str) -> list[tuple[str, str]]: ...  # a table's columns, as (name, type)
     def put(self, table: str, frame: pd.DataFrame) -> None: ...  # a small frame made a table
-    def read_parquet(self, table: str, files: list, columns: list[str] = ()) -> None: ...  # files as a table
+    def read_parquet(self, table: str, files: list, columns: Sequence[str] = (),  # files as a table
+                     lists: Sequence[str] = ()) -> None: ...
     def scratch(self) -> contextlib.AbstractContextManager: ...  # temporary tables that end with it
     def close(self) -> None: ...
 
@@ -491,7 +493,7 @@ def lookup_tables(engine: Engine, temp: set, record: str | None, asked_id: str, 
 
 
 def score_in_scratch(engine: Engine, record: str | None, values: dict | None, ids: list, until: str | None = None,
-                     outside: int = 0, sized: list = ()) -> set:
+                     outside: int = 0, sized: Sequence[tuple[int, str, int]] = ()) -> set:
     """Score the record asked about in temporary tables of the run's names, and return those tables' names.
 
     The temporary tables hold the run as the lookup sees it (copy_for_lookup), with the record asked about as a batch
@@ -506,7 +508,7 @@ def score_in_scratch(engine: Engine, record: str | None, values: dict | None, id
     return temp
 
 
-def copy_for_lookup(engine: Engine, ids: list, sized: list) -> set:
+def copy_for_lookup(engine: Engine, ids: list, sized: Sequence[tuple[int, str, int]]) -> set:
     """Copy the run's tables a lookup reads into temporary tables of the same names, and return their names.
 
     records and gold hold `ids` alone, each read by ID (on BigQuery, from its clustering's blocks); placeholders is
@@ -543,7 +545,7 @@ def add_asked_record(engine: Engine, record: str | None, values: dict | None, te
     temp.add("input")
     listed = {x.casefold() for x in inputs["lists"]}
 
-    def cell(i: int, x: str, v) -> str:  # a value of a list column is a list of that one item
+    def cell(i: int, x: str, v: object) -> str:  # a value of a list column is a list of that one item
         one = "NULL" if v is None else f"@v{i}"
         return f"ARRAY<STRING>[{'' if v is None else one}]" if x.casefold() in listed else f"CAST({one} AS STRING)"
     cells = ", ".join(f"{cell(i, x, v)} AS `{x}`" for i, (x, v) in enumerate(given))
@@ -557,7 +559,7 @@ def add_asked_record(engine: Engine, record: str | None, values: dict | None, te
                          fix="give a value a record holds: a name, a phone, a postal code")
 
 
-def lookup_answer(record: str | None, asked_record, candidates: pd.DataFrame, entities: pd.DataFrame,
+def lookup_answer(record: str | None, asked_record: pd.Series, candidates: pd.DataFrame, entities: pd.DataFrame,
                   checked: pd.DataFrame, at_least: float, most: int) -> dict:
     """Return what a lookup gives back (docs/data.md, "A lookup's answer"), from lookup.sql's tables."""
     answers = [entity_found(x) for _, x in entities.iterrows()]
@@ -570,17 +572,17 @@ def lookup_answer(record: str | None, asked_record, candidates: pd.DataFrame, en
                 checked=[generator_checked(x) for _, x in checked.iterrows()])
 
 
-def as_text(v) -> str | None:
+def as_text(v: object) -> str | None:
     """Return a cell as text, or None where it is missing."""
     return None if pd.isna(v) else str(v)
 
 
-def shown_fields(x) -> dict:
+def shown_fields(x: pd.Series) -> dict:
     """Return the fields a lookup shows of a record (SHOWN), from its row."""
     return {f: as_text(x[f]) for f in SHOWN}
 
 
-def entity_found(x) -> dict:
+def entity_found(x: pd.Series) -> dict:
     """Return one entity of a lookup's answer, from its row of lookup.sql's entities."""
     generators = sorted(x["generators"].split("+")) if as_text(x["generators"]) else []
     return dict(entity=x["entity"], record=x["id"], points=round(float(x["points"]), 2), likely=bool(x["likely"]),
@@ -588,7 +590,7 @@ def entity_found(x) -> dict:
                 records=int(x["records"]), shown=shown_fields(x))
 
 
-def generator_checked(x) -> dict:
+def generator_checked(x: pd.Series) -> dict:
     """Return one generator (or rule) of a lookup's answer, from its row of lookup.sql's checked: the records its
     keys found in its blocks of normal size (in_blocks), and why not more."""
     out = dict(generator=x["generator"], in_blocks=int(x["in_blocks"]))
@@ -625,12 +627,12 @@ def build_again(job: str, out: object = None) -> str:
     return f"build the run again with them{command}, or {job} with the code the build ran"
 
 
-def run_stage(name: str, do, *args) -> None:
+def run_stage(name: str, do: Callable[..., None], *args: object) -> None:
     """Run a stage of build as it is: build's default `timed`. The CLI passes one that times each stage."""
     do(*args)
 
 
-def build(engine: Engine, files: list, model: str | None = None, timed=run_stage) -> None:
+def build(engine: Engine, files: list, model: str | None = None, timed: Callable[..., None] = run_stage) -> None:
     """Make a run from its first batch on `engine`, an empty run: its records, its model, its scores and its entities.
 
     With `model`, a model fitted elsewhere (what fit returned), the model is kept and only its u measured on these
@@ -864,7 +866,3 @@ def fingerprint(root: Path = HERE, mapping_file: Path | None = None) -> str:
     made = {stage: values_of(stage) for stage in sorted({stage for job in JOBS.values() for stage, _ in job})}
     digest.update(json.dumps(made, sort_keys=True, ensure_ascii=False, default=str).encode())  # the Python's part
     return digest.hexdigest()
-
-
-# report.txt is reporting.py's; the package names it too, as __main__ and deploy/run.py call it (nayose.report_text)
-from nayose.reporting import report, report_text  # noqa: F401

@@ -177,7 +177,7 @@ def cost(entities: list[int], memory_limit: str) -> pd.DataFrame:
         shutil.rmtree(d / "run", ignore_errors=True)  # a fresh folder: the run measured whole
         compute = [*([f"memory_limit={memory_limit}"] if memory_limit else []), f"temp_directory={OUT / 'spill'}"]
         done = subprocess.run([sys.executable, "-m", "nayose", "build", str(d / "records.parquet"), "--out", str(d / "run"), "--compute", *compute],
-                              cwd=ROOT, capture_output=True, encoding="utf-8", errors="replace")
+                              cwd=ROOT, capture_output=True, encoding="utf-8", errors="replace", check=False)  # a failed one is a row
         peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / (1e9 if sys.platform == "darwin" else 1e6)  # the largest run's yet: they grow
         if done.returncode:
             print(f"{size:,} records: failed\n{done.stderr[-2000:]}", flush=True)

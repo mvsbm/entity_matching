@@ -20,7 +20,7 @@ from nayose.engines import DuckDB
 
 
 def job(*words) -> tuple[int, dict]:  # python -m nayose WORDS: its exit code and what it printed
-    done = subprocess.run([sys.executable, "-m", "nayose", *map(str, words)], capture_output=True, text=True, encoding="utf-8", timeout=600)
+    done = subprocess.run([sys.executable, "-m", "nayose", *map(str, words)], capture_output=True, text=True, encoding="utf-8", timeout=600, check=False)
     return done.returncode, json.loads(done.stdout.strip().splitlines()[-1])
 
 
@@ -29,7 +29,7 @@ def test_a_run_is_built_updated_matched_decided_and_looked_up_in_its_folder(tmp_
     half = len(g.df) // 2
     g.df.iloc[:half].to_parquet(tmp_path / "first.parquet", index=False)
     g.df.iloc[half:].to_parquet(tmp_path / "batch.parquet", index=False)
-    run = tmp_path / "run"
+    run = tmp_path / "o'brien's run"  # an apostrophe, which ends a string in SQL: each path is written as SQL quotes it
     code, said = job("build", tmp_path / "first.parquet", "--out", run)
     built = (run / "report.txt").read_text(encoding="utf-8")
     assert code == 0 and said["records"] == half and (run / "run.duckdb").is_file() and "· build ·" in built
@@ -64,12 +64,12 @@ def test_a_run_is_built_updated_matched_decided_and_looked_up_in_its_folder(tmp_
     reviewed = (run / "report.txt").read_text(encoding="utf-8")
     assert reviewed.startswith(told.partition("REVIEWED  (")[0]) and "match_share" in reviewed.partition("REVIEWED  (")[2]
     code, said = job("match", "--out", run, "--threshold", 6)  # again: no pair decided, nor any pair now one entity
-    again, decided = pd.read_parquet(said["into"]), set(zip(table["id_l"].head(3), table["id_r"].head(3)))
+    again, decided = pd.read_parquet(said["into"]), set(zip(table["id_l"].head(3), table["id_r"].head(3), strict=True))
     gold = DuckDB(run / "run.duckdb")
     entity = dict(gold.rows("SELECT id, entity FROM gold"))
     gold.close()
-    assert code == 0 and 0 < len(again) < len(table) and not decided & set(zip(again["id_l"], again["id_r"]))
-    assert all(entity[left] != entity[right] for left, right in zip(again["id_l"], again["id_r"]))
+    assert code == 0 and 0 < len(again) < len(table) and not decided & set(zip(again["id_l"], again["id_r"], strict=True))
+    assert all(entity[left] != entity[right] for left, right in zip(again["id_l"], again["id_r"], strict=True))
     older = DuckDB(run / "run.duckdb")  # as a run built before decisions named their round holds them: as batch
     older.con.execute("ALTER TABLE decisions RENAME COLUMN round TO batch")
     older.close()
@@ -102,8 +102,9 @@ def test_the_progress_line_s_time_left_is_the_weight_left_at_the_job_s_own_pace(
 
 
 def test_the_progress_line_is_drawn_in_a_terminal_and_cleared_when_the_job_ends(tmp_path, monkeypatch):
-    from nayose.__main__ import Progress  # a test's stderr is no terminal (CI's on Windows neither): this one says it is
-    class Terminal(io.StringIO):
+    from nayose.__main__ import Progress
+
+    class Terminal(io.StringIO):  # a test's stderr is no terminal (CI's on Windows neither): this one says it is
         def isatty(self) -> bool:
             return True
     monkeypatch.setattr(sys, "stderr", Terminal())
@@ -125,7 +126,7 @@ def test_a_second_writer_is_told_to_try_again_later(tmp_path, population):
     run = tmp_path / "run"
     assert job("build", tmp_path / "in.parquet", "--out", run)[0] == 0
     from nayose.__main__ import locked
-    with open(run / ".lock", "w") as held:
+    with (run / ".lock").open("w") as held:
         assert locked(held)
         code, said = job("update", tmp_path / "in.parquet", "--out", run)
     assert code == 75 and said["severity"] == "WARNING" and "another job" in said["error"]

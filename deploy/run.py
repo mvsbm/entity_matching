@@ -1,5 +1,6 @@
 """Run a job on BigQuery: load its input into the run's dataset, call its procedure (deploy/deploy.py made it), and
-say what it did. A build and an update print report.txt (nayose.report_text, from the job's temporary report_ tables).
+say what it did. A build and an update print report.txt (nayose.reporting.report_text, from the job's temporary
+report_ tables).
 
     python deploy/run.py PROJECT.DATASET build gs://BUCKET/in/records.parquet [...]   a run's first batch
     python deploy/run.py PROJECT.DATASET update gs://BUCKET/in/batch.parquet          a batch added to the run
@@ -65,6 +66,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's 
 import nayose
 from nayose.engines import BigQuery, bigquery_literal
 from nayose.procedures import JOBS as PROCEDURES, UNFINISHED
+from nayose.reporting import report_text
 
 JOBS = (*PROCEDURES, "update")  # the jobs that call a procedure: build, decide, match, and update
 PROCEDURE = {"update": "build"}  # an update calls the build's procedure, with new_run FALSE
@@ -234,7 +236,8 @@ def still_running(engine: BigQuery, dataset: str, session: str) -> bool:
                                "WHERE state <> 'DONE' AND (session_info.session_id = @session OR (job_type = 'LOAD' "
                                "AND destination_table.dataset_id = @dataset AND destination_table.table_id IN "
                                "UNNEST(@loaded)))", job_config=config, job_retry=None)
-    return bool([tuple(r.values()) for r in done.result()][0][0])
+    (running,) = next(iter(done.result())).values()
+    return bool(running)
 
 
 def main(argv: list[str] | None = None, client: object = None, bigquery: object = None) -> int:
@@ -330,7 +333,7 @@ def finished(engine: BigQuery, dataset: str, job: str, seconds: float, cloned: l
         end(engine, dataset, cloned)
         step = "report.txt"
         if job in ("build", "update"):
-            print(nayose.report_text(engine, {job: seconds}, job))
+            print(report_text(engine, {job: seconds}, job))
     except (Exception, KeyboardInterrupt) as e:
         try:
             marked = MARK in tables(engine, dataset)

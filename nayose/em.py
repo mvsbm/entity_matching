@@ -72,7 +72,7 @@ def fitted(model: dict, scoring: dict, n: int) -> str:
     # λ is a per-pair rate, so it is rescaled to the file's size (score.sql's level_bits rescales it the same way)
     lam = min(model["probability"] * (model["fit_records"] - 1) / max(n - 1, 1), LAMBDA_CAP)
     levels = [dict(lv, file_m=f["m"], file_u=f["u"], bits=bits(f["m"], f["u"]))
-              for lv, f in zip(model["levels"], scoring["levels"])]
+              for lv, f in zip(model["levels"], scoring["levels"], strict=True)]
     notes = dict(model["notes"], file_adjusted=scoring["notes"]["adjusted"])
     return json.dumps(dict(levels=levels, probability=model["probability"], fit_records=model["fit_records"], records=n,
                            prior_bits=math.log2(lam / (1 - lam)), notes=notes, model=model))
@@ -87,17 +87,21 @@ def bits(m: float, u: float) -> float:
 
 def measured(tables: dict, config: dict) -> dict[str, dict]:
     """Return fit.sql's u counts by scope (sample, file), with each scope's max_pairs: what its sample drew from."""
-    out = {}
-    for scope, most in (("sample", float(config["fit_u_max_pairs"])), ("file", float(config["u_max_pairs"]))):
-        def rows_of(table: str) -> list[dict]:
-            return [r for r in tables.get(table) or [] if r["scope"] == scope]
-        filled = next(iter(rows_of("filled")), {"records": 0})
-        out[scope] = dict(n=filled["records"], max_pairs=most, filled=filled, plan=next(iter(rows_of("plan")), {}),
-                          outside={r["comparison"]: r["pairs"] for r in rows_of("outside")},
-                          counted={(r["comparison"], r["label"]): r["pairs"] for r in rows_of("counted")},
-                          one_edit={(r["comparison"], r["label"]): r["pairs"] for r in rows_of("one_edit")},
-                          sampled={(r["comparison"], r["gamma"]): r["pairs"] for r in rows_of("sampled")})
-    return out
+    return {"sample": scope_counts(tables, "sample", float(config["fit_u_max_pairs"])),
+            "file": scope_counts(tables, "file", float(config["u_max_pairs"]))}
+
+
+def scope_counts(tables: dict, scope: str, max_pairs: float) -> dict:
+    """Return one scope's u counts (measured), each table's rows by comparison and level."""
+    def rows_of(table: str) -> list[dict]:
+        return [r for r in tables.get(table) or [] if r["scope"] == scope]
+
+    filled = next(iter(rows_of("filled")), {"records": 0})
+    return dict(n=filled["records"], max_pairs=max_pairs, filled=filled, plan=next(iter(rows_of("plan")), {}),
+                outside={r["comparison"]: r["pairs"] for r in rows_of("outside")},
+                counted={(r["comparison"], r["label"]): r["pairs"] for r in rows_of("counted")},
+                one_edit={(r["comparison"], r["label"]): r["pairs"] for r in rows_of("one_edit")},
+                sampled={(r["comparison"], r["gamma"]): r["pairs"] for r in rows_of("sampled")})
 
 
 def exact_u(levels: list[dict], counts: dict) -> dict[str, dict[str, float]]:
@@ -187,7 +191,7 @@ def learn(levels: list[dict], counts: dict, prior_counts: dict, patterns: list[d
     model, filled_u = sample_u(levels, counts, names)
     records = prior_counts["records"]
     sessions = [s["field"] for s in settings["em_sessions"]]
-    patterns_of = {s: [tuple(p[n] for n in names) + (p["pairs"],) for p in patterns if p["session"] == s]
+    patterns_of = {s: [(*(p[n] for n in names), p["pairs"]) for p in patterns if p["session"] == s]
                    for s in sessions}
     em_pairs = {s: sum(p[-1] for p in patterns_of[s]) for s in sessions if patterns_of[s]}
     if not em_pairs:
@@ -340,7 +344,7 @@ def session(model: dict, patterns: list[tuple], names: list[str], s: dict, lam: 
     label_of = {(lv["comparison"], lv["gamma"]): lv["label"] for lv in model["levels"]}
     m: dict[tuple[str, int], float | None] = {key: first_m(model, key[0], key[1], trained) for key in u}
     # in order, as SQL's ORDER BY ALL sorts them
-    rows = [(list(x[:-1]), x[-1]) for x in sorted(tuple(p[i] for i in learns) + (p[-1],) for p in patterns)]
+    rows = [(list(x[:-1]), x[-1]) for x in sorted((*(p[i] for i in learns), p[-1]) for p in patterns)]
     for _ in range(MAX_ITERATIONS):
         bits_at_level = {key: bits(seen(m[key]), u[key]) for key in m}
         bits_at_level |= {(n, -1): 0.0 for n in order}  # a missing comparison weighs nothing
@@ -367,12 +371,12 @@ def expect(rows: list[tuple], order: list[str], bits_at_level: dict, prior_bits:
     matches, pairs = 0.0, 0
     for gammas, count in rows:  # loops, not sum(): Python 3.12+'s sum() rounds otherwise, and BigQuery runs 3.11
         total = prior_bits
-        for name, gamma in zip(order, gammas):
+        for name, gamma in zip(order, gammas, strict=True):
             total = total + bits_at_level[name, gamma]
         p = probability(total)
         matches += p * count
         pairs += count
-        for name, gamma in zip(order, gammas):
+        for name, gamma in zip(order, gammas, strict=True):
             expected[name, gamma] = expected.get((name, gamma), 0.0) + p * count
     return matches, pairs, expected
 
@@ -529,16 +533,17 @@ def plan(given: str) -> str:
     cases = []  # (pattern, points, levels, generators used that surely cover it, those that only likely do, the trials
     #             that surely do)
     for pattern, combo in enumerate(itertools.product(*levels)):
-        points = given_plan["prior_bits"] + sum(bits[c, g] for c, g in zip(order, combo) if g >= 0)
+        at = list(zip(order, combo, strict=True))  # each comparison with its level in this pattern
+        points = given_plan["prior_bits"] + sum(bits[c, g] for c, g in at if g >= 0)
         if points < given_plan["floor"]:
             continue
         nothing = [(frozenset(), frozenset())]
-        for variant in itertools.product(*(atoms.get((c, g), nothing) for c, g in zip(order, combo))):
+        for variant in itertools.product(*(atoms.get((c, g), nothing) for c, g in at)):
             sure = frozenset().union(*(s for s, _ in variant))
             likely = sure.union(*(lk for _, lk in variant))
             surely = [n for n in cheapest_first if any(alt <= sure for alt in alternatives[n])]
             maybe = [n for n in cheapest_first if n not in surely and any(alt <= likely for alt in alternatives[n])]
-            shown = [f"{c} {labels[c, g]}" for c, g in zip(order, combo) if g >= 0]
+            shown = [f"{c} {labels[c, g]}" for c, g in at if g >= 0]
             trial = [n for n in trials if any(alt <= sure for alt in alternatives.get(n, []))]
             cases.append((pattern, round(points, 2), shown, surely, maybe, trial))
     chosen = {(i, (s or m)[0]) for i, _, _, s, m, _ in cases if s or m}  # a pattern's variants may keep one key twice

@@ -77,7 +77,7 @@ def test_javascript_scores_as_the_duckdb_twins_do(duck):
     for name in (n for n in FUNCTIONS if n not in BUILT_IN):  # BigQuery's own: deploy/smoke.py checks it there
         got = json.loads(ctx.eval(f"JSON.stringify({json.dumps(given, ensure_ascii=False)}.map(([a, b]) => {name}(a, b)))"))
         want = [x for (x,) in duck.con.execute(f"SELECT cl_{name}(a, b) FROM t2 ORDER BY i").fetchall()]
-        assert [(a, b) for (a, b), g, w in zip(given, got, want) if g != w] == [], name
+        assert [(a, b) for (a, b), g, w in zip(given, got, want, strict=True) if g != w] == [], name
 
 
 def test_the_one_byte_hash_is_as_recorded(duck):

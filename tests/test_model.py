@@ -119,7 +119,7 @@ def test_a_key_on_a_field_whose_agreement_weighs_nothing_lists_nothing(cif_bits,
         levels=[dict(comparison="name", gamma=2, variant=0, sure=["name_fold"], likely=[]),
                 dict(comparison="cif", gamma=2, variant=0, sure=["cif", "cif_del1"], likely=[]),
                 dict(comparison="cif", gamma=1, variant=0, sure=["cif_del1"], likely=[])]))))
-    assert said["left_out"] == left_out and [k["name"] for k in said["kept"]][0] == "person_name"
+    assert said["left_out"] == left_out and said["kept"][0]["name"] == "person_name"
 
 
 @pytest.mark.parametrize("module", ["em.py", "entities.py"])

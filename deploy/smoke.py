@@ -12,6 +12,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import pandas as pd
+
 import run
 from nayose.engines import BigQuery, DuckDB
 
@@ -31,7 +33,9 @@ def main(argv: list[str] | None = None) -> int:
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([sys.executable, "-m", "nayose", "build", local, "--out", tmp], check=True, capture_output=True)
         here, there = DuckDB(Path(tmp) / "run.duckdb"), BigQuery(dataset)
-        def text(frame):  # each cell as text, a missing one empty, so the engines' types don't matter
+
+        def text(frame: pd.DataFrame) -> pd.DataFrame:
+            """Return each cell as text, a missing one empty, so the engines' types don't matter."""
             return frame.astype("string").fillna("")
 
         differ = [name for name, sql in COMPARED.items() if not text(here.frame(sql)).equals(text(there.frame(sql)))]

@@ -54,11 +54,10 @@ def test_the_real_file_s_lists_give_their_first_item_and_its_names_their_own_fie
 
 
 def test_what_the_reader_fixes_sets_aside_and_reads_as_missing_is_as_recorded(tmp_path):
-    rows = []
-    row = lambda i, **k: {c: None for c in COLUMNS} | {"CONT_ID": f"{i:05d}"} | k
-    for i in range(270):  # a dummy phone 70 customers share, the rest each their own: a placeholder, read as missing
-        rows.append(row(i, FULL_NAME_KANA=f"サトウ{chr(0x30A2 + i % 40)}{i}", PHONE_NUM_4="0000" if i < 70 else f"{i:04d}", CIF_ID=f"{10_000_000 + i}",
-                        STD_ADDRESS=f"千代田区丸の内{i % 9 + 1}丁目{i % 7 + 1}番地{i % 5 + 1}号 ビル{i}F"))
+    row = lambda i, **k: dict.fromkeys(COLUMNS) | {"CONT_ID": f"{i:05d}"} | k
+    rows = [  # a dummy phone 70 customers share, the rest each their own: a placeholder, read as missing
+        row(i, FULL_NAME_KANA=f"サトウ{chr(0x30A2 + i % 40)}{i}", PHONE_NUM_4="0000" if i < 70 else f"{i:04d}", CIF_ID=f"{10_000_000 + i}",
+            STD_ADDRESS=f"千代田区丸の内{i % 9 + 1}丁目{i % 7 + 1}番地{i % 5 + 1}号 ビル{i}F") for i in range(270)]
     rows += [
         row(300, FULL_NAME_KANA="　 ", O_PERSON_NAME_KANA="すずき はなこ", PHONE_NUM_4="０３-１２３４", POST_CD="100-0005"),  # blank: the next source wins; hiragana, full width
         row(301, LAST_NAME_KANA="ﾀﾅｶ", GIVEN_NAME_KANA="ｲﾁﾛｳ", ORIGINAL_ADDRESS="東京都港区六本木6丁目10番1号"),  # half-width parts, joined
@@ -108,11 +107,11 @@ def test_a_mapping_that_makes_more_than_temporary_tables_of_its_own_is_refused_b
     from nayose.procedures import procedures
     given = tmp_path / "mapping.sql"
     given.write_text((nayose.HERE / "mapping.sql").read_text(encoding="utf-8") + "\n" + bad + "\n", encoding="utf-8")
-    with pytest.raises(nayose.InputError, match="^mapping.sql: "):
+    with pytest.raises(nayose.InputError, match=r"^mapping\.sql: "):
         procedures("p.run", given)
     monkeypatch.setenv("NAYOSE_MAPPING", str(given))
     engine = DuckDB()
-    with pytest.raises(nayose.InputError, match="^mapping.sql: "):
+    with pytest.raises(nayose.InputError, match=r"^mapping\.sql: "):
         nayose.records(engine, [tmp_path / "none.parquet"])  # refused before the file is read, so none is needed
     assert engine.con.execute("SELECT COUNT(*) FROM duckdb_tables()").fetchone()[0] == 0  # nor anything written
 
@@ -130,7 +129,7 @@ def test_a_mapping_in_the_documented_form_is_accepted(tmp_path):
     assert "TRUE, v_nulls) AS id, 'a' AS w FROM `p.run`.input" in build and "@nulls" not in build
 
 
-VALUES = ["ヤマダタロウ", "ヤマダ　タロウ", " サトウ", "サトウ ", "　", "  ", "NULL", " NULL ", "－", "譁ｰ縺励＞", "abc\x01", "タ​ナカ", "a\tb",
+VALUES = ["ヤマダタロウ", "ヤマダ　タロウ", " サトウ", "サトウ ", "　", "  ", "NULL", " NULL ", "－", "譁ｰ縺励＞", "abc\x01", "タ\u200bナカ", "a\tb",
           "ﾔﾏﾀﾞ", "�", "", None, "東京" * 100, "①", "😀", "Ｓｕｚｕｋｉ", "plain", " plain", "１２.０", " ", "ア　",
           '["大分県"]', '　["大分県"]　', "[1] ", "[株]", '["a", "b"]', "[]", "['大分市']", "[0708612]", ' ["x"] ',
           '["\\u5927", "b"]', '[null, "  ", "z"]', "['a',]", '["a",]', "[true]", "[[1]]", '[1, "a"]', "['a', 1]", "[12345.0]", "[1.5E+11]",
@@ -145,7 +144,7 @@ def test_each_value_is_read_as_recorded():
         got = [r[0] for r in engine.rows("SELECT read_value(v, @numeric, @nulls) FROM UNNEST(@values) AS v WITH OFFSET AS i ORDER BY i",
                                          {"numeric": numeric, "nulls": nayose.null_regex(nulls), "values": VALUES})]
         want = EXPECTED["read_value"]["numbers" if numeric else "text"]
-        assert [(v, g, w) for v, g, w in zip(VALUES, got, want) if g != w] == []
+        assert [(v, g, w) for v, g, w in zip(VALUES, got, want, strict=True) if g != w] == []
 
 
 def test_the_reader_names_each_column_its_own_and_refuses_text_that_isn_t_utf8(tmp_path):
@@ -157,7 +156,7 @@ def test_the_reader_names_each_column_its_own_and_refuses_text_that_isn_t_utf8(t
     bad = pa.Array.from_buffers(pa.string(), 1, [None, pa.py_buffer(np.array([0, 6], np.int32).tobytes()), pa.py_buffer("ヤマダ".encode("cp932"))])
     pq.write_table(pa.table({"id": ["a"], "name": bad}), tmp_path / "x.parquet")
     engine.read_parquet("input", [tmp_path / "x.parquet"])  # read in place: refused where it is read
-    with pytest.raises(Exception, match="(?i)utf-?8"):  # BigQuery's load refuses it too: what it said is gone either way
+    with pytest.raises(Exception, match=r"(?i)utf-?8"):  # BigQuery's load refuses it too: what it said is gone either way
         engine.rows("SELECT * FROM input")
 
 
@@ -195,14 +194,14 @@ def test_records_sql_reads_a_row_s_id_from_the_column_config_toml_names(monkeypa
 
 
 def test_a_space_nfkc_makes_is_stripped_from_every_name_copy(tmp_path):  # U+00A0, U+2000-200A: a space only once read
-    row = {c: None for c in COLUMNS} | {"CONT_ID": "00001", "FULL_NAME_KANA": "ヤマダ タロウ", "NYS_CNV_O_NAME_KANA": "ヤマダ タロウ"}
+    row = dict.fromkeys(COLUMNS) | {"CONT_ID": "00001", "FULL_NAME_KANA": "ヤマダ タロウ", "NYS_CNV_O_NAME_KANA": "ヤマダ タロウ"}
     pd.DataFrame([row], columns=COLUMNS).astype("string").to_parquet(tmp_path / "in.parquet", index=False)
     new, _ = nayose_records(tmp_path / "in.parquet")
     assert " " not in new.loc[0, "person_name"] and " " not in new.loc[0, "any_name"]
 
 
 def test_an_update_finds_the_placeholders_a_build_of_the_same_records_finds_and_a_batch_given_twice_changes_nothing(tmp_path):
-    row = lambda i, phone: {c: None for c in COLUMNS} | {"CONT_ID": f"{i:05d}", "FULL_NAME_KANA": f"サトウ{i}", "PHONE_NUM_4": phone}
+    row = lambda i, phone: dict.fromkeys(COLUMNS) | {"CONT_ID": f"{i:05d}", "FULL_NAME_KANA": f"サトウ{i}", "PHONE_NUM_4": phone}
     first = [row(i, f"{i + 1:04d}") for i in range(300)] + [row(i, "0000") for i in range(300, 3000)]  # 0000: a placeholder
     batch = [row(i, "1111") for i in range(3000, 3100)]  # 100 records: under the bar 0000's records raise, as a build counts
     files = {}
@@ -210,8 +209,10 @@ def test_an_update_finds_the_placeholders_a_build_of_the_same_records_finds_and_
         files[name] = tmp_path / f"{name}.parquet"
         pd.DataFrame(rows, columns=COLUMNS).astype("string").to_parquet(files[name], index=False)
     found = lambda e: e.rows("SELECT field, value, n FROM placeholders ORDER BY field, value")
-    built = DuckDB(); nayose.records(built, [files["all"]])
-    updated = DuckDB(); nayose.records(updated, [files["first"]]); nayose.records(updated, [files["batch"]])
+    built, updated = DuckDB(), DuckDB()
+    nayose.records(built, [files["all"]])
+    nayose.records(updated, [files["first"]])
+    nayose.records(updated, [files["batch"]])
     assert found(updated) == found(built) == [("phone", "0000", 2700)]
     records = lambda e: e.rows("SELECT * EXCEPT (batch) FROM records ORDER BY id")
     held = records(built)
@@ -238,7 +239,7 @@ def test_an_update_finds_the_placeholders_a_build_of_the_same_records_finds_and_
 
 
 def test_a_company_placeholder_leaves_a_person_s_name_and_an_empty_value_or_one_format_compares_as_it_should(tmp_path):
-    row = lambda i, **k: {c: None for c in COLUMNS} | {"CONT_ID": f"{i:05d}"} | k
+    row = lambda i, **k: dict.fromkeys(COLUMNS) | {"CONT_ID": f"{i:05d}"} | k
     rows = [row(i, NYS_CNV_O_NAME_KANA=f"カブシキガイシャヤマダ{i}") for i in range(300)]  # companies, each its own name
     rows += [row(i, FULL_NAME_KANA=f"スズキ{i}", NYS_CNV_O_NAME_KANA="ダミーショウジ") for i in range(300, 380)]  # one trade name
     rows += [row(901, NYS_CNV_O_NAME_KANA="株式会社", STD_ADDRESS="東京都", BIRTH_DATE="1990-01-02"),  # a legal form alone
@@ -262,7 +263,7 @@ def test_a_company_placeholder_leaves_a_person_s_name_and_an_empty_value_or_one_
 
 
 def test_an_organization_s_name_in_the_person_columns_too_counts_once_as_person_name(tmp_path):
-    row = lambda i, **k: {c: None for c in COLUMNS} | {"CONT_ID": f"{i:05d}"} | k
+    row = lambda i, **k: dict.fromkeys(COLUMNS) | {"CONT_ID": f"{i:05d}"} | k
     rows = [row(1, FULL_NAME_KANA="ｶﾌﾞｼｷｶﾞｲｼｬﾔﾏﾀﾞｼｮｳｼﾞ", NYS_CNV_O_NAME_KANA="ﾔﾏﾀﾞｼｮｳｼﾞ"),  # its legal form on one side
             row(2, FULL_NAME_KANA="ヤマダショウジトウキョウシ", NYS_CNV_O_NAME_KANA="ヤマダショウジトウキョウシテン"),  # cut short
             row(3, FULL_NAME_KANA="スズキイチロウ", NYS_CNV_O_NAME_KANA="スズキショウテン")]  # a person and their shop: two
@@ -274,7 +275,7 @@ def test_an_organization_s_name_in_the_person_columns_too_counts_once_as_person_
 
 
 def test_a_person_s_record_holds_no_company_name_and_an_organization_s_no_person_name(tmp_path):
-    row = lambda i, **k: {c: None for c in COLUMNS} | {"CONT_ID": f"{i:05d}"} | k
+    row = lambda i, **k: dict.fromkeys(COLUMNS) | {"CONT_ID": f"{i:05d}"} | k
     rows = [row(1, PERSON_ORG_CODE="1", FULL_NAME_KANA="ヤマダ タロウ", NYS_CNV_O_NAME_KANA="ヤマダ・タロウ"),  # theirs
             row(2, PERSON_ORG_CODE="1", FULL_NAME_KANA="ヤマダ タロウ", ORG_NAME_KANA="ヤマダ ハナコ"),  # someone else's
             row(3, PERSON_ORG_CODE="1", NYS_CNV_O_NAME_KANA="ヤマダ タロウ"),  # their name in no person column

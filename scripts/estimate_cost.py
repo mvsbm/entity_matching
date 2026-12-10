@@ -19,7 +19,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import nayose
-from nayose.engines import BUILT_IN, FUNCTIONS, DuckDB, compare
+from nayose.engines import BUILT_IN, FUNCTIONS, DuckDB, compare, sql_text
 
 MB, TIB = 1e6, 2 ** 40
 PRICE_PER_TIB = 6.25  # on-demand list price, US multi-region (cloud.google.com/bigquery/pricing): check the region's
@@ -61,7 +61,9 @@ def counting(f, cut: bool, calls: list[int]):  # a twin that counts the rows it 
 
 def cost(engine: DuckDB, sql: str, plan: dict, calls: int) -> dict:
     scans = defaultdict(set)  # table → the words its scans name: their columns, and those their filters read
-    text = lambda x: " ".join([x] if isinstance(x, str) else x or [])
+
+    def text(x: str | list[str] | None) -> str:
+        return " ".join([x] if isinstance(x, str) else x or [])
 
     def walk(op: dict) -> None:
         info = op.get("extra_info") or {}
@@ -69,7 +71,7 @@ def cost(engine: DuckDB, sql: str, plan: dict, calls: int) -> dict:
             words = (text(info.get("Projections")) + " " + text(info.get("Filters"))).replace("(", " ").replace(")", " ").replace(",", " ")
             # a Parquet scan is the input's: a view over its files here, a table on BigQuery (build reads no other)
             table = info["Table"].split(".")[-1].strip('"') if "Table" in info else "input"
-            scans[table] |= set(w.strip('"') for w in words.split())
+            scans[table] |= {w.strip('"') for w in words.split()}
         for child in op.get("children", []):
             walk(child)
     for op in plan.get("operator", []):
@@ -118,7 +120,7 @@ def project(x1: float, x2: float, n1: int, n2: int) -> float:  # x at N = 1B fro
 def main(files: list[str]) -> None:
     runs = []
     for f in map(Path, files):
-        stages, n = build(f), DuckDB().value(f"SELECT COUNT(*) FROM read_parquet('{f}')")
+        stages, n = build(f), DuckDB().value(f"SELECT COUNT(*) FROM read_parquet({sql_text(str(f))})")
         runs.append((n, stages))
         print(f"\n{f.name}: {n:,} records")
         for stage, statements in stages.items():
@@ -131,7 +133,7 @@ def main(files: list[str]) -> None:
         (n1, small), (n2, large) = sorted(runs, key=lambda r: r[0])[-2:]
         print("\nAt 1,000,000,000 records: each statement's cost ≈ a·N^b (b from the two largest files), summed:")
         for stage in large:
-            at = {k: sum(project(x[k], y[k], n1, n2) for x, y in zip(small[stage], large[stage])) for k in KINDS}
+            at = {k: sum(project(x[k], y[k], n1, n2) for x, y in zip(small[stage], large[stage], strict=True)) for k in KINDS}
             print(f"  {stage}: {at['billed'] / TIB:,.1f} TiB billed (${at['billed'] / TIB * PRICE_PER_TIB:,.0f}), {at['rows']:,.0f} rows, {at['calls']:,.0f} comparison calls")
 
 

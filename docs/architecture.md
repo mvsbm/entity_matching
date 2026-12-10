@@ -155,7 +155,7 @@ flowchart TB
   t_records --> decide
   decide --> t_decide
   t_decide --> report
-  report -->|"nayose.report_text"| f_report
+  report -->|"nayose.reporting.report_text"| f_report
   t_score -->|"scored"| match
   t_decide -->|"decisions"| match
   match --> t_matched

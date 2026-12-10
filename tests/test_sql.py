@@ -142,7 +142,7 @@ class Recorded:  # a BigQuery client that records what it was sent
 
 
 def test_bigquery_runs_the_sql_as_written_in_one_session_with_the_dataset_s_tables_and_functions():
-    module = SimpleNamespace(QueryJobConfig=lambda **k: SimpleNamespace(**k), ConnectionProperty=lambda key, value: SimpleNamespace(key=key, value=value),
+    module = SimpleNamespace(QueryJobConfig=SimpleNamespace, ConnectionProperty=lambda key, value: SimpleNamespace(key=key, value=value),
                              ScalarQueryParameter=lambda name, kind, value: (name, kind, value), ArrayQueryParameter=lambda name, kind, value: (name, kind, value))
     client = Recorded()
     engine = BigQuery("p.run_main", client=client, bigquery=module)
@@ -169,6 +169,7 @@ def test_the_cost_estimator_bills_the_columns_a_statement_reads_whole_and_an_upd
 
 def test_a_statement_s_empty_twin_makes_the_same_columns():  # a `-- when: NOT â€¦` twin, made when its statement isn't run
     import sqlglot
+
     from nayose import SQL, WRITE, statements, when
     for f in SQL.glob("*.sql"):
         made = {}
@@ -184,11 +185,12 @@ def test_a_statement_s_empty_twin_makes_the_same_columns():  # a `-- when: NOT â
 def test_records_sql_names_a_record_s_fields_alike_each_time():  # made's UNION ALL pairs its two sides' columns by position
     import sqlglot
     from sqlglot import exp
+
     from nayose import SQL, statements
     trees = [sqlglot.parse_one(s, read="bigquery") for s in statements((SQL / "records.sql").read_text(encoding="utf-8"))]
     trees = [t.expressions[0] if isinstance(t, exp.Block) else t for t in trees]  # a comment after its ';'
     columns = next([c.name for c in t.this.expressions] for t in trees if isinstance(t, exp.Create) and t.this.this.name == "records")
-    fields = columns[:columns.index("company_name") + 1] + ["customer", "batch"]  # its fields, before their copies
+    fields = [*columns[:columns.index("company_name") + 1], "customer", "batch"]  # its fields, before their copies
     made = next(c.this for t in trees for c in t.find_all(exp.CTE) if c.alias == "made")
     redone = [t.expression for t in trees if isinstance(t, exp.Create) and t.this.name == "redone"]
     assert len(redone) == 2 and all([e.alias_or_name for e in s.selects] == fields for s in [made.left, made.right, *redone])
@@ -197,6 +199,7 @@ def test_records_sql_names_a_record_s_fields_alike_each_time():  # made's UNION 
 def test_a_row_a_function_reads_is_of_a_narrow_table():  # BigQuery may bill a row passed whole as every column of its table
     import sqlglot
     from sqlglot import exp
+
     from nayose import SQL, statements
     from nayose.engines import TEMP_FUNCTION
     for f in SQL.glob("*.sql"):
@@ -212,6 +215,7 @@ def test_a_row_a_function_reads_is_of_a_narrow_table():  # BigQuery may bill a r
 def test_score_sql_names_only_the_rules_and_generators_it_lists():  # a misspelt name would make no key, or skip a rule's test
     import sqlglot
     from sqlglot import exp
+
     from nayose import SQL, WRITE, statements
     made = {m["table"]: sqlglot.parse_one(s, read="bigquery")
             for s in statements((SQL / "score.sql").read_text(encoding="utf-8")) if (m := WRITE.match(s))}
@@ -234,6 +238,7 @@ def test_every_line_of_the_sql_is_at_most_120_characters_its_strings_aside(path)
 
 def test_a_regexp_extract_within_another_is_translated_too():  # NULL where nothing matches, as BigQuery's, at any depth
     import duckdb
+
     from nayose.engines import duckdb_sql
     sql = "SELECT REGEXP_EXTRACT(COALESCE(REGEXP_EXTRACT('abc', r'[0-9]+'), 'z9'), r'[0-9]') AS x"
     assert duckdb.sql(duckdb_sql(sql)).fetchall() == [("9",)]  # untranslated, the inner gives '' and COALESCE keeps it
@@ -292,7 +297,7 @@ def test_no_column_is_read_bare_where_a_from_item_of_its_name_is_in_scope():  # 
                 assert not unknown, f"{path.name} reads {unknown}, whose columns this test doesn't know: {sql[:80]}"
                 for col in scope.columns:
                     item = None if col.table else scope.sources.get(col.name)
-                    if item is None or isinstance(item, Scope) and isinstance(item.expression, exp.Unnest):
+                    if item is None or (isinstance(item, Scope) and isinstance(item.expression, exp.Unnest)):
                         continue
                     if any(col.name in columns_of(source, tables) for source in scope.sources.values()):
                         clashes.append(f"{path.name}: {col.name} in {str(col.parent)[:60]}")
@@ -305,13 +310,7 @@ def test_no_column_is_read_bare_where_a_from_item_of_its_name_is_in_scope():  # 
 
 
 # GoogleSQL's reserved keywords, from https://cloud.google.com/bigquery/docs/reference/standard-sql/lexical#reserved_keywords
-RESERVED = set("""
-ALL AND ANY ARRAY AS ASC ASSERT_ROWS_MODIFIED AT BETWEEN BY CASE CAST COLLATE CONTAINS CREATE CROSS CUBE CURRENT DEFAULT
-DEFINE DESC DISTINCT ELSE END ENUM ESCAPE EXCEPT EXCLUDE EXISTS EXTRACT FALSE FETCH FOLLOWING FOR FROM FULL GRAPH_TABLE
-GROUP GROUPING GROUPS HASH HAVING IF IGNORE IN INNER INTERSECT INTERVAL INTO IS JOIN LATERAL LEFT LIKE LIMIT LOOKUP MERGE
-NATURAL NEW NO NOT NULL NULLS OF ON OR ORDER OUTER OVER PARTITION PRECEDING PROTO QUALIFY RANGE RECURSIVE RESPECT RIGHT
-ROLLUP ROWS SELECT SET SOME STRUCT TABLESAMPLE THEN TO TREAT TRUE UNBOUNDED UNION UNNEST USING WHEN WHERE WINDOW WITH
-WITHIN""".split())
+RESERVED = {"ALL", "AND", "ANY", "ARRAY", "AS", "ASC", "ASSERT_ROWS_MODIFIED", "AT", "BETWEEN", "BY", "CASE", "CAST", "COLLATE", "CONTAINS", "CREATE", "CROSS", "CUBE", "CURRENT", "DEFAULT", "DEFINE", "DESC", "DISTINCT", "ELSE", "END", "ENUM", "ESCAPE", "EXCEPT", "EXCLUDE", "EXISTS", "EXTRACT", "FALSE", "FETCH", "FOLLOWING", "FOR", "FROM", "FULL", "GRAPH_TABLE", "GROUP", "GROUPING", "GROUPS", "HASH", "HAVING", "IF", "IGNORE", "IN", "INNER", "INTERSECT", "INTERVAL", "INTO", "IS", "JOIN", "LATERAL", "LEFT", "LIKE", "LIMIT", "LOOKUP", "MERGE", "NATURAL", "NEW", "NO", "NOT", "NULL", "NULLS", "OF", "ON", "OR", "ORDER", "OUTER", "OVER", "PARTITION", "PRECEDING", "PROTO", "QUALIFY", "RANGE", "RECURSIVE", "RESPECT", "RIGHT", "ROLLUP", "ROWS", "SELECT", "SET", "SOME", "STRUCT", "TABLESAMPLE", "THEN", "TO", "TREAT", "TRUE", "UNBOUNDED", "UNION", "UNNEST", "USING", "WHEN", "WHERE", "WINDOW", "WITH", "WITHIN"}
 
 
 def reserved(sql: str) -> set[str]:

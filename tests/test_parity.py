@@ -122,7 +122,7 @@ def test_a_lookup_writes_none_of_the_run_s_tables_even_without_a_transaction(tmp
     assert not [s for s in sent if re.match(r"(?:\s*--[^\n]*\n)*\s*CREATE (OR REPLACE )?(VIEW|TABLE)", s)]  # every table made temporary: on BigQuery a view reads the run's
     for sql in ("INSERT INTO scored SELECT * FROM batch_scored", "INSERT records SELECT 1", "DELETE records WHERE TRUE", "TRUNCATE TABLE records",
                 "MERGE INTO records USING x ON TRUE WHEN MATCHED THEN DELETE", "ALTER TABLE records ADD COLUMN x INT64", "DROP TABLE records"):
-        with pytest.raises(ValueError, match="would write the run's|can't tell what"):  # a write it can't make temporary: refused
+        with pytest.raises(ValueError, match=r"would write the run's|can't tell what"):  # a write it can't make temporary: refused
             nayose.for_lookup(sql, set())
     for sql in ("CREATE TABLE x AS SELECT 1", "CREATE OR REPLACE TABLE `x` CLUSTER BY k AS SELECT 1 AS k", "/* c */ CREATE  OR REPLACE VIEW x AS SELECT 1"):
-        assert nayose.for_lookup(sql, set()).lstrip("/* c */ ").startswith("CREATE OR REPLACE TEMP TABLE x AS SELECT 1")
+        assert nayose.for_lookup(sql, set()).removeprefix("/* c */ ").startswith("CREATE OR REPLACE TEMP TABLE x AS SELECT 1")

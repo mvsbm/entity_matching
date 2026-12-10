@@ -9,18 +9,19 @@ statement's table written and tables read come from its parse; a temporary table
 arrows it carries, so an arrow joins two of the run's tables (or a table loaded into the dataset: input, given),
 named by the stage that writes its end.
 """
+import itertools
 import sys
 from pathlib import Path
 
 import sqlglot
 from sqlglot import exp
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))  # this checkout's nayose
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's nayose
 
 import nayose
 from nayose.procedures import ARGUMENTS, JOBS, TEMP_TABLE, in_procedure, stage_statements
 
+ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "docs" / "dataflow.md"
 LOADED = ("input", "given")  # tables a job reads that no stage writes: files
 
@@ -45,7 +46,7 @@ def flows(job: str) -> tuple[dict[str, dict[str, str]], set[str], set[str]]:
         reads = {t.name for t in tree.find_all(exp.Table) if t is not target and t.name and t.name not in ctes}
         if "VIEW" in nayose.verb_of(head):
             views.add(head["table"])
-        made.setdefault(head["table"], {}).update({r: stage for r in reads - {head["table"]}})
+        made.setdefault(head["table"], {}).update(dict.fromkeys(reads - {head["table"]}, stage))
     return made, folded | views, views
 
 
@@ -107,7 +108,7 @@ FILES = {  # each SQL file: in short, and in the code
                   "`no_match` and those already one entity (`gold`), with both records' fields, each level's label and bits (`model`), `household()`, and "
                   "empty `decision` and `why`."),
     "report.sql": ("The run's counts for `report.txt`, never a record's value.",
-                   "The `report_*` temporary tables `nayose.report_text` prints: counts, each field's fill and look "
+                   "The `report_*` temporary tables `nayose.reporting.report_text` prints: counts, each field's fill and look "
                    "(`[report.looks]`), score bands, each generator's candidates."),
     "lookup.sql": ("Finds which entities one record would match, changing nothing.",
                    "After `records.sql` and `score.sql` ran on the asked record in temporary tables (`nayose.lookup`): "
@@ -152,6 +153,7 @@ def schema() -> dict[str, list[tuple[str, str]]]:
     types them: a small generated population built in memory."""
     import tempfile
     from dataclasses import replace
+
     from design.generate import generate, load_reference, load_spec
     from nayose.engines import DuckDB
     with tempfile.TemporaryDirectory() as tmp:
@@ -189,7 +191,7 @@ def jobs() -> str:
         reads[job] = {s for s, _, _ in found} - writes[job] - set(LOADED)
         stages = [stage for stage, _ in JOBS[job]]
         lines.append(f"  subgraph {job}_job[{job}]")
-        lines += [f"    {job}_{a}[{a}] --> {job}_{b}[{b}]" for a, b in zip(stages, stages[1:])]
+        lines += [f"    {job}_{a}[{a}] --> {job}_{b}[{b}]" for a, b in itertools.pairwise(stages)]
         lines.append("  end")
     for a in JOBS:
         for b in JOBS:
@@ -200,10 +202,8 @@ def jobs() -> str:
 
 def diagram(job: str) -> str:
     lines, found = ["```mermaid", "flowchart LR"], edges(job)
-    for n in sorted({x for s, t, _ in found for x in (s, t)}):
-        lines.append(f"  {n}[/{n}/]" if n in LOADED else f"  {n}[({n})]")
-    for s, t, stage in found:
-        lines.append(f"  {s} -->|{stage}| {t}")
+    lines += [f"  {n}[/{n}/]" if n in LOADED else f"  {n}[({n})]" for n in sorted({x for s, t, _ in found for x in (s, t)})]
+    lines += [f"  {s} -->|{stage}| {t}" for s, t, stage in found]
     return "\n".join([*lines, "```"])
 
 
