@@ -14,7 +14,6 @@ import pytest
 import sqlglot
 
 import nayose
-
 from nayose.engines import bigquery_literal
 from nayose.procedures import ARGUMENTS, functions, in_dataset, procedures, stubs
 from test_sql import reserved
@@ -25,7 +24,7 @@ FILE_BUDGET = 85  # the most tracked files the repository holds: CONTRIBUTING.md
 
 
 def test_the_repository_holds_no_more_files_than_its_budget():
-    tracked = subprocess.run(["git", "ls-files"], cwd=DEPLOY.parent, capture_output=True, text=True)
+    tracked = subprocess.run(["git", "ls-files"], cwd=DEPLOY.parent, capture_output=True, text=True, check=False)
     if tracked.returncode:
         pytest.skip("not a git checkout: no tracked files to count")
     count = len(tracked.stdout.splitlines())
@@ -174,7 +173,7 @@ class Recorded:  # a BigQuery client that records what it is sent
         assert job_retry is None, job_retry  # a CALL begun again from its first statement loses the batch's records
         self.sent.append(sql)
         self.labels = getattr(job_config, "labels", None)  # the last query's
-        return SimpleNamespace(result=lambda: [], session_info=SimpleNamespace(session_id="s1"))
+        return SimpleNamespace(result=list, session_info=SimpleNamespace(session_id="s1"))
 
     def load_table_from_dataframe(self, frame, table, job_config=None):
         self.loaded.append((table, len(frame), len(self.sent)))  # and how many statements came before
@@ -205,7 +204,7 @@ def listed(job_config) -> bool:
     return getattr(job_config.parquet_options, "enable_list_inference", False)
 
 
-MODULE = SimpleNamespace(QueryJobConfig=lambda **k: SimpleNamespace(**k), ConnectionProperty=lambda key, value: SimpleNamespace(key=key, value=value),
+MODULE = SimpleNamespace(QueryJobConfig=SimpleNamespace, ConnectionProperty=lambda key, value: SimpleNamespace(key=key, value=value),
                          LoadJobConfig=LoadJobConfig, ScalarQueryParameter=lambda *a: a,
                          ArrayQueryParameter=lambda *a: a, ParquetOptions=SimpleNamespace)
 
@@ -237,6 +236,7 @@ def test_the_smoke_run_makes_every_column_the_mapping_reads_and_checks_each_colu
 
 def test_data_console_holds_what_scripts_console_files_writes(tmp_path):  # docs/console.md's first test, never stale
     import pyarrow.parquet as pq
+
     from nayose.procedures import CONSOLE_DATASET
     spec = importlib.util.spec_from_file_location("console_files", DEPLOY.parent / "scripts" / "console_files.py")
     files = importlib.util.module_from_spec(spec)
@@ -271,13 +271,13 @@ def test_the_deploy_makes_stubs_then_the_functions_then_the_procedures():
     assert made[3].startswith("CREATE OR REPLACE FUNCTION `p.run`.cl_") and made[-1].startswith("CREATE OR REPLACE PROCEDURE `p.run`.match(")
     every = [*stubs("p.run"), *functions("p.run"), *procedures("p.run")]
     assert not client.loaded and [s for s in client.sent if s in every] == every  # each once, in this order
-    for stub, real in zip(stubs("p.run"), [s for s in made if s.startswith("CREATE OR REPLACE PROCEDURE") and " OPTIONS" in s]):
+    for stub, real in zip(stubs("p.run"), [s for s in made if s.startswith("CREATE OR REPLACE PROCEDURE") and " OPTIONS" in s], strict=True):
         assert stub.split("\n")[0] == real.split(" OPTIONS")[0]  # each stub takes what its job's procedure takes
 
 
 def test_a_job_loads_its_input_into_the_dataset_and_calls_its_procedure(monkeypatch):
     run = script("run")
-    monkeypatch.setattr(run.nayose, "report_text", lambda engine, steps, job: f"report of a {job}")
+    monkeypatch.setattr(run, "report_text", lambda engine, steps, job: f"report of a {job}")
     client = Recorded()
     assert run.main(["p.run", "build", "gs://b/in/records.parquet"], client=client, bigquery=MODULE) == 0
     assert client.loaded == [("p.run.input", ["gs://b/in/records.parquet"])] and "CALL `p.run`.build(TRUE)" in client.sent
@@ -416,7 +416,7 @@ def interrupt(*args, **kwargs):  # Ctrl-C
 
 def test_a_job_on_bigquery_is_all_or_nothing_and_says_how_each_way_it_ends(monkeypatch, capsys):
     run = script("run")
-    monkeypatch.setattr(run.nayose, "report_text", lambda engine, steps, job: "")
+    monkeypatch.setattr(run, "report_text", lambda engine, steps, job: "")
     build = ["p.run", "build", "gs://b/x.parquet"]
     before = {"records": 1, "scored": 1, "decisions": 1}
     made = {"records": 2, "scored": None, "report_steps": 2}  # what the procedure leaves: one replaced, one dropped, one new
@@ -478,7 +478,7 @@ def test_a_job_on_bigquery_is_all_or_nothing_and_says_how_each_way_it_ends(monke
     marked = Tables(before, made, fail=["ALTER TABLE `p.run`.job_running RENAME"])  # a job done, its mark left: an undo would take it back
     code, said = ends(marked)
     assert code == 1 and said["finished"] and "drop the mark alone" in said["fix"] and "never undo" in said["fix"]
-    monkeypatch.setattr(run.nayose, "report_text", lambda engine, steps, job: 1 / 0)
+    monkeypatch.setattr(run, "report_text", lambda engine, steps, job: 1 / 0)
     unreported = Tables(before, made)
     code, said = ends(unreported)
     assert code == 1 and said["finished"] and said["failed"] == "report.txt" and said["error"] == "division by zero"
@@ -509,7 +509,7 @@ def test_a_job_on_bigquery_is_all_or_nothing_and_says_how_each_way_it_ends(monke
     assert (code, said["fix"]) == (2, "deploy again") and unfinished.tables == before
     raced = Tables(before, made, fail=["raced"])  # another job marked the dataset first: this one waits, and undoes nothing
     assert ends(raced)[0] == 75 and raced.tables == {**before, "job_running": "mark"}
-    monkeypatch.setattr(run.nayose, "report_text", lambda engine, steps, job: "")  # report.txt works again
+    monkeypatch.setattr(run, "report_text", lambda engine, steps, job: "")  # report.txt works again
     lost = Tables(before, made, fail=["mark answer lost"])  # this job's own mark made, its answer lost: the job goes on
     assert ends(lost)[0] == 0 and lost.tables == after
     stub = {"build": "\nBEGIN\nSELECT ERROR('" + run.UNFINISHED + "');\nEND"}  # a deploy under way, done before the CALL

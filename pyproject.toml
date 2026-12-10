@@ -15,12 +15,22 @@ include = ["nayose*", "design*"]  # design: the generator and the evaluation, lo
 "nayose" = ["*.js", "*.toml", "*.sql", "sql/*.sql"]  # the method (sql/), its values and mapping, the comparison functions in JavaScript
 
 [tool.ruff]
+src = [".", "tests", "deploy"]  # this repository's own modules, for the order of imports
 line-length = 120  # CONTRIBUTING.md rule 9, held for the prod code (nayose/, deploy/): see per-file-ignores
 
 [tool.ruff.lint]
-# names unused or never defined; an error re-raised without its cause; datetime.UTC; the calls banned below; long lines;
-# a function with more than 10 paths through it (McCabe's limit)
-select = ["F", "B904", "UP017", "TID251", "E501", "C901"]
+# The standard sets: pycodestyle and pyflakes (E, W, F), import order (I), newer Python's forms (UP), likely bugs (B, PLE,
+# PLW), annotations (ANN), a function's paths (C90), comprehensions (C4), times without a zone (DTZ), slow loops (PERF),
+# pathlib (PTH), needless code (PIE, RET, SIM), ruff's own (RUF), and the calls banned below (TID251)
+select = ["E", "W", "F", "I", "UP", "B", "PLE", "PLW", "ANN", "C90", "C4", "DTZ", "PERF", "PTH", "PIE", "RET", "SIM",
+          "RUF", "TID251"]
+ignore = [
+    "C408",  # dict(name=value): how this code writes a row, its names unquoted
+    "RUF001", "RUF002", "RUF003",  # characters that look like others: Japanese text, full-width digits and Greek are meant
+]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
 
 [tool.ruff.lint.mccabe]
 max-complexity = 10  # CONTRIBUTING.md rule 9, held for the prod code
@@ -29,9 +39,9 @@ max-complexity = 10  # CONTRIBUTING.md rule 9, held for the prod code
 "pandas.read_parquet".msg = "use pyarrow.parquet.read_table(...).to_pandas(): Arrow opens the file, so a job can't hang at exit"
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["TID251", "E501", "C901"]  # a test's own process, which exits by itself; not prod code
-"scripts/*" = ["E501", "C901"]  # design time: not prod code
-"design/*" = ["E501", "C901"]
+"tests/*" = ["TID251", "E501", "C901", "ANN", "E731"]  # a test's own process, which exits by itself; not prod code
+"scripts/*" = ["E501", "C901", "ANN"]  # design time: not prod code
+"design/*" = ["E501", "C901", "ANN"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

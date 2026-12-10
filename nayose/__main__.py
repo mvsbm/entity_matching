@@ -32,16 +32,17 @@ import sys
 import tempfile
 import threading
 import time
+import typing
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import duckdb
 import pyarrow.parquet as pq
 
 import nayose
-from nayose import InputError
-from nayose.engines import DuckDB, bigquery_literal
+from nayose import InputError, reporting
+from nayose.engines import DuckDB, bigquery_literal, sql_text
 from nayose.procedures import CONSOLE_DATASET, GIVEN_MODEL
-from nayose.reporting import band_sql, report_reviewed
 
 RUN = "run.duckdb"
 BIGQUERY_MODEL = "bigquery_model.sql"  # a build's model, as BigQuery's build keeps it (docs/console.md)
@@ -149,7 +150,7 @@ class Progress:
             threading.Thread(target=self.draw, daemon=True).start()
         return self
 
-    def __exit__(self, kind, *_) -> None:
+    def __exit__(self, kind: type[BaseException] | None, *_: object) -> None:
         nayose.ON_STATEMENT = None
         self.stop.set()
         with DRAWING:
@@ -201,7 +202,7 @@ def files(given: str) -> list[Path]:
     if path.is_dir():
         found = sorted(path.glob("*.parquet"))
     else:
-        found = [path] if path.is_file() else sorted(map(Path, glob.glob(given)))
+        found = [path] if path.is_file() else sorted(map(Path, glob.glob(given)))  # noqa: PTH207 (takes an absolute one)
     if not found:
         raise InputError(f"{given}: no Parquet file there",
                          fix="give a Parquet file, a folder of them, or a quoted glob")
@@ -209,7 +210,7 @@ def files(given: str) -> list[Path]:
 
 
 @contextlib.contextmanager
-def writing(out: Path, make: bool = False, compute: dict | None = None):
+def writing(out: Path, make: bool = False, compute: dict | None = None) -> Iterator[DuckDB]:
     """Give the run in `out` to write, on a copy that is put in place whole when the job is done.
 
     The job holds the folder's lock, which the system releases when the process ends, even if it dies. With `make`,
@@ -219,7 +220,7 @@ def writing(out: Path, make: bool = False, compute: dict | None = None):
         raise InputError(f"no run at {out}",
                          fix=f"check the path, or build one: python -m nayose build FILE --out {out}")
     out.mkdir(parents=True, exist_ok=True)
-    with open(out / ".lock", "w") as lock:
+    with (out / ".lock").open("w") as lock:
         if not locked(lock):
             raise Busy(f"another job is writing the run in {out}",
                        fix="wait for it to finish: a run takes one writer at a time")
@@ -232,17 +233,17 @@ def writing(out: Path, make: bool = False, compute: dict | None = None):
         try:
             yield engine
             engine.close()  # before the rename: Windows can't replace an open file
-            os.replace(new, out / RUN)
+            new.replace(out / RUN)
         finally:
             engine.close()  # a job that failed too; a second close does nothing
             new.unlink(missing_ok=True)
 
 
 @contextlib.contextmanager
-def reading(out: Path, copy: bool = True):
+def reading(out: Path, copy: bool = True) -> Iterator[DuckDB]:
     """Give the run in `out` to read: on a copy of its own (a match's statements write), or in place with `copy` False.
 
-    A lookup's statements write temporary tables alone, so it reads the run itself, read-only: a writer's os.replace
+    A lookup's statements write temporary tables alone, so it reads the run itself, read-only: a writer's rename
     leaves a file that is open as it was. Windows can't do that, so a lookup there works on a copy too.
     """
     if not (out / RUN).is_file():
@@ -259,7 +260,7 @@ def reading(out: Path, copy: bool = True):
             engine.close()
 
 
-def locked(f) -> bool:
+def locked(f: typing.IO) -> bool:
     """Take an exclusive lock on the open file `f` until it closes, and return whether it was free.
 
     The lock is flock on POSIX, and a byte's lock on Windows.
@@ -276,7 +277,7 @@ def locked(f) -> bool:
         return False
 
 
-def timed(steps: dict, name: str, do, *args) -> None:
+def timed(steps: dict[str, float], name: str, do: Callable[..., None], *args: object) -> None:
     """Run a stage, keep its seconds in `steps`, and say them on stderr."""
     t = time.perf_counter()
     do(*args)
@@ -293,7 +294,7 @@ def build(a: argparse.Namespace) -> dict:
                              f"python -m nayose build {a.given} --out {out} --overwrite")
     with writing(out, make=True, compute=limits(a)) as engine, Progress(out, "build", engine):
         if (out / RUN).is_file() and (decisions_file := saved_decisions(out)):  # they stay with the run replacing it
-            engine.con.execute(f"CREATE TABLE decisions AS SELECT * FROM read_parquet('{decisions_file}')")
+            engine.con.execute(f"CREATE TABLE decisions AS SELECT * FROM read_parquet({sql_text(decisions_file)})")
             Path(decisions_file).unlink()
         nayose.build(engine, given, timed=functools.partial(timed, steps))
         (out / BIGQUERY_MODEL).write_text(bigquery_model(engine.value("SELECT fitted FROM fit")), encoding="utf-8")
@@ -326,7 +327,7 @@ def saved_decisions(out: Path) -> str | None:
         path = out / "decisions.parquet"
         round_ = "batch AS round" if "batch" in columns else "round"
         con.execute(f"COPY (SELECT id_l, id_r, decision, why, {round_}, latest FROM decisions) "
-                    f"TO '{path}' (FORMAT parquet)")
+                    f"TO {sql_text(str(path))} (FORMAT parquet)")
         return str(path)
     finally:
         con.close()
@@ -362,9 +363,10 @@ def decide(a: argparse.Namespace) -> dict:
         stored, matches, entities = engine.rows(
             "SELECT (SELECT COUNT(*) FROM decisions), COUNT(CASE WHEN latest AND decision = 'match' THEN 1 END), "
             "(SELECT COUNT(DISTINCT entity) FROM gold) FROM decisions")[0]
-        if (a.out / "report.txt").is_file():  # its last section, REVIEWED, made again with these decisions
-            kept = (a.out / "report.txt").read_text(encoding="utf-8").partition("REVIEWED  (")[0]
-            (a.out / "report.txt").write_text(kept + "\n".join(report_reviewed(engine)) + "\n", encoding="utf-8")
+        page = a.out / "report.txt"
+        if page.is_file():  # its last section, REVIEWED, made again with these decisions
+            kept = page.read_text(encoding="utf-8").partition("REVIEWED  (")[0]
+            page.write_text(kept + "\n".join(reporting.report_reviewed(engine)) + "\n", encoding="utf-8")
     seconds = round(time.perf_counter() - t, 2)
     return dict(decisions=stored - before, matches=matches, entities=entities, seconds=seconds)
 
@@ -377,12 +379,12 @@ def match(a: argparse.Namespace) -> dict:
     with reading(a.out) as engine:
         nayose.unchanged(engine, nayose.build_again("match", a.out))
         nayose.match(engine, a.threshold)
-        band = band_sql(nayose.values_of("report")["edges"])  # a sample: as many pairs from each band, by hash
+        band = reporting.band_sql(nayose.values_of("report")["edges"])  # a sample: as many pairs a band, by hash
         bands = engine.con.execute(f"SELECT COUNT(DISTINCT {band}) FROM matched").fetchone()[0]
         spread = (f"QUALIFY ROW_NUMBER() OVER (PARTITION BY {band} ORDER BY hash(id_l, id_r)) "
                   f"<= {max(1, a.sample // max(bands, 1))}") if a.sample else ""
         pairs = engine.con.execute(f"COPY (SELECT * FROM matched {spread} ORDER BY points DESC, id_l, id_r) "
-                                   f"TO '{into}' (FORMAT parquet)").fetchone()[0]
+                                   f"TO {sql_text(str(into))} (FORMAT parquet)").fetchone()[0]
     return dict(pairs=pairs, threshold=a.threshold, into=str(into), seconds=round(time.perf_counter() - t, 2))
 
 
@@ -430,7 +432,7 @@ def report(engine: DuckDB, out: Path, steps: dict, job: str) -> None:
     """Write report.txt beside the run: what it holds and how it was made. A progress line counts it a statement."""
     tell, started = nayose.ON_STATEMENT or (lambda *_: None), time.perf_counter()
     tell("report")
-    (out / "report.txt").write_text(nayose.report(engine, steps, job), encoding="utf-8")
+    (out / "report.txt").write_text(reporting.report(engine, steps, job), encoding="utf-8")
     tell("report", time.perf_counter() - started)
 
 

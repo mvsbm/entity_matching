@@ -17,9 +17,11 @@ files as a table).
 import contextlib
 import functools
 import importlib
+import itertools
 import re
 import shutil
 import tempfile
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 
 import duckdb
@@ -174,7 +176,7 @@ def groups(regex: str) -> int:
     return re.compile(re.sub(r"\\[pP](?:\{[^}]*\}|[A-Za-z])", r"\\w", python)).groups
 
 
-def compare(name: str, cut: bool = False):
+def compare(name: str, cut: bool = False) -> Callable[..., pa.Array]:
     """Return cl_<name>(a, b) for DuckDB, as rapidfuzz scores it: by character, and NULL where either side is NULL.
 
     With `cut`, return cl_<name>_cut(a, b, threshold): the same score wherever it passes the threshold, and a failing
@@ -190,9 +192,8 @@ def compare(name: str, cut: bool = False):
         early = {} if t is None else {"score_cutoff": min(max(t - 1e-6, 0.0), 1.0) if similarity else max(int(t), 0)}
         scores = process.cpdist(x, y, scorer=scorer, **early)
         return pa.array(np.asarray(scores, dtype=float), mask=null.to_numpy(zero_copy_only=False))
-    if cut:  # two separate signatures: DuckDB counts a function's parameters
-        return lambda a, b, threshold: f(a, b, threshold)
-    return lambda a, b: f(a, b, None)
+
+    return f if cut else lambda a, b: f(a, b, None)  # two signatures: DuckDB counts a function's parameters
 
 
 NATIVE = {"jaro_winkler": "jaro_winkler_similarity(a, b)", "levenshtein": "levenshtein(a, b)",
@@ -231,7 +232,7 @@ def one_byte_hash(a: pa.Array) -> pa.Array:
     points = np.frombuffer("".join(filled).encode("utf-32-le"), dtype=np.uint32)
     text = (33 + points % 94).astype(np.uint8).tobytes().decode("ascii")
     ends = np.cumsum([len(v) for v in filled], dtype=np.int64)
-    parts = iter(text[s:e] for s, e in zip(np.concatenate(([0], ends[:-1])), ends))
+    parts = (text[s:e] for s, e in itertools.pairwise([0, *ends.tolist()]))
     return pa.array([None if v is None else next(parts) for v in values], pa.string())
 
 
@@ -242,6 +243,16 @@ def nfkc(a: pa.Array) -> pa.Array:
     same but one assigned since (U+A7F1).
     """
     return pc.utf8_normalize(a.cast(pa.string()), form="NFKC")
+
+
+def sql_text(s: str) -> str:
+    """Return `s` as DuckDB's SQL writes a string: a constant, so DuckDB compiles a regex once, not a row at a time."""
+    return "'" + s.replace("'", "''") + "'"
+
+
+def quoted(name: str) -> str:
+    """Return a table's or a column's name as DuckDB's SQL quotes it, whatever its characters."""
+    return '"' + name.replace('"', '""') + '"'
 
 
 class DuckDB:
@@ -266,7 +277,7 @@ class DuckDB:
             settings["temp_directory"] = self.spill
         self.con.execute("SET enable_progress_bar = false")
         for key, value in settings.items():
-            self.con.execute(f"SET {key} = '{value}'")
+            self.con.execute(f"SET {key} = {sql_text(str(value))}")
         # the portable hash: MD5's first 15 hex digits as an integer, as BigQuery's er_hash (functions())
         self.con.execute("CREATE OR REPLACE TEMP MACRO er_hash(x) AS "
                          "('0x' || substr(md5(coalesce(CAST(x AS VARCHAR), '')), 1, 15))::BIGINT")
@@ -317,7 +328,8 @@ class DuckDB:
         finally:
             self.con.unregister("nayose_put")
 
-    def read_parquet(self, table: str, files: list[Path], columns: list[str] = (), lists: list[str] = ()) -> None:
+    def read_parquet(self, table: str, files: list[Path], columns: Sequence[str] = (),
+                     lists: Sequence[str] = ()) -> None:
         """Make Parquet files the temporary view `table`, their columns joined by name.
 
         Each column of each file gets a name of its own (names), and each of `columns` the files lack is added, as
@@ -326,30 +338,27 @@ class DuckDB:
         only the columns it names, a row group at a time, so a wide file costs no memory for the columns no step
         reads. Text that isn't UTF-8 is refused where it is read (the mapping reads every column).
         """
-        def quote(n: str) -> str:
-            return '"' + n.replace('"', '""') + '"'
-
         files_read = " UNION ALL BY NAME ".join(
-            f"SELECT * FROM read_parquet('{str(f).replace(chr(39), chr(39) * 2)}') "
-            f"AS t({', '.join(map(quote, names(pq.read_schema(f).names)))})" for f in files)
+            f"SELECT * FROM read_parquet({sql_text(str(f))}) "
+            f"AS t({', '.join(map(quoted, names(pq.read_schema(f).names)))})" for f in files)
         for kind in ("TABLE", "VIEW"):  # whichever an earlier load left (DuckDB drops a name of its own kind only)
             with contextlib.suppress(duckdb.CatalogException):
-                self.con.execute(f"DROP {kind} IF EXISTS {quote(table)}")
-        self.con.execute(f"CREATE TEMP VIEW {quote(table)} AS {files_read}")
+                self.con.execute(f"DROP {kind} IF EXISTS {quoted(table)}")
+        self.con.execute(f"CREATE TEMP VIEW {quoted(table)} AS {files_read}")
         have = {n.casefold(): (n, kind) for n, kind in self.columns(table)}
         listed = {c.casefold() for c in lists}
-        plain = [quote(have[c.casefold()][0]) for c in columns
+        plain = [quoted(have[c.casefold()][0]) for c in columns
                  if c.casefold() in listed and c.casefold() in have and not have[c.casefold()][1].endswith("[]")]
-        added = [f"CAST(NULL AS {'VARCHAR[]' if c.casefold() in listed else 'VARCHAR'}) AS {quote(c)}"
+        added = [f"CAST(NULL AS {'VARCHAR[]' if c.casefold() in listed else 'VARCHAR'}) AS {quoted(c)}"
                  for c in columns if c.casefold() not in have]
         if plain or added:
             lists_made = ", ".join(f"IF({n} IS NULL, NULL, [CAST({n} AS VARCHAR)]) AS {n}" for n in plain)
-            self.con.execute(f"CREATE OR REPLACE TEMP VIEW {quote(table)} AS SELECT *"
+            self.con.execute(f"CREATE OR REPLACE TEMP VIEW {quoted(table)} AS SELECT *"
                              f"{f' REPLACE ({lists_made})' if plain else ''}{''.join(f', {a}' for a in added)} "
                              f"FROM ({files_read})")
 
     @contextlib.contextmanager
-    def scratch(self):
+    def scratch(self) -> Iterator[None]:
         """Run what follows in a transaction that is rolled back, so whatever its statements write is undone after."""
         self.run("BEGIN TRANSACTION")
         try:
@@ -370,7 +379,7 @@ def method_functions() -> set[str]:
             if (made := TEMP_FUNCTION.match(sql))}
 
 
-def calls_of(names, flags: int = 0) -> re.Pattern:
+def calls_of(names: Iterable[str], flags: int = 0) -> re.Pattern:
     """Return the regex of a call of any of these functions, by its name alone (not yet qualified with a dataset)."""
     return re.compile(r"(?<![\w.`])(" + "|".join(sorted(names, key=len, reverse=True)) + r")\s*\(", flags)
 
@@ -486,7 +495,8 @@ class BigQuery:
         config = self.bigquery.LoadJobConfig(write_disposition="WRITE_TRUNCATE", labels=self.labels)
         self.client.load_table_from_dataframe(frame, f"{self.dataset}.{table}", job_config=config).result()
 
-    def read_parquet(self, table: str, files: list[str], columns: list[str] = (), lists: list[str] = ()) -> None:
+    def read_parquet(self, table: str, files: list[str], columns: Sequence[str] = (),
+                     lists: Sequence[str] = ()) -> None:
         """Load Parquet files in Cloud Storage (gs://…) as the dataset's table, adding each of `columns` they lack.
 
         A Parquet list is read as an array (list inference), a column of `lists` the files lack is added as an array
@@ -511,7 +521,7 @@ class BigQuery:
                 self.run(f"CREATE OR REPLACE TABLE `{table}` AS SELECT * REPLACE ({wrapped}) FROM `{table}`")
 
     @contextlib.contextmanager
-    def scratch(self):
+    def scratch(self) -> Iterator[None]:
         """Run what follows in a session of its own, whose temporary tables end with it (a lookup writes no other)."""
         self.close()
         try:

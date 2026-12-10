@@ -5,9 +5,6 @@
     report_reviewed(engine)           REVIEWED, report.txt's last section, made again by a decide (nayose/__main__.py)
 On DuckDB a build's report.txt also shows what helps make better keys (report_keys), and every report people's
 decisions by points (report_reviewed): the records' values are read in memory, and only counts are written.
-
-The package names both too: __main__.report calls nayose.report, and deploy/run.py nayose.report_text (report.sql
-only names it, in a comment).
 """
 import collections
 import functools
@@ -26,6 +23,7 @@ from rapidfuzz.distance import OSA, Levenshtein
 
 import nayose
 from nayose import BLANK, COMPARISONS, FIELDS, HERE, Engine, em
+from nayose.engines import quoted, sql_text
 
 
 def report(engine: Engine, steps: dict[str, float], job: str) -> str:
@@ -62,17 +60,17 @@ def report_text(engine: Engine, steps: dict[str, float], job: str) -> str:
     return "\n".join(line for section in sections for line in section) + "\n"
 
 
-def number(x) -> str:
+def number(x: float) -> str:
     """Return a count as people read it, with thousands separated: 12,345."""
     return f"{int(x):,}"
 
 
-def number_of(counts) -> Callable[[str], str]:
+def number_of(counts: pd.Series) -> Callable[[str], str]:
     """Return n(column): that column of report.sql's report_counts as people read it (number)."""
     return lambda column: number(counts[column])
 
 
-def percent(x) -> str:
+def percent(x: float | None) -> str:
     """Return a share as report.txt prints it, or a dash where there is none."""
     return "—" if x is None or pd.isna(x) else f"{x:.1%}"
 
@@ -85,8 +83,8 @@ def text_table(df: pd.DataFrame) -> list[str]:
     columns = range(len(df.columns))
     width = [max(len(r[i]) for r in rows) for i in columns]
     numeric = [all(re.fullmatch(r"[-+]?[\d,.]+(%|e[-+]\d+)?|—", r[i]) for r in rows[1:]) for i in columns]
-    return ["  " + "  ".join(v.rjust(w) if right else v.ljust(w) for v, w, right in zip(r, width, numeric)).rstrip()
-            for r in rows]
+    return ["  " + "  ".join(v.rjust(w) if right else v.ljust(w)
+                             for v, w, right in zip(r, width, numeric, strict=True)).rstrip() for r in rows]
 
 
 def report_header(engine: Engine, steps: dict[str, float], added: int | None) -> list[str]:
@@ -100,13 +98,13 @@ def report_header(engine: Engine, steps: dict[str, float], added: int | None) ->
     run = "build" if added is None else f"update of {added:,} new records"
     machine = f"{platform.system()} {platform.machine()}"
     built_by = engine.value("SELECT fingerprint FROM method")  # the build's, as the deploy hashed its mapping
-    return [f"RUN REPORT · {datetime.now():%Y-%m-%d %H:%M} · {run} · no record's value in it",
+    return [f"RUN REPORT · {datetime.now().astimezone():%Y-%m-%d %H:%M %z} · {run} · no record's value in it",
             f"code {code_version()} · method {built_by[:12]}",
             f"python {platform.python_version()} · {engine_line} · {machine}",
             f"{threads} threads · memory limit {memory} · took {sum(steps.values()):,.1f} s", ""]
 
 
-def report_summary(engine: Engine, c: dict, counts, added: int | None, fill: dict) -> list[str]:
+def report_summary(engine: Engine, c: dict, counts: pd.Series, added: int | None, fill: dict) -> list[str]:
     """Return the SUMMARY section: records, pairs scored, entities, and notes on placeholders and empty fields."""
     n = number_of(counts)
     placeholders = engine.rows("SELECT p.field, COUNT(*) FROM placeholders AS p GROUP BY p.field ORDER BY p.field")
@@ -157,7 +155,7 @@ def report_unmapped(engine: Engine, c: dict, looks: dict[str, str]) -> list[str]
     if columns is None or not len(columns):
         return []
     shown = columns.head(30)
-    share = [percent(x) if f else "" for f, x in zip(shown["looks_like"], shown["share"])]
+    share = [percent(x) if f else "" for f, x in zip(shown["looks_like"], shown["share"], strict=True)]
     table = pd.DataFrame(dict(column=shown["column"], filled=shown["filled"].map(percent),
                               distinct=shown["distinct"].map(percent), looks_like=shown["looks_like"], share=share))
     more = [f"  and {len(columns) - len(shown):,} more"] if len(columns) > len(shown) else []
@@ -198,7 +196,7 @@ def report_patterns(engine: Engine, floor: float, shown: int, table: str = "repo
     def band(up: bool) -> str:
         return f"{floor:g} and up" if up else f"below {floor:g}"
 
-    def level(x, k: str) -> str:
+    def level(x: pd.Series, k: str) -> str:
         gamma = x[f"gamma_{k}"]
         return "missing" if pd.isna(gamma) or gamma < 0 else label_of[k, int(gamma)]
 
@@ -225,7 +223,7 @@ def report_entities(engine: Engine) -> list[str]:
     return ["ENTITIES  (size: how many)", "  " + " · ".join(counted), ""]
 
 
-def report_steps(counts, notes: dict, steps: dict[str, float]) -> list[str]:
+def report_steps(counts: pd.Series, notes: dict, steps: dict[str, float]) -> list[str]:
     """Return the STEPS section: each stage's seconds, with what it made."""
     n = number_of(counts)
     facts = dict(
@@ -286,9 +284,9 @@ def report_model(engine: Engine, c: dict, notes: dict) -> list[str]:
     grown = engine.value("SELECT COUNT(*) FROM records") / max(int(fit_row["records"]), 1) - 1
     if grown >= float(c["fit"]["rebuild_after"]):  # a pair drifts k·log2(1 + grown) bits: k exact levels
         head += f"\n  the run has grown {grown:.0%} since its build, whose u it scores with: build again"
-    em = []
+    learned = []
     if notes.get("em_pairs"):
-        em.append("  EM learned from: " + " · ".join(f"{k} {v:,} pairs" for k, v in notes["em_pairs"].items()))
+        learned.append("  EM learned from: " + " · ".join(f"{k} {v:,} pairs" for k, v in notes["em_pairs"].items()))
     table = pd.DataFrame(dict(comparison=levels["comparison"], level=levels["label"],
                               m=levels["file_m"].map(lambda x: f"{x:.4f}" if x >= 1e-3 else f"{x:.2e}"),
                               u=levels["file_u"].map(lambda x: f"{x:.2e}"),
@@ -298,10 +296,10 @@ def report_model(engine: Engine, c: dict, notes: dict) -> list[str]:
                                         "FROM level_bits AS w, name_counts AS c GROUP BY w.name_most")[0]
     named = [f"  name exact weighs by its name: {most:.2f} bits for a name two records hold, {commonest:.2f} for the "
              f"commonest, held by {number(held)}; the level's bits above are its average"]
-    return [head, *em, *text_table(table), *adjusted, *named, ""]
+    return [head, *learned, *text_table(table), *adjusted, *named, ""]
 
 
-def report_blocks(generators: pd.DataFrame, counts) -> list[str]:
+def report_blocks(generators: pd.DataFrame, counts: pd.Series) -> list[str]:
     """Return the BLOCKS section: the generators with oversized blocks, and the six that list the most pairs a
     record."""
     blocks = generators.assign(per_record=generators["pairs"] / max(int(counts["records"]), 1))
@@ -325,12 +323,8 @@ def unmapped(engine: Engine, c: dict, looks: dict[str, str]) -> pd.DataFrame | N
     columns = [x for x, _ in engine.columns("input") if x.casefold() not in read]
     if not columns:
         return None
-
-    def quote(x: str) -> str:
-        return '"' + x.replace('"', '""') + '"'
-
     con = engine.con
-    cast = ", ".join(f"CAST({quote(x)} AS VARCHAR) AS {quote(x)}" for x in columns)
+    cast = ", ".join(f"CAST({quoted(x)} AS VARCHAR) AS {quoted(x)}" for x in columns)
     sample = int(c["report"]["sample_records"])
     con.execute(f"CREATE OR REPLACE TEMP TABLE nayose_sample AS SELECT {cast} FROM input LIMIT {sample}")
     n = max(1, con.execute("SELECT COUNT(*) FROM nayose_sample").fetchall()[0][0])
@@ -341,22 +335,18 @@ def unmapped(engine: Engine, c: dict, looks: dict[str, str]) -> pd.DataFrame | N
                           "FROM nayose_values WHERE trim(v, ?) <> '' GROUP BY c", [BLANK]).fetchall()
     con.execute("DROP TABLE nayose_values")
     shape = {x: (k / n, d / max(1, k)) for x, k, d, *_ in counted}
-    fits = {x: {} for x in columns} | {x: dict(zip(looks, matched)) for x, _, _, *matched in counted}
+    fits = {x: {} for x in columns} | {x: dict(zip(looks, matched, strict=True)) for x, _, _, *matched in counted}
     best = {x: max(fits[x].items(), key=lambda kv: kv[1], default=("", 0.0)) for x in columns}
     rows = [dict(column=x, filled=shape.get(x, (0.0, 0.0))[0], distinct=shape.get(x, (0.0, 0.0))[1],
                  looks_like=best[x][0] if best[x][1] > 0 else "", share=best[x][1]) for x in columns]
     return pd.DataFrame(rows).sort_values(["share", "filled"], ascending=False, kind="stable", ignore_index=True)
 
 
-def sql_text(s: str) -> str:
-    """Return `s` as an SQL string literal: a constant, so DuckDB compiles a regex once, not a row at a time."""
-    return "'" + s.replace("'", "''") + "'"
-
-
 def code_version() -> str:
     """Return the commit the code is at, with a + when this copy's tracked files differ from it."""
     def git(*args: str) -> str:
-        done = subprocess.run(["git", "-C", str(HERE), *args], capture_output=True, text=True, timeout=10)
+        done = subprocess.run(["git", "-C", str(HERE), *args], capture_output=True, text=True, timeout=10,
+                              check=False)  # outside a repository: no output, so "unknown"
         return done.stdout.strip()
 
     try:
@@ -504,7 +494,8 @@ def report_key_table(engine: Engine, c: dict) -> list[str]:
     only, every = con.execute("SELECT COUNT(CASE WHEN list_has_all(?, string_split(generators, '+')) THEN 1 END), "
                               "COUNT(*) FROM cands", [drop]).fetchone()
     index = int(table.loc[table["generator"].isin(drop), "index_rows"].sum()), int(table["index_rows"].sum())
-    shown = table.assign(share=[percent(m / n) if n else "—" for m, n in zip(table["matches"], table["candidates"])])
+    found = zip(table["matches"], table["candidates"], strict=True)
+    shown = table.assign(share=[percent(m / n) if n else "—" for m, n in found])
     counted = ["candidates", "matches", "only_it", "index_rows", "largest", "gated"]
     shown[counted] = shown[counted].map(number)
     return ["KEYS  (each generator: the pairs its keys list, the matches among them and those only it finds, its index "
@@ -674,7 +665,7 @@ def report_missed(engine: Engine, sample: int, points: float) -> list[str]:
             "  no key or rule, by their levels:", *report_patterns(engine, points, SHOWN, "missed_patterns")[1:]]
 
 
-def difference(a, b, x, y) -> tuple[str, tuple[str, str] | None]:
+def difference(a: str | None, b: str | None, x: str, y: str) -> tuple[str, tuple[str, str] | None]:
     """Return how two records' values of a field differ, as standardized (a, b) and as the keys read them (x, y, ''
     for none), one of KINDS; and the two characters where one replaced the other."""
     if missing := pd.isna(a) + pd.isna(b):

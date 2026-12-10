@@ -2,6 +2,7 @@
 records, with realistic typos, notations, moves, new phones and correlated missing values, then split by entity. Its
 spec is config/generator.toml. profile() says how hard the result is: what an entity's records still share.
 """
+import itertools
 import json
 import tomllib
 import unicodedata
@@ -94,7 +95,7 @@ class Spec:
     @property
     def rates(self) -> dict[str, float]:
         own = {c.name: c.rate for c in self.columns if c.rate is not None}
-        return dict(zip(self.ramp, np.linspace(self.rate_start, self.rate_end, len(self.ramp)).tolist())) | own
+        return dict(zip(self.ramp, np.linspace(self.rate_start, self.rate_end, len(self.ramp)).tolist(), strict=True)) | own
 
     @property
     def groups(self) -> list[list[Column]]:  # ungrouped nullable columns stand alone
@@ -249,12 +250,12 @@ def generate(spec: Spec, persons: pd.DataFrame, companies: pd.DataFrame, towns: 
         shape = (len(t), spec.ban_max, spec.go_max)
         size = min(max(1, int(k * spec.address_pool_ratio)), int(np.prod(shape)))
         ti, b, g = np.unravel_index(rng.choice(np.prod(shape), size, replace=False), shape)
-        pools[p] = [Address(int(t[i]), int(bb) + 1, int(gg) + 1, next(codes)) for i, bb, gg in zip(ti, b, g)]
+        pools[p] = [Address(int(t[i]), int(bb) + 1, int(gg) + 1, next(codes)) for i, bb, gg in zip(ti, b, g, strict=True)]
 
     cifs = iter(distinct_digits(spec.entities + n_rec.sum(), digits["CIF_ID"]))  # at least `entities` left over: household members' come from them
     company_names, company_kanji = companies["name_kana"].to_numpy(), companies["name"].to_numpy()
     rows: list[dict[str, str]] = []
-    forms, weights = zip(*spec.legal_forms_written)
+    forms, weights = zip(*spec.legal_forms_written, strict=True)
 
     def records(entity: str, kind: str, n: int, phones: list[str], pool: list[Address], addrs: list[int], base_cif: str, names: list,
                 kanji: dict, given: str | None = None, given_kanji: str | None = None, birth: str | None = None) -> None:
@@ -369,7 +370,7 @@ def check(spec: Spec, g: Generated) -> None:
         assert g.df[c.name].notna().sum() == expected, c.name
     for group in spec.groups:
         if spec.nesting.get(group[0].group, 1.0) == 1:
-            for prev, c in zip(group, group[1:]):
+            for prev, c in itertools.pairwise(group):
                 assert not (g.df[c.name].notna() & g.df[prev.name].isna()).any(), (prev.name, c.name)
     assert g.df["CONT_ID"].is_unique  # the key a user's input is joined back by
     assert g.with_truth.groupby("CIF_ID")["ENTITY_ID"].nunique().max() == 1  # no CIF_ID shared by two entities
@@ -385,12 +386,17 @@ def profile(g: Generated) -> pd.Series:
     d = g.df.merge(g.truth[["CONT_ID", "ENTITY_ID"]], on="CONT_ID")
     p = d.merge(d, on="ENTITY_ID", suffixes=("_l", "_r"))
     p = p[p["CONT_ID_l"] < p["CONT_ID_r"]]
-    same = lambda c: ((p[f"{c}_l"] == p[f"{c}_r"]) & p[f"{c}_l"].notna()).fillna(False).to_numpy(bool)
+
+    def same(c: str) -> np.ndarray:
+        return ((p[f"{c}_l"] == p[f"{c}_r"]) & p[f"{c}_l"].notna()).fillna(False).to_numpy(bool)
+
+    def plain(s: object) -> str | None:
+        return unicodedata.normalize("NFKC", s).replace(" ", "").replace("　", "") if isinstance(s, str) else None
+
     name_l, name_r = (p[f"FULL_NAME_KANA_{s}"].fillna(p[f"NYS_CNV_O_NAME_KANA_{s}"]) for s in "lr")
     name = ((name_l == name_r) & name_l.notna()).fillna(False).to_numpy(bool)
-    plain = lambda s: unicodedata.normalize("NFKC", s).replace(" ", "").replace("　", "") if isinstance(s, str) else None
     close = np.array([a is not None and b is not None and JaroWinkler.similarity(a, b) >= 0.75
-                      for a, b in zip(name_l.map(plain), name_r.map(plain))], dtype=bool)
+                      for a, b in zip(name_l.map(plain), name_r.map(plain), strict=True)], dtype=bool)
     cif, phone, code = same("CIF_ID"), same("PHONE_NUM_4"), same("SOURCE_ADDR_CD")
     shared = cif | name | phone | code | same("STD_ADDRESS") | same("POST_CD") | same("GIVEN_NAME_KANA") | same("LAST_NAME_KANA")
     return pd.Series({"true pairs": len(p), "same customer ID": cif.mean(), "same exact name": name.mean(), "same phone": phone.mean(),
@@ -419,7 +425,7 @@ def split_by_entity(truth: pd.DataFrame, split: Split) -> pd.Series:
     household = truth["HOUSEHOLD_ID"]
     units = np.random.default_rng(split.seed).permutation(household.unique())
     cuts = np.round(np.cumsum(list(split.shares.values())) * len(units)).astype(int)[:-1]
-    of = {e: name for name, part in zip(split.shares, np.split(units, cuts)) for e in part}
+    of = {e: name for name, part in zip(split.shares, np.split(units, cuts), strict=True) for e in part}
     out = household.map(of).rename("split")
     assert out.notna().all() and truth.assign(split=out).groupby("ENTITY_ID")["split"].nunique().max() == 1
     for name, share in split.shares.items():

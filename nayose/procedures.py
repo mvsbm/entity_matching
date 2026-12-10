@@ -74,7 +74,8 @@ def functions(dataset: str) -> list[str]:
                    (em, "plan_keys", "given STRING", "plan"), (entities, "entities_of", "pairs STRING", "of"))
     for module, name, args, entry in python_udfs:
         source = Path(module.__file__).read_text(encoding="utf-8")  # python-3.11 there, and the standard library only
-        assert "'''" not in source, f"{module.__name__}: no triple single quotes, which end BigQuery's raw string"
+        if "'''" in source:
+            raise ValueError(f"{module.__name__}: no triple single quotes, which end BigQuery's raw string")
         out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.{name}({args}) RETURNS STRING LANGUAGE python "
                    f"OPTIONS (runtime_version = 'python-3.11', entry_point = '{entry}') AS r'''{source}'''")
     return out
@@ -174,7 +175,7 @@ def job_statements(job: str, stages: list, dataset: str, mapping: Path | None) -
     for stage, told in stages:
         declared |= nayose.values_of(stage, **told)
         own[stage] = [sql for sql in stage_statements(stage, mapping) if not TEMP_FUNCTION.match(sql)]
-    plain = sum(own.values(), [])
+    plain = [sql for statements in own.values() for sql in statements]
     temp = {t for sql in plain for t in TEMP_TABLE.findall(nayose.NOT_CODE.sub(" ", sql))}
     known = {f"v_{k}": v for k, v in declared.items()
              if isinstance(v, bool) and k not in ARGUMENTS.get(job, {}) and k not in SET_WHEN_CALLED}
@@ -185,7 +186,8 @@ def job_statements(job: str, stages: list, dataset: str, mapping: Path | None) -
     body, conditions = queried_once(body)
     declared |= dict.fromkeys(conditions, False)
     written = list(dict.fromkeys(filter(None, map(run_table_written, plain))))
-    assert not temp & set(written), f"{job}: tables both temporary and the run's: {temp & set(written)}"
+    if both := temp & set(written):
+        raise ValueError(f"{job}: tables both temporary and the run's: {', '.join(sorted(both))}")
     arguments = ARGUMENTS.get(job, {})
     return body, {k: v for k, v in declared.items() if k not in arguments}, written
 

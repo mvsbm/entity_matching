@@ -21,13 +21,13 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))  # this checkout's nayose and design
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's nayose and design
 
 import nayose
-from nayose.procedures import CONSOLE_DATASET
 from design.generate import generate, load_reference, load_spec
+from nayose.procedures import CONSOLE_DATASET
 
+ROOT = Path(__file__).resolve().parents[1]
 DATASET, TABLE = CONSOLE_DATASET, "input_records"  # data/console/'s: docs/console.md replaces the project
 
 
