@@ -56,7 +56,7 @@ ON_STATEMENT = None  # the CLI's progress line, if any (__main__.Progress): told
 # run_file drops each there, as DuckDB holds it in memory, or spills it to disk, until the job ends. The tables of 1M
 # rows or more at 1.27M records (made_keys: 34.5M). A lookup's are kept: it reads made_keys (score_in_scratch).
 SPENT = {"records.sql": ("standardized", "sided"), "fit.sql": ("u_values", "fit_sample"),
-         "score.sql": ("made_rule_keys", "made_keys", "gate_pairs")}
+         "score.sql": ("written", "made_rule_keys", "made_keys", "gate_pairs", "involved")}
 METHOD = "CREATE OR REPLACE TABLE method AS SELECT @fingerprint AS fingerprint"  # a build's last statement
 CHANGED = ("the method, its values or the mapping changed since the run was built: "
            "this code would read its tables, and score its batches, otherwise")

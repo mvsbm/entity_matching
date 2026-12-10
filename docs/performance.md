@@ -127,6 +127,11 @@ a job's cost hardly depends on its size: it is the fixed cost of each statement.
 - **`scripts/estimate_cost.py` is calibrated:** for that build it estimates 1,198 MB billed for records, fit, score
   and decide, and BigQuery billed 1,150 MB for them (report.sql's 168 MB aside): within 4%, above.
 - **The index holds only the keys planned:** the build plans before it indexes, costing each generator from the keys it made (`key_costs`), and indexes, blocks and gates only the kept generators' keys (`planned_keys`); every later job makes only those. A generator left out costs an update nothing, where it was read by every update's scan of the index before.
+- **An update reads records as few times as it can:** BigQuery bills each column of a table a statement names once,
+  whole, whatever a join or a subquery keeps of it. So records.sql keeps the rows it writes (`written`), from which
+  score.sql makes their keys, and score.sql reads the compared columns of the batch's blocks once (`involved`), for the
+  three statements that score pairs. An update of 10,000 records onto 1.26M bills 2,171 MB, against 2,549 MB when each
+  of these read records itself (`scripts/estimate_cost.py`'s method). What is left is mostly the key index, below.
 - **An update reads the whole key index:** key_blocks reads every_key, and rule_blocks rule_keys, to count the
   blocks of the batch's keys. At 1M records that is about 1.7 GB billed, about $0.01; it grows with the run, not the
   batch, so at 1B records about 1.7 TB, about $10 an update. BigQuery skips a partition only for a constant: on an

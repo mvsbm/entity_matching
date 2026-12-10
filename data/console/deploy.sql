@@ -1982,7 +1982,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '3621d0a2ee90314567a4c8e51da92ed90fcdae81e00f459ace4dcda869352673', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '09c2df718016bcbbcdf777591e901dee4f8b4e62e35a48a8fe53f9ef67185616', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 IF v_new_run AND EXISTS (SELECT 1 FROM `YOUR_PROJECT.cif_dm_masked_data`.INFORMATION_SCHEMA.TABLES WHERE table_name = 'given_model') THEN
 SET v_refit = FALSE;
@@ -2127,7 +2127,8 @@ FROM source;
 -- Writes:
 --   set_aside, the batch's rows that are set aside, each with its reason;
 --   placeholders, the run's placeholders and the new ones this batch brings;
---   records, one row per record with its fields, its copies, its customer and its batch.
+--   records, one row per record with its fields, its copies, its customer and its batch;
+--   written, a temporary table of the rows this job adds to records, which score.sql makes their keys from.
 
 
 -- 0. The run's records and placeholders start empty. This batch's number is one more than the last batch's, or 0 for
@@ -2358,8 +2359,8 @@ IF v_condition_2 THEN
 --    first3 and last3 keep a value's first or last three characters, and initial keeps its first character.
 --    long_vowel writes a long vowel one way, so サトウ, サトオ and サトー read alike (kana_fold has made ー into ウ).
 
--- redone holds the run's records that hold a placeholder this batch found: their fields, without their copies. The
--- INSERT below makes their copies again, with the batch's.
+-- redone holds the run's records that hold a placeholder this batch found: their fields, without their copies.
+-- written, below, makes their copies again, with the batch's.
 CREATE OR REPLACE TEMP TABLE redone AS
 SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, other_phone,
        customer_id, birth_date, full_name, person_name,
@@ -2383,13 +2384,10 @@ SELECT id, given_name, any_name, address, address_code, postal_code, prefecture,
        company_name, customer, batch
 FROM `YOUR_PROJECT.cif_dm_masked_data`.records WHERE FALSE;
 END IF;
-IF EXISTS (SELECT 1 FROM redone) THEN
 
--- The records made again leave the table here, and the INSERT below writes them anew.
-DELETE FROM `YOUR_PROJECT.cif_dm_masked_data`.records WHERE id IN (SELECT id FROM redone);
-END IF;
-
-INSERT INTO `YOUR_PROJECT.cif_dm_masked_data`.records
+-- written holds the rows this job writes to records. score.sql reads them here, and not from records, where BigQuery
+-- would bill every record of the run.
+CREATE OR REPLACE TEMP TABLE written AS
 -- made holds the batch's records and the run's records made again, with their fields but not yet their copies.
 WITH made AS (
   SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, other_phone,
@@ -2485,6 +2483,13 @@ SELECT
   IF(person_name__kana_fold_one_byte IS NULL, NULL, letters.hi) AS person_name__kana_fold_letters_hi,
   customer, batch
 FROM lettered;
+IF EXISTS (SELECT 1 FROM redone) THEN
+
+-- The records made again leave the table here, and come back with the batch's.
+DELETE FROM `YOUR_PROJECT.cif_dm_masked_data`.records WHERE id IN (SELECT id FROM redone);
+END IF;
+
+INSERT INTO `YOUR_PROJECT.cif_dm_masked_data`.records SELECT * FROM written;
 IF v_new_run THEN
 -- Stage 2 (fit) learns the model that weighs a pair, Fellegi–Sunter as Splink 5.0 fits it. It learns from counts made
 -- on a sample of a fixed size, so its cost doesn't grow with the file. λ comes from the pairs the near-certain rules
@@ -2920,52 +2925,10 @@ SELECT CAST(JSON_VALUE(out, '$.probability') AS FLOAT64) AS probability,
        CAST(JSON_VALUE(out, '$.prior_bits') AS FLOAT64) AS prior_bits, JSON_QUERY(out, '$.notes') AS notes, out AS fitted
 FROM learned;
 END IF;
--- Stage 3, score. This stage finds the pairs worth scoring and scores them. It pairs the records of the run's latest
--- batch, and the run's records that records.sql made again, with all the run's records. In a build, every record is
--- the batch's.
--- The pairs come from the rules and from the keys. Every pair that a key lists is a candidate. If a key's block holds
--- v_oversized records or more, the stage first scores a sample of the block's pairs, and lists the block's pairs only if
--- the sample holds a pair at v_search_floor points or more. Each pair gets its level of each comparison (functions.sql)
--- and its points from the model. The points are the prior plus each level's bits, added in the model's order, so
--- that the sum is Splink's to the last bit. The stage keeps every pair with v_keep_from points or more, and every
--- rule pair. These are the pairs a match run can offer people. Nothing merges here.
--- A pair's two records are x and y. l and r are the pair's IDs, and they can't name its records too, because a
--- WHERE clause reads a name l differently on the two engines: DuckDB as the SELECT's column l, BigQuery as the table l.
--- It costs O(Δ·b) for the batch's pairs, with Δ the batch's records and b the pairs one record's keys list, plus
--- O(Δ·L) to make the changed records' keys, L a value's length (Δ counts the records made again too), and a scan of
--- the index for the blocks the batch's keys name. The scores cost O(C·K·L²) for C candidates and K comparisons (6).
--- An update that makes records again also deletes their keys and their pairs, and on BigQuery a DELETE bills its
--- table whole: the index and scored.
---
--- A statement that follows a `-- when: <condition>` line runs only if the condition holds: run_file checks it locally,
--- and the deployed procedure wraps the statement in IF … END IF.
---
--- Reads: records, this_batch and redone (records.sql), compared (fit.sql), model (each level's bits) and fit (the
--- prior's bits at the file's size); block_size, a lookup's blocks read in part (nayose.lookup).
--- Values:
---   v_generators, v_rules   the names of the generators and the rules this run uses (config.toml [score])
---   v_keep_from            a scored pair with this many points or more is kept
---   v_search_floor         a sampled pair with this many points or more keeps its block
---   v_oversized            a block of this many records or more is checked first on a sample of as many of its records
---   v_largest_listed       a block of more records than this is never listed whole
---   v_lookup               true if the batch is a record asked about. Each of its keys is then kept, even in a block
---                         of one, so that lookup.sql can report it.
---   v_outside              how many of the run's records the records table doesn't hold. A lookup's records table
---                         holds only its record's blocks (nayose.lookup). In any other job, it is 0.
--- Writes:
---   rule_keys and every_key   each record's keys, which are the index a lookup reads by key
---   cands                     the pairs the batch's keys list, each with the generators that listed it
---   scored                    every pair kept
--- scored holds every batch's pairs. Each batch adds the pairs that touch its records, a rule's pair with its rule.
--- The pairs of a record made again leave it, and are scored again with the record's values as they are now.
 
--- 0. The records this job pairs, the generators and the rules.
--- changed holds the records whose keys this job makes: the batch's, and the run's records that records.sql made again
--- (redone), with redone TRUE. Every other record's keys are as the last job left them, since a record's keys change
--- only when the record does.
+-- changed holds their IDs, with redone TRUE for a record made again, which keeps the batch that brought it.
 CREATE OR REPLACE TEMP TABLE changed AS
-SELECT id, FALSE AS redone FROM `YOUR_PROJECT.cif_dm_masked_data`.records WHERE batch = (SELECT batch FROM this_batch)
-UNION ALL SELECT id, TRUE FROM redone;
+SELECT id, NOT v_lookup AND batch < (SELECT batch FROM this_batch) AS redone FROM written;
 
 -- batch_records holds the records this job pairs with all the run's records, which the statements below call the
 -- batch's (in_batch). They are the batch's own records and the records made again, whose pairs are scored again
@@ -3087,23 +3050,22 @@ FROM (SELECT x FROM UNNEST(v_generators) AS x WHERE x NOT IN (SELECT name FROM g
 --    the lower ID first.
 --    A key of several fields joins them with CHR(31), the unit separator. read_value removes every control character
 --    (functions.sql), so no field holds it, and two different lists of values never make the same key.
-CREATE OR REPLACE TEMP TABLE made_rule_keys AS  -- the rule keys of the records in changed
-WITH changed_records AS (SELECT * FROM `YOUR_PROJECT.cif_dm_masked_data`.records WHERE id IN (SELECT id FROM changed))
+CREATE OR REPLACE TEMP TABLE made_rule_keys AS  -- the rule keys of the records in written
 SELECT rules.i, key, id FROM (
-  SELECT 'X1_CIF_FULL_NAME' AS rule, customer_id || CHR(31) || full_name AS key, id FROM changed_records
-  UNION ALL SELECT 'X2_CIF_COMPANY_NAME', customer_id || CHR(31) || company_name, id FROM changed_records
-  UNION ALL SELECT 'X3_CIF_PHONE', customer_id || CHR(31) || phone, id FROM changed_records
+  SELECT 'X1_CIF_FULL_NAME' AS rule, customer_id || CHR(31) || full_name AS key, id FROM written
+  UNION ALL SELECT 'X2_CIF_COMPANY_NAME', customer_id || CHR(31) || company_name, id FROM written
+  UNION ALL SELECT 'X3_CIF_PHONE', customer_id || CHR(31) || phone, id FROM written
   UNION ALL SELECT 'X4_FULL_NAME_ADDRCD_PHONE', full_name || CHR(31) || address_code || CHR(31) || phone, id
-    FROM changed_records
+    FROM written
   UNION ALL SELECT 'X5_COMPANY_NAME_ADDRCD_PHONE', company_name || CHR(31) || address_code || CHR(31) || phone, id
-    FROM changed_records
-  UNION ALL SELECT 'F1_NAME~_ADDRCD_PHONE', address_code || CHR(31) || phone, id FROM changed_records
-  UNION ALL SELECT 'F2_NAME~_ADDRESS~_PHONE', phone || CHR(31) || address__address_first3, id FROM changed_records
-  UNION ALL SELECT 'F3_NAME~_CIF', customer_id, id FROM changed_records
-  UNION ALL SELECT 'F4_NAME_ADDRCD_PHONE~', person_name || CHR(31) || address_code, id FROM changed_records
-  UNION ALL SELECT 'F5_COMPANY~_PHONE_POSTAL', phone || CHR(31) || postal_code, id FROM changed_records
-  UNION ALL SELECT 'F6_COMPANY~_ADDRCD_PHONE', address_code || CHR(31) || phone, id FROM changed_records
-  UNION ALL SELECT 'X6_GIVEN_ADDRCD_PHONE', given_name || CHR(31) || address_code || CHR(31) || phone, id FROM changed_records
+    FROM written
+  UNION ALL SELECT 'F1_NAME~_ADDRCD_PHONE', address_code || CHR(31) || phone, id FROM written
+  UNION ALL SELECT 'F2_NAME~_ADDRESS~_PHONE', phone || CHR(31) || address__address_first3, id FROM written
+  UNION ALL SELECT 'F3_NAME~_CIF', customer_id, id FROM written
+  UNION ALL SELECT 'F4_NAME_ADDRCD_PHONE~', person_name || CHR(31) || address_code, id FROM written
+  UNION ALL SELECT 'F5_COMPANY~_PHONE_POSTAL', phone || CHR(31) || postal_code, id FROM written
+  UNION ALL SELECT 'F6_COMPANY~_ADDRCD_PHONE', address_code || CHR(31) || phone, id FROM written
+  UNION ALL SELECT 'X6_GIVEN_ADDRCD_PHONE', given_name || CHR(31) || address_code || CHR(31) || phone, id FROM written
 ) JOIN rules USING (rule)
 WHERE key IS NOT NULL AND rules.used;
 
@@ -3138,62 +3100,61 @@ END IF;
 --    rule's are. The records with the same key form a block. A deletion generator makes several keys for a record.
 --    They are its value with each character deleted in turn, and the value whole, each joined to the generator's other
 --    fields. Deleting any character of a run of equal characters gives the same value, so a run gives its key once.
-CREATE OR REPLACE TEMP TABLE made_keys AS  -- the keys of the records in changed
-WITH changed_records AS (SELECT * FROM `YOUR_PROJECT.cif_dm_masked_data`.records WHERE id IN (SELECT id FROM changed))
+CREATE OR REPLACE TEMP TABLE made_keys AS  -- the keys of the records in written
 SELECT generators.g, key, id FROM (
-  SELECT 'customer_id' AS name, customer_id AS key, id FROM changed_records
-  UNION ALL SELECT 'phone_prefecture', phone || CHR(31) || prefecture, id FROM changed_records
-  UNION ALL SELECT 'phone_postal_area', phone || CHR(31) || postal_code__first3, id FROM changed_records
-  UNION ALL SELECT 'phone_name_initial', phone || CHR(31) || any_name__initial, id FROM changed_records
-  UNION ALL SELECT 'person_name', person_name__kana_fold, id FROM changed_records
-  UNION ALL SELECT 'company_name', company_name__nfkc_strip_legal_form_kana_fold, id FROM changed_records
+  SELECT 'customer_id' AS name, customer_id AS key, id FROM written
+  UNION ALL SELECT 'phone_prefecture', phone || CHR(31) || prefecture, id FROM written
+  UNION ALL SELECT 'phone_postal_area', phone || CHR(31) || postal_code__first3, id FROM written
+  UNION ALL SELECT 'phone_name_initial', phone || CHR(31) || any_name__initial, id FROM written
+  UNION ALL SELECT 'person_name', person_name__kana_fold, id FROM written
+  UNION ALL SELECT 'company_name', company_name__nfkc_strip_legal_form_kana_fold, id FROM written
   UNION ALL SELECT 'company_name_deletions', SUBSTR(x, 1, i - 1) || SUBSTR(x, i + 1), id
-    FROM (SELECT company_name__nfkc_strip_legal_form_kana_fold AS x, id FROM changed_records
+    FROM (SELECT company_name__nfkc_strip_legal_form_kana_fold AS x, id FROM written
           WHERE company_name__nfkc_strip_legal_form_kana_fold IS NOT NULL),
       UNNEST(GENERATE_ARRAY(1, LENGTH(x) + 1)) AS i
     WHERE i = 1 OR i > LENGTH(x) OR SUBSTR(x, i - 1, 1) <> SUBSTR(x, i, 1)
   UNION ALL SELECT 'person_name_deletions_postal_area', rest || CHR(31) || SUBSTR(x, 1, i - 1) || SUBSTR(x, i + 1), id
-    FROM (SELECT person_name__kana_fold AS x, postal_code__first3 AS rest, id FROM changed_records
+    FROM (SELECT person_name__kana_fold AS x, postal_code__first3 AS rest, id FROM written
           WHERE person_name__kana_fold IS NOT NULL),
       UNNEST(GENERATE_ARRAY(1, LENGTH(x) + 1)) AS i
     WHERE i = 1 OR i > LENGTH(x) OR SUBSTR(x, i - 1, 1) <> SUBSTR(x, i, 1)
-  UNION ALL SELECT 'given_name_postal', given_name__kana_fold || CHR(31) || postal_code, id FROM changed_records
-  UNION ALL SELECT 'address_phone', address__address || CHR(31) || phone, id FROM changed_records
-  UNION ALL SELECT 'address_code_phone', address_code || CHR(31) || phone, id FROM changed_records
-  UNION ALL SELECT 'address_name_initial', address__address || CHR(31) || any_name__initial, id FROM changed_records
-  UNION ALL SELECT 'address_code_name_initial', address_code || CHR(31) || any_name__initial, id FROM changed_records
-  UNION ALL SELECT 'given_name_address_code', given_name__kana_fold || CHR(31) || address_code, id FROM changed_records
+  UNION ALL SELECT 'given_name_postal', given_name__kana_fold || CHR(31) || postal_code, id FROM written
+  UNION ALL SELECT 'address_phone', address__address || CHR(31) || phone, id FROM written
+  UNION ALL SELECT 'address_code_phone', address_code || CHR(31) || phone, id FROM written
+  UNION ALL SELECT 'address_name_initial', address__address || CHR(31) || any_name__initial, id FROM written
+  UNION ALL SELECT 'address_code_name_initial', address_code || CHR(31) || any_name__initial, id FROM written
+  UNION ALL SELECT 'given_name_address_code', given_name__kana_fold || CHR(31) || address_code, id FROM written
   UNION ALL SELECT 'customer_id_deletions', SUBSTR(x, 1, i - 1) || SUBSTR(x, i + 1), id
-    FROM (SELECT customer_id AS x, id FROM changed_records WHERE customer_id IS NOT NULL),
+    FROM (SELECT customer_id AS x, id FROM written WHERE customer_id IS NOT NULL),
       UNNEST(GENERATE_ARRAY(1, LENGTH(x) + 1)) AS i
     WHERE i = 1 OR i > LENGTH(x) OR SUBSTR(x, i - 1, 1) <> SUBSTR(x, i, 1)
-  UNION ALL SELECT 'birth_date', birth_date, id FROM changed_records
-  UNION ALL SELECT 'given_name_phone', given_name__kana_fold || CHR(31) || phone, id FROM changed_records
+  UNION ALL SELECT 'birth_date', birth_date, id FROM written
+  UNION ALL SELECT 'given_name_phone', given_name__kana_fold || CHR(31) || phone, id FROM written
   UNION ALL SELECT 'birth_date_deletions_prefecture', rest || CHR(31) || SUBSTR(x, 1, i - 1) || SUBSTR(x, i + 1), id
-    FROM (SELECT birth_date AS x, prefecture AS rest, id FROM changed_records WHERE birth_date IS NOT NULL),
+    FROM (SELECT birth_date AS x, prefecture AS rest, id FROM written WHERE birth_date IS NOT NULL),
       UNNEST(GENERATE_ARRAY(1, LENGTH(x) + 1)) AS i
     WHERE i = 1 OR i > LENGTH(x) OR SUBSTR(x, i - 1, 1) <> SUBSTR(x, i, 1)
-  UNION ALL SELECT 'name_reading', person_name__kana_fold_long_vowel, id FROM changed_records
-  UNION ALL SELECT 'phone_name_tail', phone || CHR(31) || person_name__kana_fold_long_vowel_last3, id FROM changed_records
-  UNION ALL SELECT 'postal_name_tail', postal_code || CHR(31) || person_name__kana_fold_long_vowel_last3, id FROM changed_records
+  UNION ALL SELECT 'name_reading', person_name__kana_fold_long_vowel, id FROM written
+  UNION ALL SELECT 'phone_name_tail', phone || CHR(31) || person_name__kana_fold_long_vowel_last3, id FROM written
+  UNION ALL SELECT 'postal_name_tail', postal_code || CHR(31) || person_name__kana_fold_long_vowel_last3, id FROM written
   UNION ALL SELECT 'postal_area_name_tail', postal_code__first3 || CHR(31) || person_name__kana_fold_long_vowel_last3, id
-    FROM changed_records
+    FROM written
   UNION ALL SELECT 'name_birth_date_deletions', SUBSTR(x, 1, i - 1) || SUBSTR(x, i + 1), id  -- one typo in either
-    FROM (SELECT person_name__kana_fold || CHR(31) || birth_date AS x, id FROM changed_records
+    FROM (SELECT person_name__kana_fold || CHR(31) || birth_date AS x, id FROM written
           WHERE person_name__kana_fold IS NOT NULL AND birth_date IS NOT NULL),
       UNNEST(GENERATE_ARRAY(1, LENGTH(x) + 1)) AS i
     WHERE i = 1 OR i > LENGTH(x) OR SUBSTR(x, i - 1, 1) <> SUBSTR(x, i, 1)
-  UNION ALL SELECT 'given_name_birth_date', given_name__kana_fold || CHR(31) || birth_date, id FROM changed_records
-  UNION ALL SELECT 'phone', phone, id FROM changed_records
-  UNION ALL SELECT 'birth_postal', birth_date || CHR(31) || postal_code, id FROM changed_records
-  UNION ALL SELECT 'birth_address_code', birth_date || CHR(31) || address_code, id FROM changed_records
-  UNION ALL SELECT 'birth_address', birth_date || CHR(31) || address__address, id FROM changed_records
+  UNION ALL SELECT 'given_name_birth_date', given_name__kana_fold || CHR(31) || birth_date, id FROM written
+  UNION ALL SELECT 'phone', phone, id FROM written
+  UNION ALL SELECT 'birth_postal', birth_date || CHR(31) || postal_code, id FROM written
+  UNION ALL SELECT 'birth_address_code', birth_date || CHR(31) || address_code, id FROM written
+  UNION ALL SELECT 'birth_address', birth_date || CHR(31) || address__address, id FROM written
   UNION ALL SELECT 'phone_deletions', SUBSTR(x, 1, i - 1) || SUBSTR(x, i + 1), id
-    FROM (SELECT phone AS x, id FROM changed_records WHERE phone IS NOT NULL),
+    FROM (SELECT phone AS x, id FROM written WHERE phone IS NOT NULL),
       UNNEST(GENERATE_ARRAY(1, LENGTH(x) + 1)) AS i
     WHERE i = 1 OR i > LENGTH(x) OR SUBSTR(x, i - 1, 1) <> SUBSTR(x, i, 1)
-  UNION ALL SELECT 'every_phone', phone, id FROM changed_records  -- a phone list's every number: its first, its other
-  UNION ALL SELECT 'every_phone', other_phone, id FROM changed_records
+  UNION ALL SELECT 'every_phone', phone, id FROM written  -- a phone list's every number: its first, its other
+  UNION ALL SELECT 'every_phone', other_phone, id FROM written
 ) JOIN generators USING (name)
 WHERE key IS NOT NULL AND generators.used;
 
@@ -3406,6 +3367,12 @@ FROM ranked AS a JOIN ranked AS b ON a.g = b.g AND a.key = b.key AND a.id <> b.i
 WHERE a.nth_in_batch <= v_oversized AND b.nth_in_block <= v_oversized
   AND NOT EXISTS (SELECT 1 FROM listed AS seen WHERE seen.l = LEAST(a.id, b.id) AND seen.r = GREATEST(a.id, b.id));
 
+-- involved holds the compared columns of every record in a block of the batch's: each pair scored below is two of
+-- them. compared reads all the run's records, and BigQuery would bill it whole in each statement that names it, so it
+-- is read once, here.
+CREATE OR REPLACE TEMP TABLE involved AS
+SELECT * FROM `YOUR_PROJECT.cif_dm_masked_data`.compared WHERE id IN (SELECT id FROM key_blocks UNION ALL SELECT id FROM rule_blocks);
+
 CREATE OR REPLACE TEMP TABLE gated AS
 -- gate_scored holds each sampled pair that the bound keeps, with its points. name_score is name_level's argument.
 -- BigQuery has been seen to compute a SQL function's arguments once, before its body, so name_score runs once a pair
@@ -3414,7 +3381,7 @@ WITH gate_scored AS (
   SELECT p.l, p.r,
          `YOUR_PROJECT.cif_dm_masked_data`.points_of(`YOUR_PROJECT.cif_dm_masked_data`.name_level(x, y, `YOUR_PROJECT.cif_dm_masked_data`.name_score(x, y)), nc.n, `YOUR_PROJECT.cif_dm_masked_data`.gamma_company(x, y), `YOUR_PROJECT.cif_dm_masked_data`.gamma_address(x, y),
                    `YOUR_PROJECT.cif_dm_masked_data`.gamma_phone(x, y), `YOUR_PROJECT.cif_dm_masked_data`.gamma_cif(x, y), `YOUR_PROJECT.cif_dm_masked_data`.gamma_birth(x, y), w) AS points
-  FROM (SELECT DISTINCT l, r FROM gate_pairs) AS p JOIN `YOUR_PROJECT.cif_dm_masked_data`.compared AS x ON x.id = p.l JOIN `YOUR_PROJECT.cif_dm_masked_data`.compared AS y ON y.id = p.r
+  FROM (SELECT DISTINCT l, r FROM gate_pairs) AS p JOIN involved AS x ON x.id = p.l JOIN involved AS y ON y.id = p.r
   LEFT JOIN `YOUR_PROJECT.cif_dm_masked_data`.name_counts AS nc ON nc.person_name = x.person_name CROSS JOIN level_bits AS w
   WHERE `YOUR_PROJECT.cif_dm_masked_data`.could_reach(`YOUR_PROJECT.cif_dm_masked_data`.bound_of(x, y, w), v_search_floor)
 ),
@@ -3471,9 +3438,9 @@ WITH rule_hits AS (
   SELECT a.i AS rule_rank, rules.rule, LEAST(a.id, b.id) AS l, GREATEST(a.id, b.id) AS r
   FROM rule_blocks AS a
   JOIN rule_blocks AS b ON a.i = b.i AND a.key = b.key AND a.id <> b.id AND (NOT b.in_batch OR a.id < b.id)
-  -- A function given a row reads all of its columns, so x and y are rows of compared, which holds only the columns
+  -- A function given a row reads all of its columns, so x and y are rows of involved, which holds only the columns
   -- the comparisons read.
-  JOIN `YOUR_PROJECT.cif_dm_masked_data`.compared AS x ON x.id = a.id JOIN `YOUR_PROJECT.cif_dm_masked_data`.compared AS y ON y.id = b.id
+  JOIN involved AS x ON x.id = a.id JOIN involved AS y ON y.id = b.id
   JOIN rules ON rules.i = a.i
   WHERE a.in_batch AND a.n < v_oversized
     AND CASE rules.rule  -- These are the fuzzy rules' tests. The exact rules (X1-X6) test their keys alone.
@@ -3493,7 +3460,7 @@ SELECT l, r, c.generators, p.rule FROM `YOUR_PROJECT.cif_dm_masked_data`.cands A
 CREATE OR REPLACE TEMP TABLE batch_scored AS
 WITH in_bound AS (  -- in_bound computes the names' Jaro–Winkler (s_name) once for each pair the bound keeps
   SELECT p.l, p.r, p.generators, p.rule, x, y, `YOUR_PROJECT.cif_dm_masked_data`.name_score(x, y) AS s_name, nc.n AS name_held
-  FROM batch_pairs AS p JOIN `YOUR_PROJECT.cif_dm_masked_data`.compared AS x ON x.id = p.l JOIN `YOUR_PROJECT.cif_dm_masked_data`.compared AS y ON y.id = p.r
+  FROM batch_pairs AS p JOIN involved AS x ON x.id = p.l JOIN involved AS y ON y.id = p.r
   LEFT JOIN `YOUR_PROJECT.cif_dm_masked_data`.name_counts AS nc ON nc.person_name = x.person_name CROSS JOIN level_bits AS w
   WHERE p.rule IS NOT NULL OR `YOUR_PROJECT.cif_dm_masked_data`.could_reach(`YOUR_PROJECT.cif_dm_masked_data`.bound_of(x, y, w), v_keep_from)
 ),
@@ -3702,14 +3669,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.cif_dm_masked_data`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT '3621d0a2ee90314567a4c8e51da92ed90fcdae81e00f459ace4dcda869352673' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT '09c2df718016bcbbcdf777591e901dee4f8b4e62e35a48a8fe53f9ef67185616' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '3621d0a2ee90314567a4c8e51da92ed90fcdae81e00f459ace4dcda869352673', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '09c2df718016bcbbcdf777591e901dee4f8b4e62e35a48a8fe53f9ef67185616', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -3806,7 +3773,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '3621d0a2ee90314567a4c8e51da92ed90fcdae81e00f459ace4dcda869352673', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '09c2df718016bcbbcdf777591e901dee4f8b4e62e35a48a8fe53f9ef67185616', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.
