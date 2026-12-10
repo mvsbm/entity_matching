@@ -34,6 +34,7 @@ The words the code uses, with the usual name in brackets:
     twins, head          oversized blocks of the same records; the one of them that lists their pairs
     mask                 the generators that listed a pair, a bit each
 """
+
 import contextlib
 import functools
 import hashlib
@@ -67,34 +68,59 @@ ON_STATEMENT: Callable[..., None] | None = None
 # The temporary tables of a build's stage files that nothing reads past the statement of that file naming them last:
 # run_file drops each there, as DuckDB holds it in memory, or spills it to disk, until the job ends. The tables of 1M
 # rows or more at 1.27M records (made_keys: 34.5M). A lookup's are kept: it reads made_keys (lookup.py).
-SPENT = {"records.sql": ("standardized", "sided"), "fit.sql": ("u_values", "fit_sample"),
-         "score.sql": ("made_rule_keys", "made_keys", "gate_pairs")}
+SPENT = {
+    "records.sql": ("standardized", "sided"),
+    "fit.sql": ("u_values", "fit_sample"),
+    "score.sql": ("made_rule_keys", "made_keys", "gate_pairs"),
+}
 METHOD = "CREATE OR REPLACE TABLE method AS SELECT @fingerprint AS fingerprint"  # a build's last statement
-CHANGED = ("the method, its values or the mapping changed since the run was built: "
-           "this code would read its tables, and score its batches, otherwise")
-UNCHANGED = (f"SELECT IF((SELECT fingerprint FROM method) IS DISTINCT FROM @fingerprint, "  # a NULL one differs too
-             f"ERROR('{CHANGED}; build the run again'), 0)")
+CHANGED = (
+    "the method, its values or the mapping changed since the run was built: "
+    "this code would read its tables, and score its batches, otherwise"
+)
+UNCHANGED = (
+    f"SELECT IF((SELECT fingerprint FROM method) IS DISTINCT FROM @fingerprint, "  # a NULL one differs too
+    f"ERROR('{CHANGED}; build the run again'), 0)"
+)
 # the fit table holding a model fitted elsewhere (@fitted, what a fit returned), which fit.sql keeps and measures the u
 # of: a build given a model (fit), and on BigQuery a build where the dataset holds given_model (nayose.procedures)
-GIVEN_FIT = ("CREATE OR REPLACE TABLE fit AS SELECT CAST(NULL AS FLOAT64) AS probability, CAST(NULL AS INT64) AS "
-             "fit_records, CAST(NULL AS INT64) AS records, CAST(NULL AS FLOAT64) AS prior_bits, "
-             "CAST(NULL AS STRING) AS notes, @fitted AS fitted")
+GIVEN_FIT = (
+    "CREATE OR REPLACE TABLE fit AS SELECT CAST(NULL AS FLOAT64) AS probability, CAST(NULL AS INT64) AS "
+    "fit_records, CAST(NULL AS INT64) AS records, CAST(NULL AS FLOAT64) AS prior_bits, "
+    "CAST(NULL AS STRING) AS notes, @fitted AS fitted"
+)
 BLANK = "".join(ch for ch in map(chr, range(0x3001)) if ch.isspace())  # a blank value's characters: Python's whitespace
 COMPARISONS = ("name", "company", "address", "phone", "cif", "birth")  # the model's, in its order
 FIELDS = (  # a record's fields, as report.txt lists them
-    "full_name", "person_name", "given_name", "company_name", "any_name", "address", "address_code", "postal_code",
-    "prefecture", "town_code", "city", "phone", "customer_id", "birth_date")
+    "full_name",
+    "person_name",
+    "given_name",
+    "company_name",
+    "any_name",
+    "address",
+    "address_code",
+    "postal_code",
+    "prefecture",
+    "town_code",
+    "city",
+    "phone",
+    "customer_id",
+    "birth_date",
+)
 
 # Reading a statement from its text: run_file, a lookup and the deploy's procedures do.
 PARAMETER = re.compile(r"@(\w+)")  # a value a statement reads, by name: run_file passes it, the deploy declares it
 NOT_CODE = re.compile(  # a comment (-- or /* */), or any of BigQuery's strings and quoted names: not code
-    r"""--[^\n]*|/\*.*?\*/|'''.*?'''|\"\"\".*?\"\"\"|'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`[^`]*`""", re.S)
+    r"""--[^\n]*|/\*.*?\*/|'''.*?'''|\"\"\".*?\"\"\"|'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`[^`]*`""", re.S
+)
 WHEN = re.compile(r"^\s*--\s*when:(.*)$", re.M | re.I)  # a `-- when: <condition>` line: see when()
 LEAD = r"(?P<lead>(?:\s*--[^\n]*\n|\s*/\*.*?\*/)*\s*)"  # a statement's leading comments
 # A statement that writes a table: its leading comments, its verb, and the table it writes. The verbs are tried in
 # order and the first that fits wins, so a verb comes before any shorter one it starts with: CREATE TABLE IF NOT
 # EXISTS x before CREATE TABLE, which would read the table as IF.
-WRITE = re.compile(rf"^{LEAD}(?P<verb>" r"""
+WRITE = re.compile(
+    rf"^{LEAD}(?P<verb>"
+    r"""
       CREATE\s+OR\s+REPLACE\s+TEMP(?:ORARY)?\s+TABLE
     | CREATE\s+OR\s+REPLACE\s+TABLE
     | CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS
@@ -105,9 +131,12 @@ WRITE = re.compile(rf"^{LEAD}(?P<verb>" r"""
     | UPDATE
     | MERGE(?:\s+INTO)?
     | TRUNCATE\s+TABLE
-    )\s+`?(?P<table>\w+)`?""", re.I | re.S | re.X)
+    )\s+`?(?P<table>\w+)`?""",
+    re.I | re.S | re.X,
+)
 TEMP_FUNCTION = re.compile(  # a statement that makes a temporary function: its leading comments and the function's name
-    rf"^{LEAD}CREATE\s+(?:OR\s+REPLACE\s+)?TEMP(?:ORARY)?\s+FUNCTION\s+(?P<name>\w+)", re.I | re.S)
+    rf"^{LEAD}CREATE\s+(?:OR\s+REPLACE\s+)?TEMP(?:ORARY)?\s+FUNCTION\s+(?P<name>\w+)", re.I | re.S
+)
 
 
 class Engine(typing.Protocol):
@@ -122,8 +151,13 @@ class Engine(typing.Protocol):
     def frame(self, sql: str, values: dict | None = None) -> pd.DataFrame: ...  # a small result only
     def columns(self, table: str) -> list[tuple[str, str]]: ...  # a table's columns, as (name, type)
     def put(self, table: str, frame: pd.DataFrame) -> None: ...  # a small frame made a table
-    def read_parquet(self, table: str, files: list, columns: Sequence[str] = (),  # files as a table
-                     lists: Sequence[str] = ()) -> None: ...
+    def read_parquet(
+        self,
+        table: str,
+        files: list,
+        columns: Sequence[str] = (),  # files as a table
+        lists: Sequence[str] = (),
+    ) -> None: ...
     def scratch(self) -> contextlib.AbstractContextManager: ...  # temporary tables that end with it
     def close(self) -> None: ...
 
@@ -174,8 +208,9 @@ def mapping_statements(path: Path) -> list[str]:
     try:
         out = statements(path.read_text(encoding="utf-8"))
     except ValueError as e:
-        raise InputError(f"{path.name}: {e}",
-                         fix="end each statement with a line ending in ';', and start a comment with --") from e
+        raise InputError(
+            f"{path.name}: {e}", fix="end each statement with a line ending in ';', and start a comment with --"
+        ) from e
     for sql in out:
         check_mapping_statement(path.name, sql)
     return out
@@ -185,32 +220,42 @@ def check_mapping_statement(file: str, sql: str) -> None:
     """Raise InputError unless one statement of the mapping `file` keeps to a mapping's form (mapping_statements)."""
     tail = " ".join(sql.split())[-100:]
     if "#" in NOT_CODE.sub("", sql):
-        raise InputError(f"{file}: a comment starts with --, as in the method's files: {tail}",
-                         fix="write each # comment as --")
+        raise InputError(
+            f"{file}: a comment starts with --, as in the method's files: {tail}", fix="write each # comment as --"
+        )
     try:
         parsed = sqlglot.parse(sql, read="bigquery")
     except sqlglot.errors.SqlglotError as e:  # ParseError; TokenError where a line ending in ';' cut a /* */ comment
-        raise InputError(f"{file}: a statement doesn't parse as BigQuery's: {tail}",
-                         fix=f"{str(e).splitlines()[0]}; start each comment with --, as a line ending in ';' ends a "
-                             "statement even in a /* */ comment") from e
+        raise InputError(
+            f"{file}: a statement doesn't parse as BigQuery's: {tail}",
+            fix=f"{str(e).splitlines()[0]}; start each comment with --, as a line ending in ';' ends a "
+            "statement even in a /* */ comment",
+        ) from e
     trees = [t for t in parsed if t is not None and not isinstance(t, exp.Semicolon)]  # a comment after ';' too
     tree = trees[0] if len(trees) == 1 else None
     name = temp_table_name(tree)
     if isinstance(tree, exp.Create) and tree.kind == "FUNCTION":
-        raise InputError(f"{file}: a mapping makes no function of its own: {tail}",
-                         fix="write it in place, or call one of functions.sql's")
+        raise InputError(
+            f"{file}: a mapping makes no function of its own: {tail}",
+            fix="write it in place, or call one of functions.sql's",
+        )
     if name is not None and name.lower() in method_tables():
-        raise InputError(f"{file}: the temporary table {name} has the name of one of the method's tables, "
-                         "which it would hide", fix="give it a name of its own")
+        raise InputError(
+            f"{file}: the temporary table {name} has the name of one of the method's tables, which it would hide",
+            fix="give it a name of its own",
+        )
     if tree is None or (name is None and not isinstance(tree, exp.Query)):
-        raise InputError(f"{file}: a mapping reads, and makes temporary tables alone, "
-                         f"one statement to a line ending in ';': {tail}",
-                         fix="make it CREATE OR REPLACE TEMP TABLE <a name of its own> AS SELECT …")
+        raise InputError(
+            f"{file}: a mapping reads, and makes temporary tables alone, one statement to a line ending in ';': {tail}",
+            fix="make it CREATE OR REPLACE TEMP TABLE <a name of its own> AS SELECT …",
+        )
     for b in tree.find_all(exp.Bracket):  # BigQuery's arr[1] is OFFSET(1), the second item, as DuckDB runs it too
         if b.args.get("offset") is None and b.expressions and not b.expressions[0].is_string:
-            raise InputError(f"{file}: a list item is taken as {b.sql('bigquery')}, which BigQuery reads as "
-                             "OFFSET: counted from 0, so [1] is the second item",
-                             fix="write [SAFE_OFFSET(0)] for the first item (SAFE_: missing where the list is empty)")
+            raise InputError(
+                f"{file}: a list item is taken as {b.sql('bigquery')}, which BigQuery reads as "
+                "OFFSET: counted from 0, so [1] is the second item",
+                fix="write [SAFE_OFFSET(0)] for the first item (SAFE_: missing where the list is empty)",
+            )
 
 
 def temp_table_name(tree: exp.Expr | None) -> str | None:
@@ -244,8 +289,10 @@ def null_regex(nulls: list[str]) -> str:
     That is one of `nulls`, with spaces or U+3000 around it or not, or a value of spaces alone (Python's whitespace,
     as str.strip removes it).
     """
-    return (r"^[ \x{3000}]*(?:" + "|".join(map(re.escape, nulls)) + r")[ \x{3000}]*$"
-            r"|^[\t-\r\x{1c}-\x{20}\x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}]*$")
+    return (
+        r"^[ \x{3000}]*(?:" + "|".join(map(re.escape, nulls)) + r")[ \x{3000}]*$"
+        r"|^[\t-\r\x{1c}-\x{20}\x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}]*$"
+    )
 
 
 def records(engine: Engine, files: list) -> None:
@@ -291,29 +338,66 @@ def values_of(name: str, refit: bool = True, lookup: bool = False, given: bool =
         return dict(nulls=null_regex(c["input"]["nulls"]))
     if name == "records":
         r = c["records"]
-        return dict(hiragana=HIRAGANA, katakana=KATAKANA, katakana_block=KATAKANA_BLOCK, one_byte=ONE_BYTE,
-                    kana_fold_from=r["kana_fold_from"], kana_fold_to=r["kana_fold_to"], legal_regex=legal_regex(r),
-                    prefecture_regex=f"^(?:{'|'.join(map(re.escape, r['prefectures']))})",
-                    placeholder_min=int(r["placeholder_min"]),
-                    spread=int(r["spread"]), crowd=int(r["crowd"]), lookup=lookup,
-                    nulls=null_regex(c["input"]["nulls"]))
+        return dict(
+            hiragana=HIRAGANA,
+            katakana=KATAKANA,
+            katakana_block=KATAKANA_BLOCK,
+            one_byte=ONE_BYTE,
+            kana_fold_from=r["kana_fold_from"],
+            kana_fold_to=r["kana_fold_to"],
+            legal_regex=legal_regex(r),
+            prefecture_regex=f"^(?:{'|'.join(map(re.escape, r['prefectures']))})",
+            placeholder_min=int(r["placeholder_min"]),
+            spread=int(r["spread"]),
+            crowd=int(r["crowd"]),
+            lookup=lookup,
+            nulls=null_regex(c["input"]["nulls"]),
+        )
     if name == "fit":
         f = c["fit"]
-        return dict(fit_records=int(f["fit_records"]), seed=str(f["seed"]), fit_u_max_pairs=float(f["fit_u_max_pairs"]),
-                    u_max_pairs=float(f["u_max_pairs"]), settings=json.dumps(f), refit=refit,
-                    oversized=int(c["score"]["oversized"]))
+        return dict(
+            fit_records=int(f["fit_records"]),
+            seed=str(f["seed"]),
+            fit_u_max_pairs=float(f["fit_u_max_pairs"]),
+            u_max_pairs=float(f["u_max_pairs"]),
+            settings=json.dumps(f),
+            refit=refit,
+            oversized=int(c["score"]["oversized"]),
+        )
     if name == "score":
         s = c["score"]
-        return dict(keep_from=-math.inf if lookup else float(s["keep_from"]), search_floor=float(s["search_floor"]),
-                    oversized=int(s["oversized"]), largest_listed=int(s["largest_listed"]), lookup=lookup, outside=0)
+        return dict(
+            keep_from=-math.inf if lookup else float(s["keep_from"]),
+            search_floor=float(s["search_floor"]),
+            oversized=int(s["oversized"]),
+            largest_listed=int(s["largest_listed"]),
+            lookup=lookup,
+            outside=0,
+        )
     if name == "report":
         floor, likely = float(c["lookup"]["at_least"]), float(c["lookup"]["likely_from"])
-        return dict(looks=json.dumps(c["report"]["looks"], ensure_ascii=False),
-                    edges=sorted({-20.0, -10.0, float(c["score"]["keep_from"]), 0.0, floor, likely, likely + 2,
-                                  likely + 4, likely + 8, likely + 12}),
-                    floor=floor, keep_from=float(c["score"]["keep_from"]), oversized=int(c["score"]["oversized"]),
-                    sample_records=int(c["report"]["sample_records"]),
-                    patterns_shown=int(c["report"]["patterns_shown"]))
+        return dict(
+            looks=json.dumps(c["report"]["looks"], ensure_ascii=False),
+            edges=sorted(
+                {
+                    -20.0,
+                    -10.0,
+                    float(c["score"]["keep_from"]),
+                    0.0,
+                    floor,
+                    likely,
+                    likely + 2,
+                    likely + 4,
+                    likely + 8,
+                    likely + 12,
+                }
+            ),
+            floor=floor,
+            keep_from=float(c["score"]["keep_from"]),
+            oversized=int(c["score"]["oversized"]),
+            sample_records=int(c["report"]["sample_records"]),
+            patterns_shown=int(c["report"]["patterns_shown"]),
+        )
     if name == "decide":
         return dict(given=given)
     return {}
@@ -342,6 +426,7 @@ def score(engine: Engine) -> None:
 
 
 # ---------- the jobs ----------
+
 
 def unchanged(engine: Engine, fix: str) -> None:
     """Raise InputError (CHANGED, then `fix`) unless the run was built by this method: its fingerprint."""
@@ -406,8 +491,10 @@ def decide(engine: Engine, files: list) -> None:
     if files:
         engine.read_parquet("given", files, ["why"])
         if lack := sorted({"id_l", "id_r", "decision"} - {n.casefold() for n, _ in engine.columns("given")}):
-            raise InputError(f"the decisions lack the columns {lack}", fix="give back a match table with decision "
-                             "filled in, or a file with id_l, id_r and decision")
+            raise InputError(
+                f"the decisions lack the columns {lack}",
+                fix="give back a match table with decision filled in, or a file with id_l, id_r and decision",
+            )
     stage(engine, "functions")
     stage(engine, "decide", **values_of("decide", given=bool(files)))
 
@@ -419,9 +506,11 @@ def check_threshold(threshold: float) -> None:
         raise InputError(f"threshold {threshold:g} is no number of points", fix="give a finite number, for example 8")
     keep_from = float(config()["score"]["keep_from"])
     if threshold < keep_from:
-        raise InputError(f"threshold {threshold:g}: the run keeps the pairs from {keep_from:g} points up only",
-                         fix=f"give a threshold of {keep_from:g} or more, "
-                             "or lower [score] keep_from in config.toml and build the run again")
+        raise InputError(
+            f"threshold {threshold:g}: the run keeps the pairs from {keep_from:g} points up only",
+            fix=f"give a threshold of {keep_from:g} or more, "
+            "or lower [score] keep_from in config.toml and build the run again",
+        )
 
 
 def match(engine: Engine, threshold: float) -> None:
@@ -432,6 +521,7 @@ def match(engine: Engine, threshold: float) -> None:
 
 
 # ---------- running SQL ----------
+
 
 def statements(text: str) -> list[str]:
     """Split a stage file into its statements, in order.
@@ -539,6 +629,7 @@ def when(sql: str) -> str | None:
     condition is left out. Raises ValueError where a statement holds two conditions, where a function holds one (the
     deploy makes functions apart from the procedures), or where one stands past the statement's leading comments.
     """
+
     def lines(text: str) -> list[str]:  # the conditions of text's -- lines, outside its /* */ comments
         return WHEN.findall(NOT_CODE.sub(lambda m: " " if m[0].startswith("/*") else m[0], text))
 
@@ -569,6 +660,7 @@ def fingerprint(mapping_file: Path | None = None) -> str:
     for f in [*sorted(SQL.glob("*.sql")), mapping_file or mapping()]:
         digest.update(f"{f.name}\0{code_of(f.read_text(encoding='utf-8'))}\0".encode())
     from nayose.procedures import JOBS, functions  # it imports this module, so not at its top
+
     digest.update("\0".join(functions("dataset.d")).encode() + b"\0")  # as the deploy makes them, any dataset alike
     made = {"config": config()} | {stage: values_of(stage) for stages in JOBS.values() for stage, _ in stages}
     digest.update(json.dumps(made, sort_keys=True, ensure_ascii=False, default=str).encode())  # the Python's part

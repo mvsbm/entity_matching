@@ -5,6 +5,7 @@ the repository gives.
 
     python deploy/smoke.py PROJECT.DATASET gs://BUCKET/in/smoke.parquet LOCAL.parquet
 """
+
 import subprocess
 import sys
 import tempfile
@@ -17,12 +18,14 @@ import pandas as pd
 import run
 from nayose.engines import BigQuery, DuckDB
 
-COMPARED = {"scored": "SELECT id_l, id_r, ROUND(points, 9) AS points, rule, generators FROM scored ORDER BY id_l, id_r",
-            "gold": "SELECT id, entity FROM gold ORDER BY id",
-            # BigQuery's EDIT_DISTANCE (cl_levenshtein_cut's there) counts characters, as the twin does: 3, and 2 past a
-            # threshold of 1, not the bytes' counts
-            "levenshtein": "SELECT cl_levenshtein_cut('東京都港区芝', '東京府北区', 9) AS d, "
-                           "cl_levenshtein_cut('東京都港区', '大阪府北区', 1) AS c"}
+COMPARED = {
+    "scored": "SELECT id_l, id_r, ROUND(points, 9) AS points, rule, generators FROM scored ORDER BY id_l, id_r",
+    "gold": "SELECT id, entity FROM gold ORDER BY id",
+    # BigQuery's EDIT_DISTANCE (cl_levenshtein_cut's there) counts characters, as the twin does: 3, and 2 past a
+    # threshold of 1, not the bytes' counts
+    "levenshtein": "SELECT cl_levenshtein_cut('東京都港区芝', '東京府北区', 9) AS d, "
+    "cl_levenshtein_cut('東京都港区', '大阪府北区', 1) AS c",
+}
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -17,6 +17,7 @@ Not checked here: DML as BigQuery runs it (an INSERT's types are: records' colum
 Storage, a billed project's costs and quotas, and anything past the generated records' size.
 Needs pydata-google-auth (pip install pydata-google-auth): a browser sign-in, kept in ~/.config/pydata.
 """
+
 import argparse
 import importlib.util
 import io
@@ -63,7 +64,7 @@ def as_ddl(statement: str, temp: set[str], clusters: dict[str, str] | None = Non
     m = DML.search(code)
     if not m:
         return statement
-    head, verb, table, rest = statement[:m.start()], m[1], m[2], statement[m.end():]
+    head, verb, table, rest = statement[: m.start()], m[1], m[2], statement[m.end() :]
     by = (clusters or {}).get(m[3])
     clustered = f"CLUSTER BY {by} " if by and m[3] not in temp else ""
     made = f"{head}CREATE OR REPLACE {'TEMP ' if m[3] in temp else ''}TABLE {table} {clustered}AS "
@@ -71,7 +72,7 @@ def as_ddl(statement: str, temp: set[str], clusters: dict[str, str] | None = Non
         return f"{made}SELECT * FROM {table} WHERE (\n{re.sub(r'^WHERE', '', rest.strip())}\n) IS NOT TRUE"
     if verb == "INSERT INTO":
         listed = re.match(r"\(([^)]*)\)\s*", rest)
-        columns, query = (listed[1], rest[listed.end():]) if listed else ("*", rest)
+        columns, query = (listed[1], rest[listed.end() :]) if listed else ("*", rest)
         return f"{made}SELECT {columns} FROM {table} UNION ALL (\n{query}\n)"
     changed = re.fullmatch(r"SET\s+(\w+)\s*=\s*([\s\S]+?)\s+WHERE\s+([\s\S]+)", rest.strip())
     if not changed:
@@ -157,6 +158,7 @@ def files(folder: Path, entities: int) -> tuple[dict[str, Path], str]:
     import pandas as pd
 
     from design.generate import generate, load_reference, load_spec
+
     spec = replace(load_spec(ROOT / "config" / "generator.toml")[0], entities=entities, households={})
     df = generate(spec, *load_reference(ROOT / "data" / "reference")).df
     named = df[df["FULL_NAME_KANA"].notna()]
@@ -165,7 +167,7 @@ def files(folder: Path, entities: int) -> tuple[dict[str, Path], str]:
     crowd["GIVEN_NAME_KANA"], crowd["POST_CD"] = "タロウ", "1000005"
     kin["FULL_NAME_KANA"], kin["GIVEN_NAME_KANA"], kin["POST_CD"] = "ヤマダ ハナコ", "ハナコ", "1500001"
     kin["CIF_ID"] = ["80000001", "80000002"] * 35
-    first, rest = df.iloc[: len(df) // 2].copy(), df.iloc[len(df) // 2:]
+    first, rest = df.iloc[: len(df) // 2].copy(), df.iloc[len(df) // 2 :]
     first.loc[first.index[:2], "PHONE_NUM_4"] = "4321"
     many = df.iloc[140:210].copy().assign(CONT_ID=[f"7{i:09d}" for i in range(70)], PHONE_NUM_4="4321", CIF_ID=None)
     out = {"first": folder / "first.parquet", "batch": folder / "batch.parquet"}
@@ -217,6 +219,7 @@ def tables(duck: DuckDB, bq: BigQuery, step: str, rows: bool) -> None:
     """
     sys.path.insert(0, str(ROOT / "tests"))
     from test_parity import TABLES
+
     kept = {t.table_id for t in bq.client.list_tables(bq.dataset)}
     for name, sql in TABLES.items():
         if name not in kept:
@@ -232,33 +235,57 @@ def same_functions(duck: DuckDB, bq: BigQuery) -> None:
     import unicodedata
 
     import pandas as pd
+
     names = [n for (n,) in duck.rows("SELECT person_name FROM records WHERE person_name IS NOT NULL ORDER BY id")]
     a = [*names, "", "サトウ", "ｻﾄｳ", "佐藤", "サトー", "ab", "ヴァ"]
     b = [*names[1:], names[0], "", "サトウ", "サトウ", "佐籐", "サトウ", "ba", "バ"]
     duck.put("pairs", pd.DataFrame({"i": range(len(a)), "a": a, "b": b}))
-    calls = ", ".join([*(f"cl_{n}_cut(a, b, {0 if similarity else 99})"  # a threshold every pair passes: exact scores
-                         for n, (similarity, _) in FUNCTIONS.items()), "er_hash(a)"])
+    calls = ", ".join(
+        [
+            *(
+                f"cl_{n}_cut(a, b, {0 if similarity else 99})"  # a threshold every pair passes: exact scores
+                for n, (similarity, _) in FUNCTIONS.items()
+            ),
+            "er_hash(a)",
+        ]
+    )
     ours = duck.rows(f"SELECT {calls} FROM pairs ORDER BY i")
-    theirs = bq.rows(f"SELECT {calls} FROM UNNEST(@a) AS a WITH OFFSET AS i JOIN UNNEST(@b) AS b WITH OFFSET AS j "
-                     "ON i = j ORDER BY i", {"a": a, "b": b})
+    theirs = bq.rows(
+        f"SELECT {calls} FROM UNNEST(@a) AS a WITH OFFSET AS i JOIN UNNEST(@b) AS b WITH OFFSET AS j "
+        "ON i = j ORDER BY i",
+        {"a": a, "b": b},
+    )
     same(f"the comparisons ({', '.join(FUNCTIONS)}) and er_hash on {len(a)} pairs", ours, theirs)
     points = [c for c in range(1, 0x30000) if not 0xD800 <= c <= 0xDFFF]
-    got = [n for (n,) in bq.rows("SELECT nfkc(CODE_POINTS_TO_STRING([c])) FROM UNNEST(GENERATE_ARRAY(1, 196607)) AS c "
-                                 "WHERE c NOT BETWEEN 55296 AND 57343 ORDER BY c")]
+    got = [
+        n
+        for (n,) in bq.rows(
+            "SELECT nfkc(CODE_POINTS_TO_STRING([c])) FROM UNNEST(GENERATE_ARRAY(1, 196607)) AS c "
+            "WHERE c NOT BETWEEN 55296 AND 57343 ORDER BY c"
+        )
+    ]
     differ = [c for c, n in zip(points, got, strict=True) if n != unicodedata.normalize("NFKC", chr(c))]
     seen = [c for c in differ if any(lo <= c <= hi for lo, hi in SEEN)]
-    say(f"nfkc as Python's NFKC (Unicode {unicodedata.unidata_version}) in the records' blocks", not seen,
+    say(
+        f"nfkc as Python's NFKC (Unicode {unicodedata.unidata_version}) in the records' blocks",
+        not seen,
         f"{len(points) - len(differ):,} of {len(points):,} code points the same; differ: "
-        + (" ".join(f"U+{c:04X}" for c in differ[:12]) or "none") + (" …" if len(differ) > 12 else ""))
+        + (" ".join(f"U+{c:04X}" for c in differ[:12]) or "none")
+        + (" …" if len(differ) > 12 else ""),
+    )
 
 
 def schema_kept(bq: BigQuery) -> None:
     """Hold records' columns to records.sql's: an INSERT sent as UNION ALL would widen a type an INSERT refuses."""
-    (declared,) = re.findall(r"CREATE TABLE IF NOT EXISTS records \(([\s\S]*?)\)\s*CLUSTER",
-                             (nayose.SQL / "records.sql").read_text(encoding="utf-8"))
+    (declared,) = re.findall(
+        r"CREATE TABLE IF NOT EXISTS records \(([\s\S]*?)\)\s*CLUSTER",
+        (nayose.SQL / "records.sql").read_text(encoding="utf-8"),
+    )
     want = [tuple(c.split()) for c in " ".join(declared.split()).split(", ")]
-    got = [(n, t.replace("FLOAT", "FLOAT64").replace("INTEGER", "INT64").replace("BOOLEAN", "BOOL"))
-           for n, t in bq.columns("records")]
+    got = [
+        (n, t.replace("FLOAT", "FLOAT64").replace("INTEGER", "INT64").replace("BOOLEAN", "BOOL"))
+        for n, t in bq.columns("records")
+    ]
     say("records' columns as records.sql declares them", got == want, f"{len(got)} columns")
 
 
@@ -275,13 +302,17 @@ def job(run: types.ModuleType, client: Sandbox, dataset: str, plans: list, *argv
         seconds = (ended.ended - ended.started).total_seconds()
         plans.append({"job": argv[0], "seconds": seconds, "statements": statements})
         slot = sum(x["slot_ms"] for x in statements) / 1000
-        print(f"      {len(statements)} statements in {seconds:,.0f} s: {slot:,.1f} slot-seconds, "
-              f"{sum(x['processed'] for x in statements) / 1e6:,.0f} MB processed, "
-              f"{sum(x['billed'] for x in statements) / 1e6:,.0f} MB billed; the costliest:")
+        print(
+            f"      {len(statements)} statements in {seconds:,.0f} s: {slot:,.1f} slot-seconds, "
+            f"{sum(x['processed'] for x in statements) / 1e6:,.0f} MB processed, "
+            f"{sum(x['billed'] for x in statements) / 1e6:,.0f} MB billed; the costliest:"
+        )
         billed, slot_hours = sum(x["billed"] for x in statements), slot * 1000 / 3_600_000
-        print(f"      on demand ${billed / 2 ** 40 * PER_TIB:.4f}, Standard ${slot_hours * PER_SLOT_HOUR:.4f}: "
-              f"{billed / 2 ** 30 / max(slot_hours, 1e-9):,.1f} GiB a slot-hour, Standard the cheaper above "
-              f"{PER_SLOT_HOUR / PER_TIB * 1024:.1f}")
+        print(
+            f"      on demand ${billed / 2**40 * PER_TIB:.4f}, Standard ${slot_hours * PER_SLOT_HOUR:.4f}: "
+            f"{billed / 2**30 / max(slot_hours, 1e-9):,.1f} GiB a slot-hour, Standard the cheaper above "
+            f"{PER_SLOT_HOUR / PER_TIB * 1024:.1f}"
+        )
         for x in sorted(statements, key=lambda x: -x["slot_ms"])[:5]:
             print(f"        {x['slot_ms'] / 1000:7.1f} slot-s {x['processed'] / 1e6:7.1f} MB  {x['what'][:80]}")
     return code, out.getvalue()
@@ -292,16 +323,30 @@ def plan_of(client: typing.Any, call: typing.Any) -> list[dict]:
     out = []
     for child in sorted(client.list_jobs(parent_job=call.job_id), key=lambda j: j.created):
         j = client.get_job(child.job_id)  # the whole job: a listed one may lack its plan
-        out.append({
-            "what": " ".join(re.sub(r"--[^\n]*|/\*[\s\S]*?\*/", " ", j.query or "").split())[:300],
-            "type": j.statement_type, "seconds": (j.ended - j.started).total_seconds() if j.started and j.ended else 0,
-            "slot_ms": j.slot_millis or 0, "processed": j.total_bytes_processed or 0,
-            "billed": j.total_bytes_billed or 0,
-            "stages": [{"name": x.name, "slot_ms": x.slot_ms, "read": x.records_read, "written": x.records_written,
-                        "shuffle": x.shuffle_output_bytes, "spilled": x.shuffle_output_bytes_spilled,
-                        "compute_avg_ms": x.compute_ms_avg, "compute_max_ms": x.compute_ms_max,
-                        "steps": [f"{step.kind}: {'; '.join(step.substeps)}" for step in x.steps]}
-                       for x in j.query_plan or []]})
+        out.append(
+            {
+                "what": " ".join(re.sub(r"--[^\n]*|/\*[\s\S]*?\*/", " ", j.query or "").split())[:300],
+                "type": j.statement_type,
+                "seconds": (j.ended - j.started).total_seconds() if j.started and j.ended else 0,
+                "slot_ms": j.slot_millis or 0,
+                "processed": j.total_bytes_processed or 0,
+                "billed": j.total_bytes_billed or 0,
+                "stages": [
+                    {
+                        "name": x.name,
+                        "slot_ms": x.slot_ms,
+                        "read": x.records_read,
+                        "written": x.records_written,
+                        "shuffle": x.shuffle_output_bytes,
+                        "spilled": x.shuffle_output_bytes_spilled,
+                        "compute_avg_ms": x.compute_ms_avg,
+                        "compute_max_ms": x.compute_ms_max,
+                        "steps": [f"{step.kind}: {'; '.join(step.substeps)}" for step in x.steps],
+                    }
+                    for x in j.query_plan or []
+                ],
+            }
+        )
     return out
 
 
@@ -316,8 +361,10 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
     import pydata_google_auth
     from google.cloud import bigquery
-    real = bigquery.Client(project=a.project, location=a.location,
-                           credentials=pydata_google_auth.get_user_credentials(SCOPE))
+
+    real = bigquery.Client(
+        project=a.project, location=a.location, credentials=pydata_google_auth.get_user_credentials(SCOPE)
+    )
     dataset, client = f"{a.project}.nayose_check", None
     real.delete_dataset(dataset, delete_contents=True, not_found_ok=True)
     real.create_dataset(bigquery.Dataset(dataset))
@@ -353,8 +400,10 @@ def main(argv: list[str] | None = None) -> int:
         nayose.match(duck, 6.0)
         say("match", job(run, client, dataset, plans, "match", "6")[0] == 0)
         same("match: matched", *(e.rows(matched) for e in (duck, bq)))
-        decided = duck.frame("SELECT id_l, id_r, CASE WHEN rule IS NOT NULL OR points >= 12 THEN 'match' "
-                             "ELSE 'no_match' END AS decision FROM matched")
+        decided = duck.frame(
+            "SELECT id_l, id_r, CASE WHEN rule IS NOT NULL OR points >= 12 THEN 'match' "
+            "ELSE 'no_match' END AS decision FROM matched"
+        )
         decided.to_parquet(folder / "decided.parquet", index=False)
         nayose.decide(duck, [folder / "decided.parquet"])
         say("decide", job(run, client, dataset, plans, "decide", str(folder / "decided.parquet"))[0] == 0)
@@ -364,29 +413,48 @@ def main(argv: list[str] | None = None) -> int:
         same("match again: matched", *(e.rows(matched) for e in (duck, bq)))
 
         record = duck.value("SELECT id FROM records ORDER BY id LIMIT 1")
-        for asked, words in ((dict(record=record), ["--record", record]),
-                             (dict(record="9000000000"), ["--record", "9000000000"]),  # in the crowd the gate lists
-                             (dict(values={"FULL_NAME_KANA": name, "PHONE_NUM_4": "1234"}),
-                              ["FULL_NAME_KANA=" + name, "PHONE_NUM_4=1234"]),
-                             (dict(values={"FULL_NAME_KANA": "ヤマダ ハナコ", "POST_CD": "1500001"}),  # the kin
-                              ["FULL_NAME_KANA=ヤマダ ハナコ", "POST_CD=1500001"])):
+        for asked, words in (
+            (dict(record=record), ["--record", record]),
+            (dict(record="9000000000"), ["--record", "9000000000"]),  # in the crowd the gate lists
+            (
+                dict(values={"FULL_NAME_KANA": name, "PHONE_NUM_4": "1234"}),
+                ["FULL_NAME_KANA=" + name, "PHONE_NUM_4=1234"],
+            ),
+            (
+                dict(values={"FULL_NAME_KANA": "ヤマダ ハナコ", "POST_CD": "1500001"}),  # the kin
+                ["FULL_NAME_KANA=ヤマダ ハナコ", "POST_CD=1500001"],
+            ),
+        ):
             ours = nayose.lookup.lookup(duck, **asked)
             code, _ = job(run, client, dataset, plans, "lookup", *words)
             theirs = json.loads(bq.value("SELECT answer FROM looked_up ORDER BY asked_at DESC LIMIT 1"))
             say(f"lookup {' '.join(words)[:40]}: exit 0", code == 0)
             same(f"lookup {' '.join(words)[:40]}: the answer", [json.loads(json.dumps(ours))], [theirs])
 
-        before = {n: bq.rows(s) for n, s in (("decisions", "SELECT * FROM decisions ORDER BY id_l, id_r, round"),
-                                             ("gold", "SELECT * FROM gold ORDER BY id"))}
+        before = {
+            n: bq.rows(s)
+            for n, s in (
+                ("decisions", "SELECT * FROM decisions ORDER BY id_l, id_r, round"),
+                ("gold", "SELECT * FROM gold ORDER BY id"),
+            )
+        }
         decided.assign(decision="maybe").to_parquet(folder / "wrong.parquet", index=False)
         code, _ = job(run, client, dataset, plans, "decide", str(folder / "wrong.parquet"))
         say("a decide given a wrong file is refused (exit 2) and undone", code == 2)
         for n, rows in before.items():
-            same(f"undone: {n} as before", rows, bq.rows(f"SELECT * FROM {n} ORDER BY " +
-                                                         ("id_l, id_r, round" if n == "decisions" else "id")))
-        left = [t for (t,) in bq.rows(f"SELECT table_name FROM `{dataset}`.INFORMATION_SCHEMA.TABLES "
-                                      "WHERE STARTS_WITH(table_name, 'before__') OR table_name IN "
-                                      "('job_running', 'input', 'given')")]
+            same(
+                f"undone: {n} as before",
+                rows,
+                bq.rows(f"SELECT * FROM {n} ORDER BY " + ("id_l, id_r, round" if n == "decisions" else "id")),
+            )
+        left = [
+            t
+            for (t,) in bq.rows(
+                f"SELECT table_name FROM `{dataset}`.INFORMATION_SCHEMA.TABLES "
+                "WHERE STARTS_WITH(table_name, 'before__') OR table_name IN "
+                "('job_running', 'input', 'given')"
+            )
+        ]
         say("no mark, clone or loaded file left", not left, ", ".join(left))
         size = sum(real.get_table(t.reference).num_bytes or 0 for t in real.list_tables(dataset))
         print(f"the run's tables hold {size / 1e6:,.1f} MB, its temporary tables aside")

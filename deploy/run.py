@@ -55,6 +55,7 @@ Each run ends with one JSON line on stderr. Its outcomes, their exit codes and t
 A lookup (lookup.py) writes its answer, which holds records' values, to the run's table looked_up, and prints only
 that it did, as Jenkins keeps what a job prints. It refuses while a job is marked, as that job's tables are half made.
 """
+
 import json
 import re
 import sys
@@ -114,8 +115,13 @@ def script(engine: BigQuery, statements: list[str]) -> None:
 
 def tables(engine: BigQuery, dataset: str) -> list[str]:
     """Return the dataset's tables the jobs write: clones too, and tables made from them."""
-    return [t for (t,) in engine.rows(f"SELECT table_name FROM `{dataset}`.INFORMATION_SCHEMA.TABLES "
-                                      "WHERE table_type IN ('BASE TABLE', 'CLONE') ORDER BY 1")]
+    return [
+        t
+        for (t,) in engine.rows(
+            f"SELECT table_name FROM `{dataset}`.INFORMATION_SCHEMA.TABLES "
+            "WHERE table_type IN ('BASE TABLE', 'CLONE') ORDER BY 1"
+        )
+    ]
 
 
 def begin(engine: BigQuery, dataset: str, job: str) -> list[str] | None:
@@ -135,8 +141,10 @@ def begin(engine: BigQuery, dataset: str, job: str) -> list[str] | None:
     writes = written(engine, dataset, job)  # before the mark: a failure here leaves none
     cloned = [t for t in held if writes is None or t in writes or t in LOADS.values()]
     try:
-        engine.run(f"CREATE TABLE `{dataset}`.{MARK} AS SELECT '{job}' AS job, CURRENT_TIMESTAMP() AS started, "
-                   f"{bigquery_literal(engine.session)} AS session, {bigquery_literal(held or [NO_TABLE])} AS tables")
+        engine.run(
+            f"CREATE TABLE `{dataset}`.{MARK} AS SELECT '{job}' AS job, CURRENT_TIMESTAMP() AS started, "
+            f"{bigquery_literal(engine.session)} AS session, {bigquery_literal(held or [NO_TABLE])} AS tables"
+        )
     except Exception:
         if MARK not in tables(engine, dataset):
             raise
@@ -152,15 +160,19 @@ def begin(engine: BigQuery, dataset: str, job: str) -> list[str] | None:
 
 # A statement of a procedure that writes one of the run's tables: the deploy names each of them with its dataset
 # (nayose.procedures.in_dataset), and none of the job's temporary tables.
-WRITES = r"(?:CREATE(?: OR REPLACE)? TABLE(?: IF NOT EXISTS)?|INSERT INTO|DELETE FROM|UPDATE|MERGE(?: INTO)?|"\
-         r"TRUNCATE TABLE|DROP TABLE(?: IF EXISTS)?)\s+`{dataset}`\.(\w+)"
+WRITES = (
+    r"(?:CREATE(?: OR REPLACE)? TABLE(?: IF NOT EXISTS)?|INSERT INTO|DELETE FROM|UPDATE|MERGE(?: INTO)?|"
+    r"TRUNCATE TABLE|DROP TABLE(?: IF EXISTS)?)\s+`{dataset}`\.(\w+)"
+)
 
 
 def written(engine: BigQuery, dataset: str, job: str) -> set[str] | None:
     """Return the run's tables the job's procedure writes, as the dataset holds it; None where it holds none, or
     only a stub (a deploy under way, which may make the real procedure before this job calls it)."""
-    found = engine.rows(f"SELECT routine_definition FROM `{dataset}`.INFORMATION_SCHEMA.ROUTINES "
-                        "WHERE routine_name = @job", {"job": PROCEDURE.get(job, job)})
+    found = engine.rows(
+        f"SELECT routine_definition FROM `{dataset}`.INFORMATION_SCHEMA.ROUTINES WHERE routine_name = @job",
+        {"job": PROCEDURE.get(job, job)},
+    )
     if not found or UNFINISHED in found[0][0]:
         return None
     return set(re.findall(WRITES.format(dataset=re.escape(dataset)), found[0][0], re.I))
@@ -192,8 +204,15 @@ def end(engine: BigQuery, dataset: str, cloned: list[str]) -> None:
     clones.
     """
     loaded = [f"DROP TABLE IF EXISTS `{dataset}`.{t}" for t in dict.fromkeys(LOADS.values())]
-    script(engine, [f"ALTER TABLE `{dataset}`.{MARK} RENAME TO {BEFORE}{MARK}", *loaded,  # the raw records go first
-                    f"DROP TABLE `{dataset}`.{BEFORE}{MARK}", *(f"DROP TABLE `{dataset}`.{BEFORE}{t}" for t in cloned)])
+    script(
+        engine,
+        [
+            f"ALTER TABLE `{dataset}`.{MARK} RENAME TO {BEFORE}{MARK}",
+            *loaded,  # the raw records go first
+            f"DROP TABLE `{dataset}`.{BEFORE}{MARK}",
+            *(f"DROP TABLE `{dataset}`.{BEFORE}{t}" for t in cloned),
+        ],
+    )
 
 
 def undo(engine: BigQuery, dataset: str) -> bool:
@@ -216,9 +235,15 @@ def undo(engine: BigQuery, dataset: str) -> bool:
         raise Running(session)
     back = [t for t in held if BEFORE + t in now]  # a table without its clone wasn't written: not the job's, or not yet
     made = [t for t in now if t not in held and t != MARK and not t.startswith(BEFORE)]
-    script(engine, [*(f"CREATE OR REPLACE TABLE `{dataset}`.{t} CLONE `{dataset}`.{BEFORE}{t}" for t in back),
-                    *(f"DROP TABLE `{dataset}`.{t}" for t in made), f"DROP TABLE `{dataset}`.{MARK}",
-                    *(f"DROP TABLE `{dataset}`.{BEFORE}{t}" for t in back)])
+    script(
+        engine,
+        [
+            *(f"CREATE OR REPLACE TABLE `{dataset}`.{t} CLONE `{dataset}`.{BEFORE}{t}" for t in back),
+            *(f"DROP TABLE `{dataset}`.{t}" for t in made),
+            f"DROP TABLE `{dataset}`.{MARK}",
+            *(f"DROP TABLE `{dataset}`.{BEFORE}{t}" for t in back),
+        ],
+    )
     return True
 
 
@@ -231,14 +256,20 @@ def still_running(engine: BigQuery, dataset: str, session: str) -> bool:
     """
     bq = engine.bigquery
     region = engine.client.get_dataset(dataset).location.lower()
-    values = [bq.ScalarQueryParameter("session", "STRING", session),
-              bq.ScalarQueryParameter("dataset", "STRING", dataset.split(".")[-1]),
-              bq.ArrayQueryParameter("loaded", "STRING", sorted(set(LOADS.values())))]
+    values = [
+        bq.ScalarQueryParameter("session", "STRING", session),
+        bq.ScalarQueryParameter("dataset", "STRING", dataset.split(".")[-1]),
+        bq.ArrayQueryParameter("loaded", "STRING", sorted(set(LOADS.values()))),
+    ]
     config = bq.QueryJobConfig(query_parameters=values, labels=engine.labels)
-    done = engine.client.query(f"SELECT COUNT(*) FROM `region-{region}`.INFORMATION_SCHEMA.JOBS_BY_USER "
-                               "WHERE state <> 'DONE' AND (session_info.session_id = @session OR (job_type = 'LOAD' "
-                               "AND destination_table.dataset_id = @dataset AND destination_table.table_id IN "
-                               "UNNEST(@loaded)))", job_config=config, job_retry=None)
+    done = engine.client.query(
+        f"SELECT COUNT(*) FROM `region-{region}`.INFORMATION_SCHEMA.JOBS_BY_USER "
+        "WHERE state <> 'DONE' AND (session_info.session_id = @session OR (job_type = 'LOAD' "
+        "AND destination_table.dataset_id = @dataset AND destination_table.table_id IN "
+        "UNNEST(@loaded)))",
+        job_config=config,
+        job_retry=None,
+    )
     (running,) = next(iter(done.result())).values()
     return bool(running)
 
@@ -276,14 +307,25 @@ def dispatch(engine: BigQuery, dataset: str, job: str, given: list[str]) -> int:
     try:
         return all_or_nothing(engine, dataset, job, given)
     except UndoFailed as e:  # the job is still marked
-        return say(1, job=job, dataset=dataset, error=described(e.stopped), undo_error=described(e.failed),
-                   fix=f"undo it (python deploy/run.py {dataset} undo), then run this job again")
+        return say(
+            1,
+            job=job,
+            dataset=dataset,
+            error=described(e.stopped),
+            undo_error=described(e.failed),
+            fix=f"undo it (python deploy/run.py {dataset} undo), then run this job again",
+        )
     except (Exception, KeyboardInterrupt) as e:  # all_or_nothing undid the job, or never marked the dataset
         if nayose.CHANGED in str(e):  # the procedure's check of the method's fingerprint (nayose.UNCHANGED)
             return say(2, job=job, dataset=dataset, error=described(e), fix=nayose.build_again(job))
         if job in ("build", "update") and not given and (missing := NOT_FOUND.search(str(e))):
-            return say(2, job=job, dataset=dataset, error=f"no file given, and no table {missing[1]}",
-                       fix="give the job a file, or deploy a mapping whose FROM names your table (docs/console.md)")
+            return say(
+                2,
+                job=job,
+                dataset=dataset,
+                error=f"no file given, and no table {missing[1]}",
+                fix="give the job a file, or deploy a mapping whose FROM names your table (docs/console.md)",
+            )
         if refused := REFUSED.search(str(e)):
             return say(2, job=job, dataset=dataset, error=refused["error"], fix=refused["fix"])
         return say(1, job=job, dataset=dataset, error=described(e), fix="run this job again")
@@ -294,11 +336,15 @@ def undone(engine: BigQuery, dataset: str) -> int:
     try:
         undid = undo(engine, dataset)
     except Running as e:
-        return say(75, error=f"the marked job's query or load still runs in BigQuery (session {e})",
-                   fix=f"undo once it ends: python deploy/run.py {dataset} undo")
+        return say(
+            75,
+            error=f"the marked job's query or load still runs in BigQuery (session {e})",
+            fix=f"undo once it ends: python deploy/run.py {dataset} undo",
+        )
     except Exception as e:  # an undo stopped partway can run again
-        return say(1, job="undo", dataset=dataset, error=described(e),
-                   fix=f"undo again: python deploy/run.py {dataset} undo")
+        return say(
+            1, job="undo", dataset=dataset, error=described(e), fix=f"undo again: python deploy/run.py {dataset} undo"
+        )
     return say(0, job="undo", dataset=dataset, undone=undid)
 
 
@@ -311,15 +357,22 @@ def all_or_nothing(engine: BigQuery, dataset: str, job: str, given: list[str]) -
     t = time.perf_counter()
     try:
         if (cloned := begin(engine, dataset, job)) is None:
-            return say(75, error=f"a job is marked running in {dataset} ({MARK})", fix="wait for it to finish; "
-                       f"if none runs, its process died: python deploy/run.py {dataset} undo")
+            return say(
+                75,
+                error=f"a job is marked running in {dataset} ({MARK})",
+                fix=f"wait for it to finish; if none runs, its process died: python deploy/run.py {dataset} undo",
+            )
         try:
             call_procedure(engine, dataset, job, given)
         except BaseException as stopped:
             undo_after(engine, dataset, stopped)
     except Running as e:  # stopped waiting mid-query or mid-load: it carries on, so its undo waits
-        return say(75, error=f"the job's query or load still runs in BigQuery (session {e})",
-                   cause=described(e.__cause__ or e), fix=f"undo once it ends: python deploy/run.py {dataset} undo")
+        return say(
+            75,
+            error=f"the job's query or load still runs in BigQuery (session {e})",
+            cause=described(e.__cause__ or e),
+            fix=f"undo once it ends: python deploy/run.py {dataset} undo",
+        )
     return finished(engine, dataset, job, round(time.perf_counter() - t, 1), cloned)
 
 
@@ -342,8 +395,12 @@ def finished(engine: BigQuery, dataset: str, job: str, seconds: float, cloned: l
             marked = MARK in tables(engine, dataset)
         except Exception:  # unknown: said as if it stayed
             marked = True
-        fix = (f"run nothing again; drop the mark alone (DROP TABLE `{dataset}`.{MARK}), never undo: an undo would "
-               "take back what the job did" if marked else "run nothing again: the next job drops the clones left")
+        fix = (
+            f"run nothing again; drop the mark alone (DROP TABLE `{dataset}`.{MARK}), never undo: an undo would "
+            "take back what the job did"
+            if marked
+            else "run nothing again: the next job drops the clones left"
+        )
         return say(1, job=job, dataset=dataset, finished=True, failed=step, error=described(e), fix=fix)
     return say(0, job=job, dataset=dataset, seconds=seconds)
 
@@ -356,13 +413,18 @@ def lookup(engine: BigQuery, dataset: str, given: list[str]) -> int:
         return say(2, error="give --record ID, or COLUMN=VALUE words", fix="for example: lookup --record 1234")
     try:
         if MARK in tables(engine, dataset):
-            return say(75, error=f"a job is marked running in {dataset} ({MARK}): its tables are half made",
-                       fix="look up once it ends")
+            return say(
+                75,
+                error=f"a job is marked running in {dataset} ({MARK}): its tables are half made",
+                fix="look up once it ends",
+            )
         answer = nayose.lookup.lookup(engine, record=record, values=values)
         engine.run("CREATE TABLE IF NOT EXISTS looked_up (asked STRING, asked_at TIMESTAMP, answer STRING)")
         asked = json.dumps(dict(record=record, values=values), ensure_ascii=False)
-        engine.run("INSERT INTO looked_up (asked, asked_at, answer) SELECT @asked, CURRENT_TIMESTAMP(), @answer",
-                   {"asked": asked, "answer": json.dumps(answer, ensure_ascii=False)})
+        engine.run(
+            "INSERT INTO looked_up (asked, asked_at, answer) SELECT @asked, CURRENT_TIMESTAMP(), @answer",
+            {"asked": asked, "answer": json.dumps(answer, ensure_ascii=False)},
+        )
     except nayose.InputError as e:  # the method changed among them (nayose.unchanged)
         return say(2, error=str(e), fix=e.fix)
     except Exception as e:

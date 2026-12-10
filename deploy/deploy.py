@@ -15,6 +15,7 @@ nayose/mapping.sql's.
 Google account is needed to make it.
 Runs as nayose-deployer (deploy/Jenkinsfile).
 """
+
 import argparse
 import sys
 import types

@@ -4,6 +4,7 @@ plan() is a pure function, JSON in and JSON out, using the standard library only
 BigQuery as a Python UDF (nayose.procedures.functions) and on DuckDB alike. It is a module of its own, apart from
 em.py, as BigQuery takes a function's body of 32,768 bytes at most and the deploy sends a module whole.
 """
+
 import itertools
 import json
 
@@ -63,13 +64,18 @@ def plan(given: str) -> str:
     chosen = {(i, (s or m)[0]) for i, _, _, s, m, _ in cases if s or m}  # a pattern's variants may keep one key twice
     kept = {n for _, n in chosen}
     no_key = sorted({(p, tuple(lv)) for _, p, lv, s, m, _ in cases if not s and not m}, key=lambda x: (-x[0], x[1]))
-    likely_only = sorted({(p, tuple(lv), tuple(m)) for _, p, lv, s, m, _ in cases if not s and m},
-                         key=lambda x: (-x[0], x[1:]))
+    likely_only = sorted(
+        {(p, tuple(lv), tuple(m)) for _, p, lv, s, m, _ in cases if not s and m}, key=lambda x: (-x[0], x[1:])
+    )
     gains = {n: len({i for i, _, _, s, _, t in cases if not s and n in t}) for n in trials}
-    return json.dumps(dict(
-        kept=[x for x in given_plan["generators"] if x["name"] in kept],
-        left_out=[n for n in sorted(cost, key=lambda n: (-cost[n], n)) if n not in kept],
-        patterns=len({i for i, *_ in cases}),
-        cheapest={n: sum(1 for _, x in chosen if x == n) for n in cheapest_first if n in kept},
-        holes=[dict(points=p, levels=lv) for p, lv in no_key[:10]],
-        likely=[dict(points=p, levels=lv, keys=m) for p, lv, m in likely_only[:10]], trials=gains))
+    return json.dumps(
+        dict(
+            kept=[x for x in given_plan["generators"] if x["name"] in kept],
+            left_out=[n for n in sorted(cost, key=lambda n: (-cost[n], n)) if n not in kept],
+            patterns=len({i for i, *_ in cases}),
+            cheapest={n: sum(1 for _, x in chosen if x == n) for n in cheapest_first if n in kept},
+            holes=[dict(points=p, levels=lv) for p, lv in no_key[:10]],
+            likely=[dict(points=p, levels=lv, keys=m) for p, lv, m in likely_only[:10]],
+            trials=gains,
+        )
+    )

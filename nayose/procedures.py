@@ -19,6 +19,7 @@ is in the build procedure, whose v_lookup is FALSE (values_of), as
 
 (this_batch is the job's temporary table, so it keeps no dataset).
 """
+
 import inspect
 import re
 from collections.abc import Collection
@@ -36,9 +37,12 @@ from nayose.engines import BUILT_IN, FUNCTIONS, STRINGS, bigquery_literal, bigqu
 def stubs(dataset: str) -> list[str]:
     """Return a procedure for each job that only refuses (UNFINISHED). A deploy makes them first and the jobs'
     procedures last, so one stopped partway leaves no job calling functions of another version."""
-    return [f"CREATE OR REPLACE PROCEDURE `{dataset}`.{job}("
-            + ", ".join(f"v_{k} {kind}" for k, kind in ARGUMENTS.get(job, {}).items())
-            + f")\nBEGIN\nSELECT ERROR({bigquery_literal(UNFINISHED)});\nEND" for job in JOBS]
+    return [
+        f"CREATE OR REPLACE PROCEDURE `{dataset}`.{job}("
+        + ", ".join(f"v_{k} {kind}" for k, kind in ARGUMENTS.get(job, {}).items())
+        + f")\nBEGIN\nSELECT ERROR({bigquery_literal(UNFINISHED)});\nEND"
+        for job in JOBS
+    ]
 
 
 def functions(dataset: str) -> list[str]:
@@ -57,21 +61,30 @@ def functions(dataset: str) -> list[str]:
             out.append(f"{made} AS (CAST(LEAST({BUILT_IN[name]}(a, b), FLOOR(threshold) + 1) AS FLOAT64))")
             continue
         body = f"{library}\nreturn a === null || b === null ? null : {name}(a, b);"
-        out.append(f"{made} RETURNS FLOAT64 LANGUAGE js AS r\"\"\"{body}\"\"\"")
-    out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.er_hash(x ANY TYPE) AS "
-               "(CAST(CONCAT('0x', SUBSTR(TO_HEX(MD5(COALESCE(CAST(x AS STRING), ''))), 1, 15)) AS INT64))")
-    out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.first_item(a ANY TYPE) AS ((SELECT CAST(x AS STRING) "
-               "FROM UNNEST(a) AS x WITH OFFSET AS i WHERE x IS NOT NULL ORDER BY i LIMIT 1))")
+        out.append(f'{made} RETURNS FLOAT64 LANGUAGE js AS r"""{body}"""')
+    out.append(
+        f"CREATE OR REPLACE FUNCTION `{dataset}`.er_hash(x ANY TYPE) AS "
+        "(CAST(CONCAT('0x', SUBSTR(TO_HEX(MD5(COALESCE(CAST(x AS STRING), ''))), 1, 15)) AS INT64))"
+    )
+    out.append(
+        f"CREATE OR REPLACE FUNCTION `{dataset}`.first_item(a ANY TYPE) AS ((SELECT CAST(x AS STRING) "
+        "FROM UNNEST(a) AS x WITH OFFSET AS i WHERE x IS NOT NULL ORDER BY i LIMIT 1))"
+    )
     out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.row_hash(r ANY TYPE) AS (FARM_FINGERPRINT(TO_JSON_STRING(r)))")
     out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.nfkc(x STRING) AS (NORMALIZE(x, NFKC))")
-    python_udfs = ((em, "fit_model", "counts STRING, settings STRING, given_fit STRING", "fit"),
-                   (plan, "plan_keys", "given STRING", "plan"), (entities, "entities_of", "pairs STRING", "of"))
+    python_udfs = (
+        (em, "fit_model", "counts STRING, settings STRING, given_fit STRING", "fit"),
+        (plan, "plan_keys", "given STRING", "plan"),
+        (entities, "entities_of", "pairs STRING", "of"),
+    )
     for module, name, args, entry in python_udfs:
         source = inspect.getsource(module)  # python-3.11 there, and the standard library only
         if "'''" in source:
             raise ValueError(f"{module.__name__}: no triple single quotes, which end BigQuery's raw string")
-        out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.{name}({args}) RETURNS STRING LANGUAGE python "
-                   f"OPTIONS (runtime_version = 'python-3.11', entry_point = '{entry}') AS r'''{source}'''")
+        out.append(
+            f"CREATE OR REPLACE FUNCTION `{dataset}`.{name}({args}) RETURNS STRING LANGUAGE python "
+            f"OPTIONS (runtime_version = 'python-3.11', entry_point = '{entry}') AS r'''{source}'''"
+        )
     return out
 
 
@@ -87,8 +100,15 @@ def functions(dataset: str) -> list[str]:
 #   deploy/run.py            call_procedure: the files it loads, the arguments it passes
 #   tests/test_deploy.py
 JOBS: dict[str, list[tuple[str, dict]]] = {
-    "build": [("functions", {}), ("mapping", {}), ("records", {}), ("fit", {"refit": True}), ("score", {}),
-              ("decide", {"given": False}), ("report", {})],
+    "build": [
+        ("functions", {}),
+        ("mapping", {}),
+        ("records", {}),
+        ("fit", {"refit": True}),
+        ("score", {}),
+        ("decide", {"given": False}),
+        ("report", {}),
+    ],
     "decide": [("functions", {}), ("decide", {"given": True})],
     "match": [("functions", {}), ("match", {})],
 }
@@ -115,8 +135,11 @@ def in_dataset(sql: str, dataset: str, temp: Collection[str] = ()) -> str:
     """
     tree = sqlglot.parse_one(sql, read="bigquery")
     ctes = {c.alias_or_name for c in tree.find_all(exp.CTE)}
-    starts = {t.this.meta["start"] for t in tree.find_all(exp.Table)
-              if isinstance(t.this, exp.Identifier) and not t.args.get("db") and t.name not in ctes | set(temp)}
+    starts = {
+        t.this.meta["start"]
+        for t in tree.find_all(exp.Table)
+        if isinstance(t.this, exp.Identifier) and not t.args.get("db") and t.name not in ctes | set(temp)
+    }
     for start in sorted(starts, reverse=True):
         sql = f"{sql[:start]}`{dataset}`.{sql[start:]}"
     return sql
@@ -140,8 +163,9 @@ def procedures(dataset: str, mapping: Path | None = None) -> list[str]:
     out = sql_functions(dataset, mapping)
     for job, stages in JOBS.items():
         body, declared, written = job_statements(job, stages, dataset, mapping)
-        out.append(procedure(job, body=body, declared=declared, written=written, dataset=dataset,
-                             fingerprint=fingerprint))
+        out.append(
+            procedure(job, body=body, declared=declared, written=written, dataset=dataset, fingerprint=fingerprint)
+        )
     return out
 
 
@@ -151,9 +175,11 @@ def sql_functions(dataset: str, mapping: Path | None) -> list[str]:
     for stage in dict.fromkeys(stage for stages in JOBS.values() for stage, _ in stages):
         for sql in stage_statements(stage, mapping):
             if function := TEMP_FUNCTION.match(sql):
-                rest = sql[function.end():]
-                made.setdefault(function["name"],
-                                f"{function['lead']}CREATE OR REPLACE FUNCTION `{dataset}`.{function['name']}{rest}")
+                rest = sql[function.end() :]
+                made.setdefault(
+                    function["name"],
+                    f"{function['lead']}CREATE OR REPLACE FUNCTION `{dataset}`.{function['name']}{rest}",
+                )
     return [qualified(sql, dataset) for sql in made.values()]
 
 
@@ -172,8 +198,11 @@ def job_statements(job: str, stages: list, dataset: str, mapping: Path | None) -
         own[stage] = [sql for sql in stage_statements(stage, mapping) if not TEMP_FUNCTION.match(sql)]
     plain = [sql for statements in own.values() for sql in statements]
     temp = {t for sql in plain for t in TEMP_TABLE.findall(nayose.NOT_CODE.sub(" ", sql))}
-    known = {f"v_{k}": v for k, v in declared.items()
-             if isinstance(v, bool) and k not in ARGUMENTS.get(job, {}) and k not in SET_WHEN_CALLED}
+    known = {
+        f"v_{k}": v
+        for k, v in declared.items()
+        if isinstance(v, bool) and k not in ARGUMENTS.get(job, {}) and k not in SET_WHEN_CALLED
+    }
     body = []
     for stage, statements in own.items():
         made = list(filter(None, (in_procedure(sql, dataset, temp, known) for sql in statements)))
@@ -202,7 +231,7 @@ def in_procedure(sql: str, dataset: str, temp: set, known: dict | None = None) -
     guard: str | bool | None = nayose.when(sql)
     if isinstance(guard, str):  # the -- when: line is dropped: the IF says the condition, or the deploy has decided it
         lead = nayose.lead_of(sql)
-        sql = re.sub(r"^[ \t]*--\s*when:.*\n", "", lead, count=1, flags=re.M | re.I) + sql[len(lead):]
+        sql = re.sub(r"^[ \t]*--\s*when:.*\n", "", lead, count=1, flags=re.M | re.I) + sql[len(lead) :]
         guard = folded(guard, known or {})
         if guard is False:
             return None
@@ -235,7 +264,7 @@ def queried_once(body: list[str]) -> tuple[list[str], list[str]]:
     names: list[str] = []
     for condition, at in places.items():
         reads = {t.name for t in sqlglot.parse_one(f"SELECT {condition}", read="bigquery").find_all(exp.Table)}
-        if len(at) < 2 or any((w := writes(sql)) is None or w & reads for sql in body[at[0][0]:at[-1][0]]):
+        if len(at) < 2 or any((w := writes(sql)) is None or w & reads for sql in body[at[0][0] : at[-1][0]]):
             continue
         names.append(f"condition_{len(names) + 1}")
         for k, (i, negated, runs) in enumerate(at):
@@ -251,7 +280,7 @@ ASKED = re.compile(r"SET v_\w+ = \(.*\);\n")  # the SET queried_once puts before
 def writes(sql: str) -> set[str] | None:
     """Return the names of the tables a procedure's statement writes, or None for a statement this can't read (a CALL),
     which may write any. A query, and a SET, write none."""
-    sql = sql[m.end():] if (m := ASKED.match(sql)) else sql
+    sql = sql[m.end() :] if (m := ASKED.match(sql)) else sql
     m = IF_BLOCK.fullmatch(sql)
     out = set()
     for tree in sqlglot.parse(m[2] if m else sql, read="bigquery"):
@@ -259,8 +288,11 @@ def writes(sql: str) -> set[str] | None:
             continue
         if not isinstance(tree, WRITES):
             return None
-        out |= {t.name for t in (tree.expressions if isinstance(tree, exp.TruncateTable) else [tree.find(exp.Table)])
-                if t is not None}
+        out |= {
+            t.name
+            for t in (tree.expressions if isinstance(tree, exp.TruncateTable) else [tree.find(exp.Table)])
+            if t is not None
+        }
     return out
 
 
@@ -270,9 +302,14 @@ def folded(condition: str, known: dict) -> str | bool:
     True or False where they decide it alone, the rest of the condition where they decide a part (NOT v_lookup AND x
     is x where v_lookup is FALSE), and the condition as written where it names none of them.
     """
+
     def value(node: exp.Expr) -> exp.Expr:
-        return exp.Boolean(this=known[node.name]) if isinstance(node, exp.Column) and not node.table \
-            and node.name in known else node
+        return (
+            exp.Boolean(this=known[node.name])
+            if isinstance(node, exp.Column) and not node.table and node.name in known
+            else node
+        )
+
     tree = sqlglot.parse_one(condition, read="bigquery")
     if not any(value(c) is not c for c in tree.find_all(exp.Column)):
         return condition
@@ -332,13 +369,17 @@ def procedure(job: str, body: list[str], declared: dict, written: list[str], dat
         dropped = ";\n".join(f"DROP TABLE IF EXISTS `{dataset}`.{x}" for x in written)
         head.append(f"IF v_new_run THEN\n{dropped};\nELSE\n{unchanged};\nEND IF")
         given = in_dataset(nayose.GIVEN_FIT.replace("@fitted", f"(SELECT fitted FROM {GIVEN_MODEL})"), dataset)
-        head.append(f"IF v_new_run AND EXISTS (SELECT 1 FROM `{dataset}`.INFORMATION_SCHEMA.TABLES "
-                    f"WHERE table_name = '{GIVEN_MODEL}') THEN\nSET v_refit = FALSE;\n{given};\nEND IF")
+        head.append(
+            f"IF v_new_run AND EXISTS (SELECT 1 FROM `{dataset}`.INFORMATION_SCHEMA.TABLES "
+            f"WHERE table_name = '{GIVEN_MODEL}') THEN\nSET v_refit = FALSE;\n{given};\nEND IF"
+        )
         stored = in_dataset(nayose.METHOD.replace("@fingerprint", fingerprint), dataset)
         body = [*body, f"IF v_new_run THEN\n{stored};\nEND IF"]
     else:
         head.append(unchanged)
     body = [LIMIT_VALUE.sub(lambda m: f"LIMIT {int(declared[m[1]])}", qualified(sql, dataset)) for sql in body]
     statements = ";\n".join([*head, *body])
-    return (f"CREATE OR REPLACE PROCEDURE `{dataset}`.{job}({arguments}) OPTIONS (strict_mode = FALSE)\n"
-            f"BEGIN\n{statements};\nEND")
+    return (
+        f"CREATE OR REPLACE PROCEDURE `{dataset}`.{job}({arguments}) OPTIONS (strict_mode = FALSE)\n"
+        f"BEGIN\n{statements};\nEND"
+    )

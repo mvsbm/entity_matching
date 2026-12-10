@@ -17,6 +17,7 @@ fit() is a pure function, JSON in and JSON out, using the standard library only.
 BigQuery as a Python UDF (nayose.procedures.functions) and on DuckDB alike. Cost:
 O(iterations · patterns · K) for K comparisons.
 """
+
 import copy
 import json
 import math
@@ -50,8 +51,11 @@ def fit(counts: str, settings: str, given_fit: str | None = None) -> str:
     measures = measured(tables, config)
     file = measures["file"]
     exact = exact_u(levels, file)
-    model = (given(json.loads(given_fit)["model"], levels) if given_fit is not None
-             else learn(levels, measures["sample"], tables["prior"][0], tables["patterns"] or [], config, exact))
+    model = (
+        given(json.loads(given_fit)["model"], levels)
+        if given_fit is not None
+        else learn(levels, measures["sample"], tables["prior"][0], tables["patterns"] or [], config, exact)
+    )
     sampled = sampled_u(levels, file, [x for x in comparisons(levels) if ELSE not in exact.get(x, {})])
     return fitted(model, assemble(model, file, sampled), file["n"])
 
@@ -61,8 +65,10 @@ def given(model: dict, levels: list[dict]) -> dict:
     another version of nayose would weigh a level it lacks, or one renamed, as no other."""
     theirs, ours = ({(lv["comparison"], lv["gamma"], lv["label"]) for lv in lvs} for lvs in (model["levels"], levels))
     if theirs != ours:
-        raise ValueError(f"the model given has other levels than this nayose compares ({sorted(theirs ^ ours)}): "
-                         "learn it with this version, as its build's bigquery_model.sql holds it")
+        raise ValueError(
+            f"the model given has other levels than this nayose compares ({sorted(theirs ^ ours)}): "
+            "learn it with this version, as its build's bigquery_model.sql holds it"
+        )
     return model
 
 
@@ -70,11 +76,22 @@ def fitted(model: dict, scoring: dict, n: int) -> str:
     """Return what fit gives back, as JSON: the model as scored on a file of `n` records."""
     # λ is a per-pair rate, so it is rescaled to the file's size (score.sql's level_bits rescales it the same way)
     lam = min(model["probability"] * (model["fit_records"] - 1) / max(n - 1, 1), LAMBDA_CAP)
-    levels = [dict(lv, file_m=f["m"], file_u=f["u"], bits=bits(f["m"], f["u"]))
-              for lv, f in zip(model["levels"], scoring["levels"], strict=True)]
+    levels = [
+        dict(lv, file_m=f["m"], file_u=f["u"], bits=bits(f["m"], f["u"]))
+        for lv, f in zip(model["levels"], scoring["levels"], strict=True)
+    ]
     notes = dict(model["notes"], file_adjusted=scoring["notes"]["adjusted"])
-    return json.dumps(dict(levels=levels, probability=model["probability"], fit_records=model["fit_records"], records=n,
-                           prior_bits=math.log2(lam / (1 - lam)), notes=notes, model=model))
+    return json.dumps(
+        dict(
+            levels=levels,
+            probability=model["probability"],
+            fit_records=model["fit_records"],
+            records=n,
+            prior_bits=math.log2(lam / (1 - lam)),
+            notes=notes,
+            model=model,
+        )
+    )
 
 
 def bits(m: float, u: float) -> float:
@@ -84,23 +101,32 @@ def bits(m: float, u: float) -> float:
 
 # ---------- u: the counts made into shares ----------
 
+
 def measured(tables: dict, config: dict) -> dict[str, dict]:
     """Return fit.sql's u counts by scope (sample, file), with each scope's max_pairs: what its sample drew from."""
-    return {"sample": scope_counts(tables, "sample", float(config["fit_u_max_pairs"])),
-            "file": scope_counts(tables, "file", float(config["u_max_pairs"]))}
+    return {
+        "sample": scope_counts(tables, "sample", float(config["fit_u_max_pairs"])),
+        "file": scope_counts(tables, "file", float(config["u_max_pairs"])),
+    }
 
 
 def scope_counts(tables: dict, scope: str, max_pairs: float) -> dict:
     """Return one scope's u counts (measured), each table's rows by comparison and level."""
+
     def rows_of(table: str) -> list[dict]:
         return [r for r in tables.get(table) or [] if r["scope"] == scope]
 
     filled = next(iter(rows_of("filled")), {"records": 0})
-    return dict(n=filled["records"], max_pairs=max_pairs, filled=filled, plan=next(iter(rows_of("plan")), {}),
-                outside={r["comparison"]: r["pairs"] for r in rows_of("outside")},
-                counted={(r["comparison"], r["label"]): r["pairs"] for r in rows_of("counted")},
-                one_edit={(r["comparison"], r["label"]): r["pairs"] for r in rows_of("one_edit")},
-                sampled={(r["comparison"], r["gamma"]): r["pairs"] for r in rows_of("sampled")})
+    return dict(
+        n=filled["records"],
+        max_pairs=max_pairs,
+        filled=filled,
+        plan=next(iter(rows_of("plan")), {}),
+        outside={r["comparison"]: r["pairs"] for r in rows_of("outside")},
+        counted={(r["comparison"], r["label"]): r["pairs"] for r in rows_of("counted")},
+        one_edit={(r["comparison"], r["label"]): r["pairs"] for r in rows_of("one_edit")},
+        sampled={(r["comparison"], r["gamma"]): r["pairs"] for r in rows_of("sampled")},
+    )
 
 
 def exact_u(levels: list[dict], counts: dict) -> dict[str, dict[str, float]]:
@@ -151,12 +177,14 @@ def sampled_u(levels: list[dict], counts: dict, names: list[str]) -> dict[str, d
     for name in names:
         its_levels = [lv for lv in levels if lv["comparison"] == name]
         if counts["plan"].get(name) is False:
-            raise RuntimeError(f"fit.sql counted {name} to its else level and sampled none of its pairs, "
-                               "where nayose.em samples it")
+            raise RuntimeError(
+                f"fit.sql counted {name} to its else level and sampled none of its pairs, where nayose.em samples it"
+            )
         sampled = counts["sampled"]
         filled = sum(sampled.get((name, lv["gamma"]), 0) for lv in its_levels)
-        out[name] = {lv["label"]: sampled[name, lv["gamma"]] / filled
-                     for lv in its_levels if sampled.get((name, lv["gamma"]))}
+        out[name] = {
+            lv["label"]: sampled[name, lv["gamma"]] / filled for lv in its_levels if sampled.get((name, lv["gamma"]))
+        }
     return out
 
 
@@ -178,8 +206,15 @@ def comparisons(levels: list[dict]) -> list[str]:
 
 # ---------- the model learned on the sample ----------
 
-def learn(levels: list[dict], counts: dict, prior_counts: dict, patterns: list[dict], settings: dict,
-          file_exact: dict[str, dict[str, float]]) -> dict:
+
+def learn(
+    levels: list[dict],
+    counts: dict,
+    prior_counts: dict,
+    patterns: list[dict],
+    settings: dict,
+    file_exact: dict[str, dict[str, float]],
+) -> dict:
     """Learn the model on the sample: u, then m by the EM sessions in order and λ from the anchors, REFITS times,
     then m once more at the λ it is given with.
 
@@ -190,12 +225,13 @@ def learn(levels: list[dict], counts: dict, prior_counts: dict, patterns: list[d
     model, filled_u = sample_u(levels, counts, names)
     records = prior_counts["records"]
     sessions = [s["field"] for s in settings["em_sessions"]]
-    patterns_of = {s: [(*(p[n] for n in names), p["pairs"]) for p in patterns if p["session"] == s]
-                   for s in sessions}
+    patterns_of = {s: [(*(p[n] for n in names), p["pairs"]) for p in patterns if p["session"] == s] for s in sessions}
     em_pairs = {s: sum(p[-1] for p in patterns_of[s]) for s in sessions if patterns_of[s]}
     if not em_pairs:
-        raise ValueError(f"no two records of the {records:,} the fit samples share {' or '.join(sessions)}, "
-                         "the pairs it learns from: map those fields to filled columns")
+        raise ValueError(
+            f"no two records of the {records:,} the fit samples share {' or '.join(sessions)}, "
+            "the pairs it learns from: map those fields to filled columns"
+        )
     with_pairs = [s for s in settings["em_sessions"] if s["field"] in em_pairs]
     # λ is a per-pair rate: counted on the file, it is rescaled to the sample's size, as fitted() rescales it back
     scale = (prior_counts["file_records"] - 1) / max(records - 1, 1)
@@ -209,9 +245,20 @@ def learn(levels: list[dict], counts: dict, prior_counts: dict, patterns: list[d
     adjusted = sensible_m(model, {(name, label) for name, label in filled_m})
     skipped = [s for s in sessions if s not in em_pairs]
     by_session = {s: [[name, label, m] for (name, label), m in m_of.items()] for s, m_of in learned.items()}
-    return dict(model, probability=min(lam, LAMBDA_CAP), fit_records=records,
-                notes=dict(fit_records=records, filled=dict(u=filled_u, m=filled_m), skipped=skipped, adjusted=adjusted,
-                           em_pairs=em_pairs, em_sessions=by_session, prior=anchors))
+    return dict(
+        model,
+        probability=min(lam, LAMBDA_CAP),
+        fit_records=records,
+        notes=dict(
+            fit_records=records,
+            filled=dict(u=filled_u, m=filled_m),
+            skipped=skipped,
+            adjusted=adjusted,
+            em_pairs=em_pairs,
+            em_sessions=by_session,
+            prior=anchors,
+        ),
+    )
 
 
 def sample_u(levels: list[dict], counts: dict, names: list[str]) -> tuple[dict, list[list[str]]]:
@@ -221,8 +268,12 @@ def sample_u(levels: list[dict], counts: dict, names: list[str]) -> tuple[dict, 
     u = {**{name: {} for name in skip}, **sampled_u(levels, counts, [x for x in names if x not in skip])}
     u = {name: {**u_of, **exact.get(name, {})} for name, u_of in u.items()}
     filled_u = [[lv["comparison"], lv["label"]] for lv in levels if lv["label"] not in u[lv["comparison"]]]
-    model = dict(levels=[dict(lv, u=u[lv["comparison"]].get(lv["label"]) or u_bound(counts, lv["comparison"]), m=None)
-                         for lv in levels])
+    model = dict(
+        levels=[
+            dict(lv, u=u[lv["comparison"]].get(lv["label"]) or u_bound(counts, lv["comparison"]), m=None)
+            for lv in levels
+        ]
+    )
     return model, filled_u
 
 
@@ -247,11 +298,17 @@ def anchor_counts(prior_counts: dict, file_exact: dict[str, dict[str, float]]) -
         if agree - chance >= 1:
             found.append(dict(anchor=other, agree=agree, chance=chance, filled=filled, anchored=anchored))
     if not found:
-        raise ValueError(f"no more pairs of the {prior_counts['file_records']:,} records agree on name and "
-                         f"{' or on name and '.join(ANCHORS)} than chance gives, so the chance that two records match "
-                         "can't be estimated: map person_name, and birth_date or phone, to filled columns"
-                         + (f" (the file has no pair counted at the name's and {' and '.join(uncounted)}'s exact "
-                            "levels, labelled exact in config.toml)" if uncounted else ""))
+        raise ValueError(
+            f"no more pairs of the {prior_counts['file_records']:,} records agree on name and "
+            f"{' or on name and '.join(ANCHORS)} than chance gives, so the chance that two records match "
+            "can't be estimated: map person_name, and birth_date or phone, to filled columns"
+            + (
+                f" (the file has no pair counted at the name's and {' and '.join(uncounted)}'s exact "
+                "levels, labelled exact in config.toml)"
+                if uncounted
+                else ""
+            )
+        )
     return sorted(found, key=lambda a: -(a["agree"] - a["chance"]) / math.sqrt(a["agree"]))
 
 
@@ -265,8 +322,10 @@ def usable(model: dict, found: list[dict], filled_m: list[list[str]]) -> tuple[d
     for a in found:
         if not any([name, "exact"] in filled_m for name in ("name", a["anchor"])):
             return a, [m_of["name"], m_of[a["anchor"]]]
-    raise ValueError(f"no EM session learned how often a match's name and {' or '.join(a['anchor'] for a in found)} "
-                     "are exact, which λ is counted by: add a session ([fit] em_sessions) on another field")
+    raise ValueError(
+        f"no EM session learned how often a match's name and {' or '.join(a['anchor'] for a in found)} "
+        "are exact, which λ is counted by: add a session ([fit] em_sessions) on another field"
+    )
 
 
 def prior_rate(anchors: dict, m: list[float]) -> float:
@@ -278,8 +337,9 @@ def prior_rate(anchors: dict, m: list[float]) -> float:
     return matches / anchors["filled"]
 
 
-def learn_m(model: dict, with_pairs: list[dict], patterns_of: dict[str, list[tuple]], names: list[str],
-            lam: float) -> tuple[dict, list[list[str]]]:
+def learn_m(
+    model: dict, with_pairs: list[dict], patterns_of: dict[str, list[tuple]], names: list[str], lam: float
+) -> tuple[dict, list[list[str]]]:
     """Learn each level's m by the EM sessions `with_pairs`, in order: the median of what they learned, else its u.
 
     Returns what each session learned, and the levels whose m is their u.
@@ -311,7 +371,7 @@ def first_m(model: dict, name: str, gamma: int, trained: dict) -> float:
 
 def probability(p: float) -> float:
     """Return the chance of a match for `p` points, written so that 2^p never overflows."""
-    return 1.0 / (1.0 + 2.0 ** -p) if p >= 0 else 2.0 ** p / (1.0 + 2.0 ** p)
+    return 1.0 / (1.0 + 2.0**-p) if p >= 0 else 2.0**p / (1.0 + 2.0**p)
 
 
 def odds(p: float) -> float:
@@ -319,8 +379,9 @@ def odds(p: float) -> float:
     return p / (1 - p) if p != 1 else math.inf
 
 
-def session(model: dict, patterns: list[tuple], names: list[str], s: dict, lam: float,
-            trained: dict) -> dict[tuple[str, str], float]:
+def session(
+    model: dict, patterns: list[tuple], names: list[str], s: dict, lam: float, trained: dict
+) -> dict[tuple[str, str], float]:
     """Run one EM session on the pairs that share its field, and return each level's m after its last iteration.
 
     `patterns` holds each pattern of levels with its count, in order; a comparison the field fixed is None. λ among
@@ -467,6 +528,7 @@ def at_least_looser(name: str, its_levels: list[dict]) -> list[list]:
 
 
 # ---------- u on the file to be scored ----------
+
 
 def assemble(model: dict, counts: dict, sampled: dict) -> dict:
     """Return the model with each level's u measured on the file.

@@ -14,6 +14,7 @@ Both answer the same verbs (nayose.Engine): run (a statement, nothing back), row
 a step's tables stay in the engine); put (a small frame as a table, such as the model EM learns); read_parquet (input
 files as a table).
 """
+
 import contextlib
 import functools
 import importlib
@@ -56,7 +57,7 @@ BUILT_IN = {"levenshtein": "EDIT_DISTANCE"}
 
 AVOID = {  # a form whose DuckDB translation gives another result than BigQuery's: what to write instead
     r"\bCOUNTIF\s*\(": "COUNTIF: DuckDB's COUNT_IF gives NULL where every test is NULL, BigQuery 0; "
-                       "write COUNT(CASE WHEN … THEN 1 END)",
+    "write COUNT(CASE WHEN … THEN 1 END)",
     r"\bGROUP\s+BY\s+ALL\b": "GROUP BY ALL: it comes back as a column named ALL; name the columns",
     r"\bEDIT_DISTANCE\s*\(": "EDIT_DISTANCE: DuckDB's LEVENSHTEIN counts bytes; write cl_levenshtein_cut",
     r"\bNORMALIZE\s*\(": "NORMALIZE: DuckDB has no NFKC; write nfkc(x)",
@@ -77,8 +78,10 @@ def avoided(sql: str) -> list[str]:
         decimal = lit.is_number and re.search(r"[.eE]", lit.this)
         cast = isinstance(lit.parent, exp.Cast) and lit.parent.to.this == exp.DataType.Type.DOUBLE
         if decimal and not cast:
-            out.append(f"the decimal literal {lit.this}: DuckDB reads it as DECIMAL, BigQuery as FLOAT64; "
-                       f"write CAST({lit.this} AS FLOAT64)")
+            out.append(
+                f"the decimal literal {lit.this}: DuckDB reads it as DECIMAL, BigQuery as FLOAT64; "
+                f"write CAST({lit.this} AS FLOAT64)"
+            )
     return out
 
 
@@ -163,8 +166,11 @@ def regexp_as_bigquery(node: exp.RegexpExtract | exp.RegexpExtractAll) -> exp.Ex
 
 def offsets_from_zero(select: exp.Select) -> None:
     """Count each WITH OFFSET of `select` from 0, as BigQuery does (DuckDB's WITH ORDINALITY counts from 1)."""
-    offsets = [u for u in select.find_all(exp.Unnest)
-               if isinstance(u.args.get("offset"), exp.Identifier) and u.parent_select is select]
+    offsets = [
+        u
+        for u in select.find_all(exp.Unnest)
+        if isinstance(u.args.get("offset"), exp.Identifier) and u.parent_select is select
+    ]
     for unnest in offsets:
         name = unnest.args["offset"].name
         uses = [c for c in select.find_all(exp.Column) if c.name == name and not c.table and c.parent_select is select]
@@ -198,8 +204,12 @@ def compare(name: str) -> Callable[[pa.Array, pa.Array, pa.Array], pa.Array]:
     return f
 
 
-NATIVE = {"jaro_winkler": "jaro_winkler_similarity(a, b)", "levenshtein": "levenshtein(a, b)",
-          "damerau_levenshtein": "damerau_levenshtein(a, b)", "hamming": "hamming(a, b)"}
+NATIVE = {
+    "jaro_winkler": "jaro_winkler_similarity(a, b)",
+    "levenshtein": "levenshtein(a, b)",
+    "damerau_levenshtein": "damerau_levenshtein(a, b)",
+    "hamming": "hamming(a, b)",
+}
 
 
 def native(name: str) -> str:
@@ -219,8 +229,10 @@ def native(name: str) -> str:
         out = f"CASE WHEN {score} <= {cap} THEN {score} ELSE {cap} + 1 END"
     same = " AND length(a) = length(b)" if name == "hamming" else ""
     one_byte = f"a <> '' AND b <> '' AND strlen(a) = length(a) AND strlen(b) = length(b){same}"
-    return (f"CASE WHEN a IS NULL OR b IS NULL THEN NULL WHEN {one_byte} THEN CAST({out} AS DOUBLE) "
-            f"ELSE twin_{name}_cut(a, b, t) END")
+    return (
+        f"CASE WHEN a IS NULL OR b IS NULL THEN NULL WHEN {one_byte} THEN CAST({out} AS DOUBLE) "
+        f"ELSE twin_{name}_cut(a, b, t) END"
+    )
 
 
 def nfkc(a: pa.Array) -> pa.Array:
@@ -250,6 +262,7 @@ class DuckDB:
     unless given: past it DuckDB spills to disk, and the rest of the machine's memory is left to Python (the
     comparisons, EM) and to everything else the machine runs. With `read_only`, only temporary objects can be made.
     """
+
     name = "duckdb"
     MISSING: tuple[type[Exception], ...] = (duckdb.CatalogException,)  # what a query of a table the run lacks raises
     MEMORY_LIMIT = "25%"  # of the machine's memory (DuckDB's own default is 80%): about 6 GB to spill none at 1.27M
@@ -266,21 +279,25 @@ class DuckDB:
         for key, value in settings.items():
             self.con.execute(f"SET {key} = {sql_text(str(value))}")
         # the portable hash: MD5's first 15 hex digits as an integer, as BigQuery's er_hash (functions())
-        self.con.execute("CREATE OR REPLACE TEMP MACRO er_hash(x) AS "
-                         "('0x' || substr(md5(coalesce(CAST(x AS VARCHAR), '')), 1, 15))::BIGINT")
+        self.con.execute(
+            "CREATE OR REPLACE TEMP MACRO er_hash(x) AS "
+            "('0x' || substr(md5(coalesce(CAST(x AS VARCHAR), '')), 1, 15))::BIGINT"
+        )
         # a list's first item that isn't NULL, as text; a row's hash (each engine's own: compared within a run only)
         self.con.execute("CREATE OR REPLACE TEMP MACRO first_item(a) AS CAST(list_any_value(a) AS VARCHAR)")
         # hash(r) is one for a NULL list, [] and [NULL], as a BigQuery table holds no NULL array and the mapping
         # reads all three as missing; hash(to_json(r)) tells them apart, three times slower on 194 columns
         self.con.execute("CREATE OR REPLACE TEMP MACRO row_hash(r) AS hash(r)")
         for name in FUNCTIONS:  # DuckDB's own function where it answers as the twin does (native), else the twin
-            self.con.create_function(f"twin_{name}_cut", compare(name), ["VARCHAR", "VARCHAR", "DOUBLE"], "DOUBLE",
-                                     type=ARROW)
+            self.con.create_function(
+                f"twin_{name}_cut", compare(name), ["VARCHAR", "VARCHAR", "DOUBLE"], "DOUBLE", type=ARROW
+            )
             self.con.execute(f"CREATE OR REPLACE TEMP MACRO cl_{name}_cut(a, b, t) AS {native(name)}")
         self.con.create_function("nfkc", nfkc, ["VARCHAR"], "VARCHAR", type=ARROW)
         # EM and decide's components: the same Python as BigQuery's Python UDFs
-        self.con.create_function("fit_model", em.fit, ["VARCHAR", "VARCHAR", "VARCHAR"], "VARCHAR",
-                                 null_handling=SPECIAL)
+        self.con.create_function(
+            "fit_model", em.fit, ["VARCHAR", "VARCHAR", "VARCHAR"], "VARCHAR", null_handling=SPECIAL
+        )
         self.con.create_function("entities_of", entities.of, ["VARCHAR"], "VARCHAR")
         self.con.create_function("plan_keys", plan.plan, ["VARCHAR"], "VARCHAR")
 
@@ -312,8 +329,9 @@ class DuckDB:
         finally:
             self.con.unregister("nayose_put")
 
-    def read_parquet(self, table: str, files: list[Path], columns: Sequence[str] = (),
-                     lists: Sequence[str] = ()) -> None:
+    def read_parquet(
+        self, table: str, files: list[Path], columns: Sequence[str] = (), lists: Sequence[str] = ()
+    ) -> None:
         """Make Parquet files the temporary view `table`, their columns joined by name.
 
         Each column of each file gets a name of its own (names), and each of `columns` the files lack is added, as
@@ -324,22 +342,32 @@ class DuckDB:
         """
         files_read = " UNION ALL BY NAME ".join(
             f"SELECT * FROM read_parquet({sql_text(str(f))}) "
-            f"AS t({', '.join(map(quoted, names(pq.read_schema(f).names)))})" for f in files)
+            f"AS t({', '.join(map(quoted, names(pq.read_schema(f).names)))})"
+            for f in files
+        )
         for kind in ("TABLE", "VIEW"):  # whichever an earlier load left (DuckDB drops a name of its own kind only)
             with contextlib.suppress(duckdb.CatalogException):
                 self.con.execute(f"DROP {kind} IF EXISTS {quoted(table)}")
         self.con.execute(f"CREATE TEMP VIEW {quoted(table)} AS {files_read}")
         have = {n.casefold(): (n, kind) for n, kind in self.columns(table)}
         listed = {c.casefold() for c in lists}
-        plain = [quoted(have[c.casefold()][0]) for c in columns
-                 if c.casefold() in listed and c.casefold() in have and not have[c.casefold()][1].endswith("[]")]
-        added = [f"CAST(NULL AS {'VARCHAR[]' if c.casefold() in listed else 'VARCHAR'}) AS {quoted(c)}"
-                 for c in columns if c.casefold() not in have]
+        plain = [
+            quoted(have[c.casefold()][0])
+            for c in columns
+            if c.casefold() in listed and c.casefold() in have and not have[c.casefold()][1].endswith("[]")
+        ]
+        added = [
+            f"CAST(NULL AS {'VARCHAR[]' if c.casefold() in listed else 'VARCHAR'}) AS {quoted(c)}"
+            for c in columns
+            if c.casefold() not in have
+        ]
         if plain or added:
             lists_made = ", ".join(f"IF({n} IS NULL, NULL, [CAST({n} AS VARCHAR)]) AS {n}" for n in plain)
-            self.con.execute(f"CREATE OR REPLACE TEMP VIEW {quoted(table)} AS SELECT *"
-                             f"{f' REPLACE ({lists_made})' if plain else ''}{''.join(f', {a}' for a in added)} "
-                             f"FROM ({files_read})")
+            self.con.execute(
+                f"CREATE OR REPLACE TEMP VIEW {quoted(table)} AS SELECT *"
+                f"{f' REPLACE ({lists_made})' if plain else ''}{''.join(f', {a}' for a in added)} "
+                f"FROM ({files_read})"
+            )
 
     @contextlib.contextmanager
     def scratch(self) -> Iterator[None]:
@@ -359,8 +387,12 @@ class DuckDB:
 
 def method_functions() -> set[str]:
     """Return the names of the SQL functions nayose/sql/ makes (its CREATE TEMP FUNCTIONs)."""
-    return {made["name"] for f in nayose.SQL.glob("*.sql") for sql in nayose.statements(f.read_text(encoding="utf-8"))
-            if (made := TEMP_FUNCTION.match(sql))}
+    return {
+        made["name"]
+        for f in nayose.SQL.glob("*.sql")
+        for sql in nayose.statements(f.read_text(encoding="utf-8"))
+        if (made := TEMP_FUNCTION.match(sql))
+    }
 
 
 def calls_of(names: Iterable[str], flags: int = 0) -> re.Pattern:
@@ -369,8 +401,19 @@ def calls_of(names: Iterable[str], flags: int = 0) -> re.Pattern:
 
 
 # a call of the method's JavaScript, Python and portable functions, which functions() makes
-CALLS = calls_of([*(f"cl_{n}_cut" for n in FUNCTIONS), "er_hash", "first_item", "row_hash", "nfkc", "fit_model",
-                  "plan_keys", "entities_of"], re.I)
+CALLS = calls_of(
+    [
+        *(f"cl_{n}_cut" for n in FUNCTIONS),
+        "er_hash",
+        "first_item",
+        "row_hash",
+        "nfkc",
+        "fit_model",
+        "plan_keys",
+        "entities_of",
+    ],
+    re.I,
+)
 OWN = calls_of(method_functions())  # a call of the method's SQL functions: the deploy made each in the dataset
 
 
@@ -414,11 +457,13 @@ class BigQuery:
     given; `bigquery` is the module its job configurations come from, imported when not given. With `job`, each query
     and load is labelled nayose_job=<job>, so INFORMATION_SCHEMA.JOBS gives each job's cost.
     """
+
     name = "bigquery"
     MISSING: tuple[type[Exception], ...]
 
-    def __init__(self, dataset: str, client: typing.Any = None, bigquery: types.ModuleType | None = None,
-                 job: str | None = None) -> None:
+    def __init__(
+        self, dataset: str, client: typing.Any = None, bigquery: types.ModuleType | None = None, job: str | None = None
+    ) -> None:
         self.bigquery = bigquery or importlib.import_module("google.cloud.bigquery")
         self.client = client or self.bigquery.Client(project=dataset.split(".")[0])
         self.dataset, self.labels = dataset, {"nayose_job": job} if job else {}
@@ -443,8 +488,12 @@ class BigQuery:
         """Return a query's configuration: in the job's session, the dataset the default, `values` its parameters."""
         bq = self.bigquery
         session = [bq.ConnectionProperty("session_id", self.session)] if self.session else []
-        config = bq.QueryJobConfig(create_session=self.session is None, default_dataset=self.dataset,
-                                   connection_properties=session, labels=self.labels)
+        config = bq.QueryJobConfig(
+            create_session=self.session is None,
+            default_dataset=self.dataset,
+            connection_properties=session,
+            labels=self.labels,
+        )
 
         def parameter(name: str, v: object) -> object:
             if isinstance(v, list):
@@ -482,15 +531,17 @@ class BigQuery:
         config = self.bigquery.LoadJobConfig(write_disposition="WRITE_TRUNCATE", labels=self.labels)
         self.client.load_table_from_dataframe(frame, f"{self.dataset}.{table}", job_config=config).result()
 
-    def read_parquet(self, table: str, files: list[str], columns: Sequence[str] = (),
-                     lists: Sequence[str] = ()) -> None:
+    def read_parquet(
+        self, table: str, files: list[str], columns: Sequence[str] = (), lists: Sequence[str] = ()
+    ) -> None:
         """Load Parquet files in Cloud Storage (gs://…) as the dataset's table, adding each of `columns` they lack.
 
         A Parquet list is read as an array (list inference), a column of `lists` the files lack is added as an array
         of text, and a value given plain (not in a list) is read as a list of that one item, as on DuckDB.
         """
-        config = self.bigquery.LoadJobConfig(source_format="PARQUET", write_disposition="WRITE_TRUNCATE",
-                                             labels=self.labels)
+        config = self.bigquery.LoadJobConfig(
+            source_format="PARQUET", write_disposition="WRITE_TRUNCATE", labels=self.labels
+        )
         options = self.bigquery.ParquetOptions()
         options.enable_list_inference = True  # set before it is given: config.parquet_options returns a copy
         config.parquet_options = options
