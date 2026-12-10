@@ -1958,6 +1958,8 @@ DECLARE v_keep_from FLOAT64 DEFAULT CAST(-7.0 AS FLOAT64);
 DECLARE v_search_floor FLOAT64 DEFAULT CAST(-7.0 AS FLOAT64);
 DECLARE v_largest_listed INT64 DEFAULT 2000;
 DECLARE v_outside INT64 DEFAULT 0;
+DECLARE v_batch_keys STRING DEFAULT '';
+DECLARE v_batch_rule_keys STRING DEFAULT '';
 DECLARE v_given BOOL DEFAULT FALSE;
 DECLARE v_looks STRING DEFAULT '{"full_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000]+$", "person_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000]+$", "given_name": "^[ァ-ヴーｦ-ﾟ]{1,12}$", "company_name": "^[ァ-ヴー・ｦ-ﾟA-Za-zＡ-Ｚａ-ｚ0-9０-９&＆.．,，\\\\-－\\\\s\U00003000()（）]+$", "any_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000()（）]+$", "address": "[都道府県市区町村].*[0-9０-９]", "address_code": "^[0-9]{5,}$", "postal_code": "^〒?[0-9０-９]{3}[-－]?[0-9０-９]{4}$", "prefecture": "^(北海道|東京都|京都府|大阪府|.{2,3}県)$", "town_code": "^[0-9]{10,11}$", "city": "[市区町村郡]$", "phone": "^(0[0-9]{9,10}|[0-9]{4})$", "customer_id": "^[0-9]{8,}$", "birth_date": "^((19|20)?[0-9]{2})[-/.]?[01][0-9][-/.]?[0-3][0-9]$"}';
 DECLARE v_edges ARRAY<FLOAT64> DEFAULT ARRAY<FLOAT64>[CAST(-20.0 AS FLOAT64), CAST(-10.0 AS FLOAT64), CAST(-7.0 AS FLOAT64), CAST(0.0 AS FLOAT64), CAST(4.0 AS FLOAT64), CAST(6.0 AS FLOAT64), CAST(8.0 AS FLOAT64), CAST(10.0 AS FLOAT64), CAST(14.0 AS FLOAT64), CAST(18.0 AS FLOAT64)];
@@ -1982,7 +1984,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '09c2df718016bcbbcdf777591e901dee4f8b4e62e35a48a8fe53f9ef67185616', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'bd7d7583e562866c6756a485cd04563f1e25c22f5f1dec3e8dd1f7c196ad838c', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 IF v_new_run AND EXISTS (SELECT 1 FROM `YOUR_PROJECT.cif_dm_masked_data`.INFORMATION_SCHEMA.TABLES WHERE table_name = 'given_model') THEN
 SET v_refit = FALSE;
@@ -3089,10 +3091,24 @@ SELECT i, key, id, TRUE AS in_batch, COUNT(*) OVER (PARTITION BY i, key) AS n FR
 END IF;
 IF NOT v_condition_3 THEN
 
+-- An update reads only the storage blocks of the index that may hold its batch's keys. The index is clustered by key,
+-- and BigQuery skips a block for a value it knows before the query runs, never for a join. So a SET puts the keys in
+-- v_batch_rule_keys, a variable of the deployed procedure, joined by CHR(30), which no key holds: read_value removes
+-- it. '' reads the index whole: on DuckDB, which bills nothing (run_statement), and for a batch whose keys pass
+-- 1,000,000 bytes.
+-- shortcut: BigQuery holds at most 1 MiB in a variable, the keys of a few thousand records; more would take several.
+SET v_batch_rule_keys = (
+  SELECT IF(SUM(BYTE_LENGTH(key) + 1) > 1000000, '', ARRAY_TO_STRING(ARRAY_AGG(key), CHR(30)))
+  FROM (SELECT DISTINCT key FROM made_rule_keys)
+);
+END IF;
+IF NOT v_condition_3 THEN
+
 CREATE OR REPLACE TEMP TABLE rule_blocks AS
 SELECT i, key, id, id IN (SELECT id FROM batch_records) AS in_batch, COUNT(*) OVER (PARTITION BY i, key) AS n
 FROM `YOUR_PROJECT.cif_dm_masked_data`.rule_keys
-JOIN (SELECT DISTINCT i, key FROM made_rule_keys WHERE id IN (SELECT id FROM batch_records)) USING (i, key);
+JOIN (SELECT DISTINCT i, key FROM made_rule_keys WHERE id IN (SELECT id FROM batch_records)) USING (i, key)
+WHERE key IN UNNEST(SPLIT(v_batch_rule_keys, CHR(30))) OR v_batch_rule_keys = '';
 END IF;
 
 
@@ -3176,6 +3192,14 @@ END IF;
 CREATE TEMP TABLE IF NOT EXISTS block_size (g INT64, key STRING, n INT64);
 IF NOT v_condition_3 THEN
 
+-- An update's v_batch_keys, as v_batch_rule_keys above.
+SET v_batch_keys = (
+  SELECT IF(SUM(BYTE_LENGTH(key) + 1) > 1000000, '', ARRAY_TO_STRING(ARRAY_AGG(key), CHR(30)))
+  FROM (SELECT DISTINCT key FROM made_keys)
+);
+END IF;
+IF NOT v_condition_3 THEN
+
 -- key_blocks gives each key its block's size n among all the run's records. It keeps only the blocks that touch the
 -- batch and hold two records or more, since only those can make a pair. A lookup also keeps its record's blocks of
 -- one, so that lookup.sql can report every key. The build makes it once its plan is made (section 4).
@@ -3186,6 +3210,7 @@ WITH touched AS (
   SELECT e.g, e.key, e.id, COUNT(*) OVER (PARTITION BY e.g, e.key) AS held
   FROM `YOUR_PROJECT.cif_dm_masked_data`.every_key AS e
   JOIN (SELECT DISTINCT g, key FROM made_keys WHERE id IN (SELECT id FROM batch_records)) USING (g, key)
+  WHERE key IN UNNEST(SPLIT(v_batch_keys, CHR(30))) OR v_batch_keys = ''
 )
 SELECT t.g, t.key, t.id, t.id IN (SELECT id FROM batch_records) AS in_batch, COALESCE(u.n, t.held) AS n
 FROM touched AS t LEFT JOIN block_size AS u USING (g, key)
@@ -3669,14 +3694,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.cif_dm_masked_data`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT '09c2df718016bcbbcdf777591e901dee4f8b4e62e35a48a8fe53f9ef67185616' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT 'bd7d7583e562866c6756a485cd04563f1e25c22f5f1dec3e8dd1f7c196ad838c' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '09c2df718016bcbbcdf777591e901dee4f8b4e62e35a48a8fe53f9ef67185616', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'bd7d7583e562866c6756a485cd04563f1e25c22f5f1dec3e8dd1f7c196ad838c', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -3773,7 +3798,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '09c2df718016bcbbcdf777591e901dee4f8b4e62e35a48a8fe53f9ef67185616', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'bd7d7583e562866c6756a485cd04563f1e25c22f5f1dec3e8dd1f7c196ad838c', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

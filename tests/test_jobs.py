@@ -245,6 +245,39 @@ def test_an_update_leaves_the_key_index_a_build_of_the_same_records_makes(made_a
     assert used == planned and len(planned) < len(nayose.config()["score"]["generators"])  # the build left some out
 
 
+def test_a_small_update_reads_the_index_by_its_keys_and_scores_the_same(made_again, tmp_path, monkeypatch):
+    _, tmp, _ = made_again
+    pd.read_parquet(tmp / "batch.parquet").head(3).to_parquet(tmp_path / "batch.parquet", index=False)
+    given, scored = {}, {}
+    for name in ("duckdb", "bigquery"):  # bigquery: the statements BigQuery runs, here on DuckDB
+        engine = DuckDB()
+        nayose.build(engine, [tmp / "first.parquet"])
+        run = engine.run
+        monkeypatch.setattr(engine, "name", name)
+        monkeypatch.setattr(engine, "run", lambda sql, values=None: (
+            given.setdefault(name, {}).update({k: v for k, v in (values or {}).items() if k.startswith("batch_")}),
+            run(sql, values))[1])
+        nayose.update(engine, [tmp_path / "batch.parquet"])
+        scored[name] = engine.con.execute("SELECT * FROM scored ORDER BY ALL").fetchall()
+    assert given["duckdb"] == {"batch_keys": "", "batch_rule_keys": ""}  # the index whole: DuckDB bills nothing
+    keys = {k: set(v.split(chr(30))) for k, v in given["bigquery"].items()}
+    assert keys == {"batch_keys": {k for (k,) in engine.rows("SELECT key FROM made_keys")},
+                    "batch_rule_keys": {k for (k,) in engine.rows("SELECT key FROM made_rule_keys")}}
+    assert scored["duckdb"] == scored["bigquery"] != []
+
+
+@pytest.mark.parametrize("n, whole", [(1, False), (40_000, False), (60_000, True)])  # 21 bytes a key: 840 kB, 1.26 MB
+def test_a_batch_whose_keys_pass_what_a_bigquery_variable_holds_reads_the_index_whole(n, whole):
+    engine = DuckDB()
+    nayose.stage(engine, "functions")
+    sets = [m for sql in nayose.statements(nayose.stage_text(nayose.SQL / "score.sql")) if (m := nayose.SETS.match(sql))]
+    assert [m["name"] for m in sets] == ["batch_rule_keys", "batch_keys"]
+    for m, made in zip(sets, ("made_rule_keys", "made_keys")):
+        engine.run(f"CREATE TEMP TABLE {made} AS SELECT LPAD(CAST(x AS STRING), 20, '0') AS key FROM UNNEST(GENERATE_ARRAY(1, {n})) AS x")
+        got = engine.value(f"SELECT {m['query']}")
+        assert got == "" if whole else len(got.split(chr(30))) == n
+
+
 def test_each_scored_pair_has_the_levels_its_records_give_now_a_record_made_again_s_too(made_again):
     updated, _, two = made_again
     pairs = updated.frame("SELECT s.*, name_level(x, y, name_score(x, y)) AS now_name, gamma_company(x, y) AS now_company, "

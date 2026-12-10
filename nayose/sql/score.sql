@@ -30,6 +30,7 @@
 --                         of one, so that lookup.sql can report it.
 --   @outside              how many of the run's records the records table doesn't hold. A lookup's records table
 --                         holds only its record's blocks (nayose.lookup). In any other job, it is 0.
+--   @batch_keys, @batch_rule_keys   an update's keys, joined, or '': SET here, on BigQuery alone
 -- Writes:
 --   rule_keys and every_key   each record's keys, which are the index a lookup reads by key
 --   cands                     the pairs the batch's keys list, each with the generators that listed it
@@ -207,11 +208,24 @@ INSERT INTO rule_keys SELECT i, key, id FROM made_rule_keys;
 CREATE OR REPLACE TEMP TABLE rule_blocks AS
 SELECT i, key, id, TRUE AS in_batch, COUNT(*) OVER (PARTITION BY i, key) AS n FROM rule_keys;
 
+-- An update reads only the storage blocks of the index that may hold its batch's keys. The index is clustered by key,
+-- and BigQuery skips a block for a value it knows before the query runs, never for a join. So a SET puts the keys in
+-- @batch_rule_keys, a variable of the deployed procedure, joined by CHR(30), which no key holds: read_value removes
+-- it. '' reads the index whole: on DuckDB, which bills nothing (run_statement), and for a batch whose keys pass
+-- 1,000,000 bytes.
+-- shortcut: BigQuery holds at most 1 MiB in a variable, the keys of a few thousand records; more would take several.
+-- when: NOT @lookup AND NOT EXISTS (SELECT 1 FROM this_batch WHERE batch = 0)
+SET @batch_rule_keys = (
+  SELECT IF(SUM(BYTE_LENGTH(key) + 1) > 1000000, '', ARRAY_TO_STRING(ARRAY_AGG(key), CHR(30)))
+  FROM (SELECT DISTINCT key FROM made_rule_keys)
+);
+
 -- when: @lookup OR NOT EXISTS (SELECT 1 FROM this_batch WHERE batch = 0)
 CREATE OR REPLACE TEMP TABLE rule_blocks AS
 SELECT i, key, id, id IN (SELECT id FROM batch_records) AS in_batch, COUNT(*) OVER (PARTITION BY i, key) AS n
 FROM rule_keys
-JOIN (SELECT DISTINCT i, key FROM made_rule_keys WHERE id IN (SELECT id FROM batch_records)) USING (i, key);
+JOIN (SELECT DISTINCT i, key FROM made_rule_keys WHERE id IN (SELECT id FROM batch_records)) USING (i, key)
+WHERE key IN UNNEST(SPLIT(@batch_rule_keys, CHR(30))) OR @batch_rule_keys = '';
 
 
 -- 2. The keys. Each generator makes a key for each record from one or more of its fields, joined by CHR(31) as a
@@ -291,6 +305,13 @@ INSERT INTO every_key SELECT g, key, id FROM made_keys;
 -- blocks it read in part. In any other job, this statement makes it empty.
 CREATE TEMP TABLE IF NOT EXISTS block_size (g INT64, key STRING, n INT64);
 
+-- An update's @batch_keys, as @batch_rule_keys above.
+-- when: NOT @lookup AND NOT EXISTS (SELECT 1 FROM this_batch WHERE batch = 0)
+SET @batch_keys = (
+  SELECT IF(SUM(BYTE_LENGTH(key) + 1) > 1000000, '', ARRAY_TO_STRING(ARRAY_AGG(key), CHR(30)))
+  FROM (SELECT DISTINCT key FROM made_keys)
+);
+
 -- key_blocks gives each key its block's size n among all the run's records. It keeps only the blocks that touch the
 -- batch and hold two records or more, since only those can make a pair. A lookup also keeps its record's blocks of
 -- one, so that lookup.sql can report every key. The build makes it once its plan is made (section 4).
@@ -302,6 +323,7 @@ WITH touched AS (
   SELECT e.g, e.key, e.id, COUNT(*) OVER (PARTITION BY e.g, e.key) AS held
   FROM every_key AS e
   JOIN (SELECT DISTINCT g, key FROM made_keys WHERE id IN (SELECT id FROM batch_records)) USING (g, key)
+  WHERE key IN UNNEST(SPLIT(@batch_keys, CHR(30))) OR @batch_keys = ''
 )
 SELECT t.g, t.key, t.id, t.id IN (SELECT id FROM batch_records) AS in_batch, COALESCE(u.n, t.held) AS n
 FROM touched AS t LEFT JOIN block_size AS u USING (g, key)
