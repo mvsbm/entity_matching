@@ -48,6 +48,9 @@ A pull request that changes the method (anything deploy.sql holds: the SQL, conf
 functions) writes data/console/deploy.sql again (`scripts/console_files.py --sql-only`), which a
 test holds to the code. One that changes which tables a statement reads or writes draws docs/dataflow.md again
 (`scripts/dataflow.py`), which a test holds to the SQL.
+A check added to data/console/checks.sql comes with the fault it finds (`BROKEN` in `tests/test_dataform.py`), and
+Dataform runs it as an assertion of its name. The tests that compile the repository with Dataform are skipped on a machine
+without it (`npm install --global @dataform/cli@VERSION`, the version `workflow_settings.yaml` names), never in CI.
 
 ## Docs
 

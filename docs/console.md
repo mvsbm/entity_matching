@@ -45,6 +45,9 @@ The whole run is on BigQuery: it learns its model there, and needs no PC.
    Each statement's result is under *Results*: click *View results* on it. It bills about 1.5 GB for 100,000
    records, plus its read of the columns it names of the whole external tables.
 
+To check either run, run [data/console/checks.sql](../data/console/checks.sql) after it the same way. Each statement
+lists what is wrong with the run, so a good run answers every one with no rows.
+
 ## The full run: every record
 
 Once the smoke run went through, run **[data/console/full_run.sql](../data/console/full_run.sql)** the same way. It is

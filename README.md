@@ -67,9 +67,9 @@ procedures of the run's dataset, and Jenkins calls them ([operations](docs/opera
 .venv/bin/python -m nayose decide decided.parquet --out runs/prod             # their decisions: report.txt's REVIEWED
 ```
 
-`records/` is a Parquet file or a folder of them, with the columns `nayose/config.toml` `[input]` lists (PERSON_ORG_CODE
-is read by no step: every record is matched alike). The files are read in place, never copied. Past the memory limit
-(a quarter of the machine's memory, unless `--compute memory_limit=8GB` gives another) DuckDB spills to `temp_directory`, so
+`records/` is a Parquet file or a folder of them, with the columns `nayose/config.toml` `[input]` lists
+(PERSON_ORG_CODE says whether a record's name is a person's or an organization's). The files are read in place, never
+copied. Past the memory limit (a quarter of the machine's memory, unless `--compute memory_limit=8GB` gives another) DuckDB spills to `temp_directory`, so
 leave it free space of a few times the input. `report.txt` holds counts alone, never a record's value: share it to work on
 the keys. Past the run's own sections, it gives the fields filled together, each input column's shapes, each key's
 candidates, matches and biggest blocks, the matches no key finds (a sample's records paired with every record sharing
@@ -87,7 +87,7 @@ characters confused, and how often people found each band of points a match ([pe
 | Path | Holds |
 |---|---|
 | `nayose/sql/` | the method: functions, records, fit, score, decide, match, lookup, report |
-| `nayose/config.toml` | the values the SQL reads, a section a stage, and the generators and rules a run uses |
+| `nayose/config.toml` | the values the SQL reads, a section a stage |
 | `nayose/mapping.sql` | the input's columns as fields (each deployment has its own) |
 | `nayose/__init__.py` | where to start reading: the files in order, the words they use, and the jobs |
 | `nayose/__main__.py`, `lookup.py`, `reporting.py` | the commands and the run's folder; one record looked up; report.txt |
@@ -98,7 +98,8 @@ characters confused, and how often people found each band of points a match ([pe
 | `deploy/` | the deploy to BigQuery, the Jenkinsfile, the Terraform |
 | `scripts/`, `design/` | design time: generate, benchmark, estimate_cost, console_files; the generator and the metrics |
 | `data/reference/` | public names, companies and addresses the generator reads |
-| `data/console/` | a first BigQuery-console test's files (`scripts/console_files.py`) |
+| `data/console/` | the SQL run on BigQuery by hand or by Dataform: the deploy, the run, its checks (`scripts/console_files.py`) |
+| `definitions/`, `workflow_settings.yaml` | the repository as a BigQuery Dataform project |
 | `reports/` | what the benchmark measured on synthetic data |
 | `tests/` | the tests |
 
@@ -111,6 +112,7 @@ characters confused, and how often people found each band of points a match ([pe
 | understand each method, and why it is the one chosen | [the guide](docs/guide/01-entity-resolution-and-our-task.md) |
 | deploy and run it on BigQuery | [operations](docs/operations.md) |
 | run it by hand in the BigQuery console, no Python | [console](docs/console.md) |
+| run it from BigQuery Dataform | [dataform](docs/dataform.md) |
 | know what each stage costs | [performance](docs/performance.md) |
 | check the numbers (synthetic data only) | [benchmark](reports/benchmark.md) |
 | know where the data comes from | [data](docs/data.md) |
