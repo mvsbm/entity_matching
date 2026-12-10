@@ -77,7 +77,7 @@ def functions(dataset: str) -> list[str]:
 
 # Each job BigQuery runs as a procedure of the run's dataset: its stages in order, each with what values_of() is told.
 # An update is the build's procedure called with new_run FALSE: the same statements, but NEW_RUN's stages, on the
-# run's tables as the last job left them. There is no lookup procedure: nayose.lookup runs its own statements, each
+# run's tables as the last job left them. There is no lookup procedure: nayose/lookup.py runs its own statements, each
 # step in a session of its own (BigQuery.scratch), writing temporary tables alone.
 # To add a job, change, besides JOBS:
 #   nayose/sql/<stage>.sql   a new stage's file

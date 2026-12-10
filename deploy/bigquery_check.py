@@ -33,6 +33,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's nayose and design
 
 import nayose
+import nayose.lookup
 from nayose.engines import FUNCTIONS, BigQuery, DuckDB
 from nayose.procedures import TEMP_TABLE as TEMP
 
@@ -369,7 +370,7 @@ def main(argv: list[str] | None = None) -> int:
                               ["FULL_NAME_KANA=" + name, "PHONE_NUM_4=1234"]),
                              (dict(values={"FULL_NAME_KANA": "ヤマダ ハナコ", "POST_CD": "1500001"}),  # the kin
                               ["FULL_NAME_KANA=ヤマダ ハナコ", "POST_CD=1500001"])):
-            ours = nayose.lookup(duck, **asked)
+            ours = nayose.lookup.lookup(duck, **asked)
             code, _ = job(run, client, dataset, plans, "lookup", *words)
             theirs = json.loads(bq.value("SELECT answer FROM looked_up ORDER BY asked_at DESC LIMIT 1"))
             say(f"lookup {' '.join(words)[:40]}: exit 0", code == 0)

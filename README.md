@@ -89,7 +89,8 @@ characters confused, and how often people found each band of points a match ([pe
 | `nayose/sql/` | the method: functions, records, fit, score, decide, match, lookup, report |
 | `nayose/config.toml` | the values the SQL reads, a section a stage, and the generators and rules a run uses |
 | `nayose/mapping.sql` | the input's columns as fields (each deployment has its own) |
-| `nayose/__main__.py`, `__init__.py`, `reporting.py` | the jobs and the run's folder; each stage run with its values; report.txt |
+| `nayose/__init__.py` | where to start reading: the files in order, the words they use, and the jobs |
+| `nayose/__main__.py`, `lookup.py`, `reporting.py` | the commands and the run's folder; one record looked up; report.txt |
 | `nayose/engines.py` | DuckDB and BigQuery: the translation, the function twins |
 | `nayose/procedures.py` | the deploy's statements: the functions, and one procedure a job |
 | `nayose/em.py`, `plan.py`, `entities.py`, `strings.js` | EM, the key plan and connected components (Python UDFs); the comparisons in JavaScript |

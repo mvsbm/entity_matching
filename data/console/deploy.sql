@@ -1471,7 +1471,7 @@ FROM source;
 -- Values: config.toml's [records], and the regexes that nayose builds from its lists (legal_regex,
 --   prefecture_regex); v_nulls, as mapping.sql reads it. In set_aside, CONT_ID stands for config.toml's [input] id,
 --   which nayose writes in its place (stage_text). With v_lookup, the batch holds the records asked about
---   (nayose.lookup). They are prepared as the run's own records are, but none of their values becomes a placeholder,
+--   (nayose/lookup.py). They are prepared as the run's own records are, but none of their values becomes a placeholder,
 --   and every table is written as a temporary table.
 -- Writes:
 --   set_aside, the batch's rows that are set aside, each with its reason;
@@ -2279,7 +2279,7 @@ END IF;
 -- and the deployed procedure wraps the statement in IF … END IF.
 --
 -- Reads: records, this_batch and redone (records.sql), compared (fit.sql), model (each level's bits) and fit (the
--- prior's bits at the file's size); block_size, a lookup's blocks read in part (nayose.lookup).
+-- prior's bits at the file's size); block_size, a lookup's blocks read in part (nayose/lookup.py).
 -- Values:
 --   v_generators, v_rules   the names of the generators and the rules this run uses (config.toml [score])
 --   v_keep_from            a scored pair with this many points or more is kept
@@ -2289,7 +2289,7 @@ END IF;
 --   v_lookup               true if the batch is a record asked about. Each of its keys is then kept, even in a block
 --                         of one, so that lookup.sql can report it.
 --   v_outside              how many of the run's records the records table doesn't hold. A lookup's records table
---                         holds only its record's blocks (nayose.lookup). In any other job, it is 0.
+--                         holds only its record's blocks (nayose/lookup.py). In any other job, it is 0.
 -- Writes:
 --   rule_keys and every_key   each record's keys, which are the index a lookup reads by key
 --   cands                     the pairs the batch's keys list, each with the generators that listed it

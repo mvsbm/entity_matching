@@ -110,7 +110,7 @@ def test_the_progress_line_is_drawn_in_a_terminal_and_cleared_when_the_job_ends(
     monkeypatch.setattr(sys, "stderr", Terminal())
     engine = DuckDB()
     with Progress(tmp_path, "build", engine):
-        nayose.run_statement(engine, "CREATE TABLE t AS SELECT 1 AS x", {}, None, "score.sql")
+        nayose.run_statement(engine, "CREATE TABLE t AS SELECT 1 AS x", {}, "score.sql")
         for label in ("score.sql: listed", "report"):  # DuckDB asked how far the first is, from the drawing thread
             nayose.ON_STATEMENT(label)
             time.sleep(0.7)

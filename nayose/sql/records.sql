@@ -13,7 +13,7 @@
 -- Values: config.toml's [records], and the regexes that nayose builds from its lists (legal_regex,
 --   prefecture_regex); @nulls, as mapping.sql reads it. In set_aside, CONT_ID stands for config.toml's [input] id,
 --   which nayose writes in its place (stage_text). With @lookup, the batch holds the records asked about
---   (nayose.lookup). They are prepared as the run's own records are, but none of their values becomes a placeholder,
+--   (nayose/lookup.py). They are prepared as the run's own records are, but none of their values becomes a placeholder,
 --   and every table is written as a temporary table.
 -- Writes:
 --   set_aside, the batch's rows that are set aside, each with its reason;

@@ -1,7 +1,7 @@
 -- The lookup job. It finds the entities that a record asked about would be compared with, best first, as an update of
 -- that record alone would compare it. records.sql and score.sql have already run on the record, with the run's model
 -- as it stands. They ran in temporary tables named like the run's, which hold only the records of the record's blocks
--- (nayose.lookup), so a lookup writes nothing. The job gives each entity with @at_least points or more, or joined by a
+-- (lookup.py), so a lookup writes nothing. The job gives each entity with @at_least points or more, or joined by a
 -- rule, with its best record, its points, each comparison's level, the rule that would join it and the generators
 -- whose keys listed it. It also gives what was looked up, generator by generator.
 -- It costs O(b + C·K·L²): b the pairs the record's keys list, C its candidates, K the comparisons (6) and L a value's
