@@ -316,7 +316,8 @@ alone would score it. It reads what it touches, in three steps:
    rows go through `records.sql` with `@lookup`: the run's placeholders still apply, and the record adds none of its
    own.
 2. **The run's key index,** read by those keys. `score.sql` keeps every record's keys as the run's tables `every_key`
-   and `rule_keys`, clustered by key on BigQuery. Every record of its rule keys comes back, and of its blocks, but of
+   and `rule_keys`, on BigQuery partitioned by a hash bucket of the key and clustered by key, so the lookup reads
+   only its keys' buckets. Every record of its rule keys comes back, and of its blocks, but of
    an oversized block (`oversized` records or more) only the first 65 by hash: the gate's sample and one more, so the
    record asked about may rank anywhere. Such a block's whole size goes in `block_size`, which `key_blocks` takes
    for its count, so sizes and the gate's report stay exact. If the gate lists such a block, every pair of it is a

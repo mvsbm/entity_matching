@@ -115,6 +115,10 @@ CREATE OR REPLACE TEMP FUNCTION read_value(v STRING, numeric BOOL, null_regex ST
     null_regex, CHR(1)), numeric), numeric), CHR(1))
 );
 
+-- bucket_of gives a key its bucket, 0 to 3,999, by its hash. The key indexes (score.sql's rule_keys and every_key) are
+-- partitioned by it on BigQuery. 4,000 is the most partitions one BigQuery job may write, and a build writes them all.
+CREATE OR REPLACE TEMP FUNCTION bucket_of(key STRING) AS (MOD(er_hash(key), 4000));
+
 
 -- ---------- 2. The comparisons ----------
 

@@ -599,8 +599,12 @@ def test_the_sandbox_check_sends_each_dml_statement_as_ddl_that_leaves_the_same_
             engine.run(text)
             left.append(engine.rows("SELECT * FROM t ORDER BY id"))
         assert left[0] == left[1], sql
-    assert check.as_ddl("UPDATE t SET v = 1 WHERE id = 2", {"t"}, {"t": "id"}).startswith("CREATE OR REPLACE TEMP TABLE t AS")
-    assert check.as_ddl("DELETE FROM t WHERE id = 2", set(), {"t": "id"}).startswith("CREATE OR REPLACE TABLE t CLUSTER BY id AS")
+    assert check.as_ddl("UPDATE t SET v = 1 WHERE id = 2", {"t"}, {"t": "CLUSTER BY id"}).startswith("CREATE OR REPLACE TEMP TABLE t AS")
+    stored = dict(check.STORED.findall("CREATE TABLE IF NOT EXISTS t PARTITION BY RANGE_BUCKET(b, GENERATE_ARRAY(0, 9, 1)) CLUSTER BY id AS x;"
+                                       "CREATE TABLE IF NOT EXISTS `p.d`.u (id STRING) CLUSTER BY id, v;"))
+    assert stored == {"t": "PARTITION BY RANGE_BUCKET(b, GENERATE_ARRAY(0, 9, 1)) CLUSTER BY id", "u": "CLUSTER BY id, v"}
+    for t, how in stored.items():
+        assert check.as_ddl(f"DELETE FROM {t} WHERE id = 2", set(), stored).startswith(f"CREATE OR REPLACE TABLE {t} {how} AS")
     for job in [s for s in procedures("p.run") if "CREATE OR REPLACE PROCEDURE" in s]:  # every job's, none left
         sent = ";\n".join(check.as_ddl(x, set()) for x in nayose.statements(job + ";"))
         assert not check.DML.search(re.sub(r"--[^\n]*", "", sent)), job[:60]

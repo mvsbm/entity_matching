@@ -1506,6 +1506,11 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.read_value(v STRING
 );
 
 
+-- bucket_of gives a key its bucket, 0 to 3,999, by its hash. The key indexes (score.sql's rule_keys and every_key) are
+-- partitioned by it on BigQuery. 4,000 is the most partitions one BigQuery job may write, and a build writes them all.
+CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.bucket_of(key STRING) AS (MOD(`YOUR_PROJECT.cif_dm_masked_data`.er_hash(key), 4000));
+
+
 
 -- ---------- 2. The comparisons ----------
 
@@ -1958,6 +1963,8 @@ DECLARE v_keep_from FLOAT64 DEFAULT CAST(-7.0 AS FLOAT64);
 DECLARE v_search_floor FLOAT64 DEFAULT CAST(-7.0 AS FLOAT64);
 DECLARE v_largest_listed INT64 DEFAULT 2000;
 DECLARE v_outside INT64 DEFAULT 0;
+DECLARE v_key_buckets ARRAY<INT64> DEFAULT ARRAY<INT64>[-1];
+DECLARE v_rule_buckets ARRAY<INT64> DEFAULT ARRAY<INT64>[-1];
 DECLARE v_given BOOL DEFAULT FALSE;
 DECLARE v_looks STRING DEFAULT '{"full_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000]+$", "person_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000]+$", "given_name": "^[ァ-ヴーｦ-ﾟ]{1,12}$", "company_name": "^[ァ-ヴー・ｦ-ﾟA-Za-zＡ-Ｚａ-ｚ0-9０-９&＆.．,，\\\\-－\\\\s\U00003000()（）]+$", "any_name": "^[ァ-ヴー・ｦ-ﾟ\\\\s\U00003000()（）]+$", "address": "[都道府県市区町村].*[0-9０-９]", "address_code": "^[0-9]{5,}$", "postal_code": "^〒?[0-9０-９]{3}[-－]?[0-9０-９]{4}$", "prefecture": "^(北海道|東京都|京都府|大阪府|.{2,3}県)$", "town_code": "^[0-9]{10,11}$", "city": "[市区町村郡]$", "phone": "^(0[0-9]{9,10}|[0-9]{4})$", "customer_id": "^[0-9]{8,}$", "birth_date": "^((19|20)?[0-9]{2})[-/.]?[01][0-9][-/.]?[0-3][0-9]$"}';
 DECLARE v_edges ARRAY<FLOAT64> DEFAULT ARRAY<FLOAT64>[CAST(-20.0 AS FLOAT64), CAST(-10.0 AS FLOAT64), CAST(-7.0 AS FLOAT64), CAST(0.0 AS FLOAT64), CAST(4.0 AS FLOAT64), CAST(6.0 AS FLOAT64), CAST(8.0 AS FLOAT64), CAST(10.0 AS FLOAT64), CAST(14.0 AS FLOAT64), CAST(18.0 AS FLOAT64)];
@@ -1982,7 +1989,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '09c2df718016bcbbcdf777591e901dee4f8b4e62e35a48a8fe53f9ef67185616', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '97af2e308d73bea2b077297019f160296c74ab0a76b688e467d9d4a275bfc196', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 IF v_new_run AND EXISTS (SELECT 1 FROM `YOUR_PROJECT.cif_dm_masked_data`.INFORMATION_SCHEMA.TABLES WHERE table_name = 'given_model') THEN
 SET v_refit = FALSE;
@@ -3070,14 +3077,15 @@ SELECT rules.i, key, id FROM (
 WHERE key IS NOT NULL AND rules.used;
 
 -- rule_keys holds every record's rule keys. The records made again leave it, and the changed records' keys join it.
-CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.cif_dm_masked_data`.rule_keys CLUSTER BY key AS SELECT i, key, id FROM made_rule_keys WHERE FALSE;
+CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.cif_dm_masked_data`.rule_keys PARTITION BY RANGE_BUCKET(bucket, GENERATE_ARRAY(0, 4000, 1)) CLUSTER BY key AS
+SELECT i, key, id, `YOUR_PROJECT.cif_dm_masked_data`.bucket_of(key) AS bucket FROM made_rule_keys WHERE FALSE;
 SET v_condition_4 = (EXISTS(SELECT 1 FROM changed WHERE redone));
 IF v_condition_4 THEN
 
 DELETE FROM `YOUR_PROJECT.cif_dm_masked_data`.rule_keys WHERE id IN (SELECT id FROM changed WHERE redone);
 END IF;
 
-INSERT INTO `YOUR_PROJECT.cif_dm_masked_data`.rule_keys SELECT i, key, id FROM made_rule_keys;
+INSERT INTO `YOUR_PROJECT.cif_dm_masked_data`.rule_keys SELECT i, key, id, `YOUR_PROJECT.cif_dm_masked_data`.bucket_of(key) FROM made_rule_keys;
 IF v_condition_3 THEN
 
 -- rule_blocks holds every record of each rule key the batch holds. in_batch is TRUE for the batch's records, and n is
@@ -3089,10 +3097,23 @@ SELECT i, key, id, TRUE AS in_batch, COUNT(*) OVER (PARTITION BY i, key) AS n FR
 END IF;
 IF NOT v_condition_3 THEN
 
+-- An update reads only the index's partitions (buckets) that its batch's keys fall in. BigQuery skips a partition for
+-- a value it knows before the query runs, never for a join, so a SET puts the buckets in v_rule_buckets, a variable
+-- of the deployed procedure. A read by bucket bills the bucket column too, 8 bytes a row, so where that outweighs the
+-- rows skipped, the variable keeps [-1], which reads the index whole. On DuckDB, which bills nothing and skips no
+-- partition, it always does (run_statement).
+SET v_rule_buckets = (
+  SELECT IF(COUNT(DISTINCT bucket) * (AVG(bytes) + 8) < 4000 * AVG(bytes), ARRAY_AGG(DISTINCT bucket), [-1])
+  FROM (SELECT `YOUR_PROJECT.cif_dm_masked_data`.bucket_of(key) AS bucket, 8 + BYTE_LENGTH(key) + 2 + BYTE_LENGTH(id) + 2 AS bytes FROM made_rule_keys)
+);
+END IF;
+IF NOT v_condition_3 THEN
+
 CREATE OR REPLACE TEMP TABLE rule_blocks AS
 SELECT i, key, id, id IN (SELECT id FROM batch_records) AS in_batch, COUNT(*) OVER (PARTITION BY i, key) AS n
 FROM `YOUR_PROJECT.cif_dm_masked_data`.rule_keys
-JOIN (SELECT DISTINCT i, key FROM made_rule_keys WHERE id IN (SELECT id FROM batch_records)) USING (i, key);
+JOIN (SELECT DISTINCT i, key FROM made_rule_keys WHERE id IN (SELECT id FROM batch_records)) USING (i, key)
+WHERE bucket IN UNNEST(v_rule_buckets) OR v_rule_buckets[OFFSET(0)] < 0;
 END IF;
 
 
@@ -3161,19 +3182,28 @@ WHERE key IS NOT NULL AND generators.used;
 -- every_key holds every record's keys of the generators planned, which are the index a lookup reads by key. The
 -- records made again leave it, and the changed records' keys join it: here in an update, and in the build once its
 -- plan has said which generators the index holds (section 4).
-CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.cif_dm_masked_data`.every_key CLUSTER BY key AS SELECT g, key, id FROM made_keys WHERE FALSE;
+CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.cif_dm_masked_data`.every_key PARTITION BY RANGE_BUCKET(bucket, GENERATE_ARRAY(0, 4000, 1)) CLUSTER BY key AS
+SELECT g, key, id, `YOUR_PROJECT.cif_dm_masked_data`.bucket_of(key) AS bucket FROM made_keys WHERE FALSE;
 IF v_condition_4 THEN
 
 DELETE FROM `YOUR_PROJECT.cif_dm_masked_data`.every_key WHERE id IN (SELECT id FROM changed WHERE redone);
 END IF;
 IF NOT v_condition_3 THEN
 
-INSERT INTO `YOUR_PROJECT.cif_dm_masked_data`.every_key SELECT g, key, id FROM made_keys;
+INSERT INTO `YOUR_PROJECT.cif_dm_masked_data`.every_key SELECT g, key, id, `YOUR_PROJECT.cif_dm_masked_data`.bucket_of(key) FROM made_keys;
 END IF;
 
 -- block_size gives a block's whole size if records holds only part of it. A lookup makes the table first, with the
 -- blocks it read in part. In any other job, this statement makes it empty.
 CREATE TEMP TABLE IF NOT EXISTS block_size (g INT64, key STRING, n INT64);
+IF NOT v_condition_3 THEN
+
+-- An update's v_key_buckets, as v_rule_buckets above.
+SET v_key_buckets = (
+  SELECT IF(COUNT(DISTINCT bucket) * (AVG(bytes) + 8) < 4000 * AVG(bytes), ARRAY_AGG(DISTINCT bucket), [-1])
+  FROM (SELECT `YOUR_PROJECT.cif_dm_masked_data`.bucket_of(key) AS bucket, 8 + BYTE_LENGTH(key) + 2 + BYTE_LENGTH(id) + 2 AS bytes FROM made_keys)
+);
+END IF;
 IF NOT v_condition_3 THEN
 
 -- key_blocks gives each key its block's size n among all the run's records. It keeps only the blocks that touch the
@@ -3186,6 +3216,7 @@ WITH touched AS (
   SELECT e.g, e.key, e.id, COUNT(*) OVER (PARTITION BY e.g, e.key) AS held
   FROM `YOUR_PROJECT.cif_dm_masked_data`.every_key AS e
   JOIN (SELECT DISTINCT g, key FROM made_keys WHERE id IN (SELECT id FROM batch_records)) USING (g, key)
+  WHERE e.bucket IN UNNEST(v_key_buckets) OR v_key_buckets[OFFSET(0)] < 0
 )
 SELECT t.g, t.key, t.id, t.id IN (SELECT id FROM batch_records) AS in_batch, COALESCE(u.n, t.held) AS n
 FROM touched AS t LEFT JOIN block_size AS u USING (g, key)
@@ -3291,7 +3322,7 @@ CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.planned_keys AS SELECT
 END IF;
 IF v_condition_3 THEN
 
-INSERT INTO `YOUR_PROJECT.cif_dm_masked_data`.every_key SELECT g, key, id FROM made_keys WHERE g IN (SELECT g FROM listing);
+INSERT INTO `YOUR_PROJECT.cif_dm_masked_data`.every_key SELECT g, key, id, `YOUR_PROJECT.cif_dm_masked_data`.bucket_of(key) FROM made_keys WHERE g IN (SELECT g FROM listing);
 END IF;
 IF v_condition_3 THEN
 
@@ -3669,14 +3700,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.cif_dm_masked_data`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT '09c2df718016bcbbcdf777591e901dee4f8b4e62e35a48a8fe53f9ef67185616' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT '97af2e308d73bea2b077297019f160296c74ab0a76b688e467d9d4a275bfc196' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '09c2df718016bcbbcdf777591e901dee4f8b4e62e35a48a8fe53f9ef67185616', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '97af2e308d73bea2b077297019f160296c74ab0a76b688e467d9d4a275bfc196', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -3773,7 +3804,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '09c2df718016bcbbcdf777591e901dee4f8b4e62e35a48a8fe53f9ef67185616', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '97af2e308d73bea2b077297019f160296c74ab0a76b688e467d9d4a275bfc196', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

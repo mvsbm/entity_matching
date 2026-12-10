@@ -132,14 +132,23 @@ a job's cost hardly depends on its size: it is the fixed cost of each statement.
   score.sql makes their keys, and score.sql reads the compared columns of the batch's blocks once (`involved`), for the
   three statements that score pairs. An update of 10,000 records onto 1.26M bills 2,171 MB, against 2,549 MB when each
   of these read records itself (`scripts/estimate_cost.py`'s method). What is left is mostly the key index, below.
-- **An update reads the whole key index:** key_blocks reads every_key, and rule_blocks rule_keys, to count the
-  blocks of the batch's keys. At 1M records that is about 1.7 GB billed, about $0.01; it grows with the run, not the
-  batch, so at 1B records about 1.7 TB, about $10 an update. BigQuery skips a partition only for a constant: on an
-  index of 4M rows partitioned by a hash bucket of its key, the buckets of 200 keys read 9.9 MB as a query parameter
-  or a script variable, and the whole 200 MB as a join, a subquery, an array subquery or EXISTS. (Unpartitioned and
-  clustered by key, at 200 MB, no form skipped a block: too few blocks to skip.) Reading only the batch's part would
-  take a bucket column and partitioning on both indexes, and the batch's buckets in a variable the deploy sets: left
-  for the scale rehearsal, where it pays ([roadmap](roadmap.md)).
+- **A small update reads only its part of the key index:** key_blocks reads every_key, and rule_blocks rule_keys, to
+  count the blocks of the batch's keys. Read whole, that is about 1.7 GB at 1M records and 1.7 TB, about $10, at 1B,
+  whatever the batch. So both indexes are partitioned by a hash bucket of their key (`bucket_of`: 4,000, the most
+  partitions one BigQuery job may write, as a build does), and the procedure puts the batch's buckets in a variable,
+  as BigQuery skips a partition only for a value it knows before the query runs, never for a join or a subquery.
+  Reading by bucket bills the bucket column too, so the procedure does so only where that bills less, by the batch's
+  own count of buckets and bytes a row. Measured on the sandbox, on 60M index rows (1,560 MB):
+
+  | Keys in the batch | Read whole | By bucket, as the procedure decides |
+  |---|---|---|
+  | 100 | 1,560 MB | 62 MB |
+  | 1,000 | 1,560 MB | 468 MB |
+  | 10,000 | 1,560 MB | 1,571 MB (read whole, and 10 MB to decide) |
+
+  At about 27 keys a record, it pays up to a batch of about 230 records: at 1B, about $0.10 for one record and $0.80
+  for ten, by the same arithmetic. A bigger batch touches nearly every bucket and reads the index whole, as before:
+  its $10 is then shared by its records. A lookup reads by its keys' buckets alone, always.
 
 A sandbox stores 10 GiB in its life, so a build of a million records (about 8 GB written) is left to staging,
 where the scale rehearsal measures what grows with N ([roadmap](roadmap.md)).
@@ -152,7 +161,7 @@ where the scale rehearsal measures what grows with N ([roadmap](roadmap.md)).
 | decide, as its own job | a run of 1M | 0.6 s |
 | lookup, as its own job | 200k | 1.2 s |
 
-A lookup reads the key index by its keys, and the records it touches by ID. Of an oversized block it reads the gate's sample alone (65 records), so it reads at most about 65 records a block key whatever the run's size (a rule key's records it reads whole): at 1M, 69 at the median and 160 at p99; at 1B, without the sample, a lookup would read whole blocks of thousands. 1.3 s at 1,039,995 records as a job of its own, the run read in place, read-only. On BigQuery, 48 statements for a stored record and 78 for typed values: Python's statements call the functions the deploy made, never making them again. Each is billed at least 10 MB a table it reads: about 0.4 GB, whatever the run's size, plus the index's blocks its keys fall in (`scripts/estimate_cost.py` can't tell those from the whole index, 1.7 GB at 1M). `scripts/estimate_cost.py` doesn't measure an update's bytes.
+A lookup reads the key index by its keys, and the records it touches by ID. Of an oversized block it reads the gate's sample alone (65 records), so it reads at most about 65 records a block key whatever the run's size (a rule key's records it reads whole): at 1M, 69 at the median and 160 at p99; at 1B, without the sample, a lookup would read whole blocks of thousands. 1.3 s at 1,039,995 records as a job of its own, the run read in place, read-only. On BigQuery, 48 statements for a stored record and 78 for typed values: Python's statements call the functions the deploy made, never making them again. Each is billed at least 10 MB a table it reads: about 0.4 GB, whatever the run's size, plus the index's partitions its keys fall in, about 1 in 150 (`scripts/estimate_cost.py` can't tell those from the whole index, 1.7 GB at 1M). `scripts/estimate_cost.py` doesn't measure an update's bytes.
 
 ## Memory and disk
 

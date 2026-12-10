@@ -245,6 +245,39 @@ def test_an_update_leaves_the_key_index_a_build_of_the_same_records_makes(made_a
     assert used == planned and len(planned) < len(nayose.config()["score"]["generators"])  # the build left some out
 
 
+def test_a_small_update_reads_only_its_keys_buckets_of_the_index_and_scores_the_same(made_again, tmp_path, monkeypatch):
+    _, tmp, _ = made_again
+    pd.read_parquet(tmp / "batch.parquet").head(3).to_parquet(tmp_path / "batch.parquet", index=False)
+    given, scored = {}, {}
+    for name in ("duckdb", "bigquery"):  # bigquery: the statements BigQuery runs, here on DuckDB
+        engine = DuckDB()
+        nayose.build(engine, [tmp / "first.parquet"])
+        run = engine.run
+        monkeypatch.setattr(engine, "name", name)
+        monkeypatch.setattr(engine, "run", lambda sql, values=None: (
+            given.setdefault(name, {}).update({k: v for k, v in (values or {}).items() if "buckets" in k}),
+            run(sql, values))[1])
+        nayose.update(engine, [tmp_path / "batch.parquet"])
+        scored[name] = engine.con.execute("SELECT * FROM scored ORDER BY ALL").fetchall()
+        assert engine.value("SELECT MIN(bucket) >= 0 AND MAX(bucket) < 4000 FROM every_key")  # the partitions' range
+    assert given["duckdb"] == {"key_buckets": [-1], "rule_buckets": [-1]}  # the index whole: DuckDB skips no partition
+    assert all(0 < len(b) < 4000 and min(b) >= 0 for b in given["bigquery"].values()) and len(given["bigquery"]) == 2
+    assert scored["duckdb"] == scored["bigquery"] != []
+
+
+@pytest.mark.parametrize("keys, whole", [(0, True), (100, False), (40_000, True)])
+def test_an_update_reads_the_index_by_bucket_only_where_that_bills_less(keys, whole):
+    engine = DuckDB()
+    nayose.stage(engine, "functions")
+    sets = [m for sql in nayose.statements(nayose.stage_text(nayose.SQL / "score.sql")) if (m := nayose.SETS.match(sql))]
+    assert [m["name"] for m in sets] == ["rule_buckets", "key_buckets"]
+    for m, made in zip(sets, ("made_rule_keys", "made_keys")):
+        engine.run(f"CREATE TEMP TABLE {made} AS SELECT 0 AS g, CAST(x AS STRING) AS key, CAST(x AS STRING) AS id "
+                   f"FROM UNNEST(GENERATE_ARRAY(1, {keys})) AS x")
+        held = {b for (b,) in engine.rows(f"SELECT DISTINCT bucket_of(key) FROM {made}")}
+        assert set(engine.value(f"SELECT {m['query']}")) == ({-1} if whole else held)
+
+
 def test_each_scored_pair_has_the_levels_its_records_give_now_a_record_made_again_s_too(made_again):
     updated, _, two = made_again
     pairs = updated.frame("SELECT s.*, name_level(x, y, name_score(x, y)) AS now_name, gamma_company(x, y) AS now_company, "

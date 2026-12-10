@@ -29,8 +29,8 @@ The run's SQL files, its tables, its jobs and each job's data flow, all drawn fr
 | `placeholders` | Values too common to be evidence, read as missing. | `field`, `value`, `n` |
 | `fit` | The fit's result as a whole; an update scores with it. | `probability`, `fitted` |
 | `model` | How many points each comparison level gives. | `comparison`, `gamma`, `label`, `bits` |
-| `rule_keys` | Each record's keys for the rules. | `i`, `key`, `id` |
-| `every_key` | Each record's keys for finding pairs: the key index. | `g`, `key`, `id` |
+| `rule_keys` | Each record's keys for the rules. | `i`, `key`, `id`, `bucket` |
+| `every_key` | Each record's keys for finding pairs: the key index. | `g`, `key`, `id`, `bucket` |
 | `planned_keys` | The generators the build's key plan kept: the only ones the index holds keys of. | `g` |
 | `name_counts` | Each name's records: the fewer, the more two records sharing it weigh. | `person_name`, `n` |
 | `cands` | The latest batch's candidate pairs. | `l`, `r`, `generators` |
@@ -65,6 +65,7 @@ erDiagram
     INT64 g
     STRING key
     STRING id
+    INT64 bucket
   }
   fit {
     FLOAT64 probability
@@ -186,6 +187,7 @@ erDiagram
     INT64 i
     STRING key
     STRING id
+    INT64 bucket
   }
   scored {
     STRING id_l

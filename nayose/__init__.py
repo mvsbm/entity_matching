@@ -100,6 +100,10 @@ WRITE = re.compile(rf"^{LEAD}(?P<verb>" r"""
 # read: score.sql's CREATE TEMP TABLE IF NOT EXISTS block_size, which a lookup has made already (copy_for_lookup)
 READ_OR_TEMP = re.compile(
     rf"^{LEAD}(SELECT|WITH|CREATE\s+(?:OR\s+REPLACE\s+)?TEMP(?:ORARY)?\s+(?:FUNCTION|TABLE))\b", re.I | re.S)
+SETS = re.compile(rf"^{LEAD}SET\s+@(?P<name>\w+)\s*=\s*(?P<query>\(.*\))\s*;?\s*$", re.I | re.S)  # SET @name = (query)
+STORED = re.compile(  # how a table is stored on BigQuery, after its name: PARTITION BY RANGE_BUCKET(...) CLUSTER BY ...
+    r"^(?:\s*PARTITION\s+BY\s+RANGE_BUCKET\(\w+, GENERATE_ARRAY\([\d, ]+\)\))?"
+    r"(?:\s*CLUSTER\s+BY\s+\w+(?:\s*,\s*\w+)*)?", re.I)
 TEMP_FUNCTION = re.compile(  # a statement that makes a temporary function: its leading comments and the function's name
     rf"^{LEAD}CREATE\s+(?:OR\s+REPLACE\s+)?TEMP(?:ORARY)?\s+FUNCTION\s+(?P<name>\w+)", re.I | re.S)
 
@@ -332,7 +336,8 @@ def values_of(name: str, refit: bool = True, lookup: bool = False, given: bool =
         s = c["score"]
         return dict(generators=list(s["generators"]), rules=list(s["rules"]),
                     keep_from=-math.inf if lookup else float(s["keep_from"]), search_floor=float(s["search_floor"]),
-                    oversized=int(s["oversized"]), largest_listed=int(s["largest_listed"]), lookup=lookup, outside=0)
+                    oversized=int(s["oversized"]), largest_listed=int(s["largest_listed"]), lookup=lookup, outside=0,
+                    key_buckets=[-1], rule_buckets=[-1])  # every partition, but where score.sql SETs them
     if name == "report":
         floor, likely = float(c["lookup"]["at_least"]), float(c["lookup"]["likely_from"])
         return dict(looks=json.dumps(c["report"]["looks"], ensure_ascii=False),
@@ -412,15 +417,19 @@ def lookup(engine: Engine, record: str | None = None, values: dict | None = None
     return lookup_answer(record, asked_record, candidates, entities, checked, at_least, most)
 
 
-def asked_keys(engine: Engine, record: str | None, values: dict | None, asked_id: str) -> dict[str, set]:
-    """Return the keys of the record asked about, made from it alone: its every_key and rule_keys rows (step 1)."""
+def asked_keys(engine: Engine, record: str | None, values: dict | None, asked_id: str) -> dict[str, dict]:
+    """Return the keys of the record asked about, made from it alone: its every_key and rule_keys rows (step 1).
+
+    Each index's (g or i, key) comes with its bucket, the index's partition on BigQuery that holds it.
+    """
     with engine.scratch():
         score_in_scratch(engine, record, values, [asked_id] if record is not None else [], until="made_keys")
-        return {"every_key": set(engine.rows("SELECT g, key FROM made_keys WHERE id = @id", {"id": asked_id})),
-                "rule_keys": set(engine.rows("SELECT i, key FROM made_rule_keys WHERE id = @id", {"id": asked_id}))}
+        return {index: {(i, key): bucket for i, key, bucket in engine.rows(
+                        f"SELECT {i}, key, bucket_of(key) FROM {made} WHERE id = @id", {"id": asked_id})}
+                for index, made, i in (("every_key", "made_keys", "g"), ("rule_keys", "made_rule_keys", "i"))}
 
 
-def read_index(engine: Engine, keys: dict[str, set], record: str | None, asked_id: str,
+def read_index(engine: Engine, keys: dict[str, dict], record: str | None, asked_id: str,
                oversized: int) -> tuple[set, dict]:
     """Return the records the run's key index holds under the record's keys (step 2).
 
@@ -430,15 +439,18 @@ def read_index(engine: Engine, keys: dict[str, set], record: str | None, asked_i
     """
     ids = {asked_id} if record is not None else set()
     if keys["rule_keys"]:
-        rows = engine.rows("SELECT i, key, id FROM rule_keys WHERE key IN UNNEST(@keys)",
-                           {"keys": sorted({key for _, key in keys["rule_keys"]})})
+        rows = engine.rows("SELECT i, key, id FROM rule_keys WHERE bucket IN UNNEST(@buckets) AND key IN UNNEST(@keys)",
+                           {"keys": sorted({key for _, key in keys["rule_keys"]}),
+                            "buckets": sorted(set(keys["rule_keys"].values()))})
         ids |= {record_id for rule_rank, key, record_id in rows if (rule_rank, key) in keys["rule_keys"]}
     blocks = {}
     if keys["every_key"]:
         rows = engine.rows("SELECT g, key, id, COUNT(*) OVER (PARTITION BY g, key) AS n FROM every_key "
-                           "WHERE key IN UNNEST(@keys) QUALIFY COUNT(*) OVER (PARTITION BY g, key) < @oversized "
+                           "WHERE bucket IN UNNEST(@buckets) AND key IN UNNEST(@keys) "
+                           "QUALIFY COUNT(*) OVER (PARTITION BY g, key) < @oversized "
                            "OR ROW_NUMBER() OVER (PARTITION BY g, key ORDER BY er_hash(id)) <= @oversized + 1",
-                           {"keys": sorted({key for _, key in keys["every_key"]}), "oversized": oversized})
+                           {"keys": sorted({key for _, key in keys["every_key"]}), "oversized": oversized,
+                            "buckets": sorted(set(keys["every_key"].values()))})
         for g, key, record_id, n in rows:
             if (g, key) in keys["every_key"]:
                 blocks.setdefault((g, key), [n, set()])[1].add(record_id)
@@ -468,8 +480,10 @@ def score_asked(engine: Engine, record: str | None, values: dict | None, asked_i
 
 def read_whole(engine: Engine, to_read: set, blocks: dict, ids: set) -> None:
     """Add every record of the blocks `to_read`, as (g, key), to `blocks` and `ids`, from the run's key index."""
-    index = engine.rows("SELECT g, key, id FROM every_key WHERE key IN UNNEST(@keys)",
-                        {"keys": sorted({key for _, key in to_read})})
+    keys = sorted({key for _, key in to_read})
+    buckets = [b for b, in engine.rows("SELECT DISTINCT bucket_of(key) FROM UNNEST(@keys) AS key", {"keys": keys})]
+    index = engine.rows("SELECT g, key, id FROM every_key WHERE bucket IN UNNEST(@buckets) AND key IN UNNEST(@keys)",
+                        {"keys": keys, "buckets": buckets})
     for g, key, record_id in index:
         if (g, key) in to_read:
             blocks[g, key][1].add(record_id)
@@ -766,6 +780,10 @@ def run_statement(engine: Engine, sql: str, values: dict, temp: set | None, file
     runnable = sql if temp is None else for_lookup(sql, temp)
     if runnable is None:  # a table the lookup holds already: for_lookup skips it
         return
+    if m := SETS.match(sql):  # a variable of the deployed procedure; here, a value the statements after it are given
+        if engine.name != "duckdb":  # which skips no partition, so its values stay values_of's: every partition
+            values[m["name"]] = engine.value(f"SELECT {m['query']}", {k: values[k] for k in parameters - {m["name"]}})
+        return
     label = f"{file}: {table_made(sql) or '(no table)'}"
     if ON_STATEMENT:
         ON_STATEMENT(label)
@@ -814,8 +832,8 @@ def when(sql: str) -> str | None:
 def for_lookup(sql: str, temp: set) -> str | None:
     """Return `sql` as a lookup runs it, so that it never writes the run's tables; None to skip it.
 
-    - A table or view it makes becomes a temporary table, unclustered, and its name is added to `temp`. A view
-      can't stay one: BigQuery's views read the run's tables, never a session's.
+    - A table or view it makes becomes a temporary table, not clustered nor partitioned, and its name is added to
+      `temp`. A view can't stay one: BigQuery's views read the run's tables, never a session's.
     - A table it makes only if missing is skipped where `temp` already holds it (copy_for_lookup copied it first).
     - A table it changes must be one of `temp`'s; any other is refused.
     - Any other statement must only read, or make a temporary table or function; any other is refused.
@@ -831,8 +849,8 @@ def for_lookup(sql: str, temp: set) -> str | None:
         return None
     if verb.startswith("CREATE"):
         temp.add(table)
-        # a temporary table can't be clustered
-        rest = re.sub(r"^\s*CLUSTER\s+BY\s+\w+(?:\s*,\s*\w+)*", "", sql[head.end():], flags=re.I)
+        # a lookup's temporary tables are small: not clustered, nor partitioned
+        rest = STORED.sub("", sql[head.end():])
         return f"{head['lead']}CREATE OR REPLACE TEMP TABLE {table}{rest}"
     if table not in temp:
         raise ValueError(f"a lookup would write the run's {table} ({verb}): it holds no temporary table of that name")

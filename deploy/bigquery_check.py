@@ -44,25 +44,27 @@ PER_TIB, PER_SLOT_HOUR = 6.25, 0.04
 ROWS_UP_TO = 4000  # entities: past these, each table is compared by its rows' count, as reading every row costs quota
 SEEN = ((0x0000, 0x024F), (0x2000, 0x206F), (0x3000, 0x30FF), (0x3400, 0x9FFF), (0xF900, 0xFAFF), (0xFF00, 0xFFEF))
 DML = re.compile(r"\b(DELETE FROM|INSERT INTO|UPDATE(?=\s+\S+\s+SET\b))\s+((?:`[^`]+`\.)?(\w+))\s*")
-CLUSTERED = re.compile(r"CREATE TABLE IF NOT EXISTS (?:`[^`]+`\.)?(\w+)\b[^;]*?\bCLUSTER BY ((?:\w+\s*,\s*)*\w+)")
+STORED = re.compile(r"CREATE TABLE IF NOT EXISTS (?:`[^`]+`\.)?(\w+)\b[^;]*?"
+                    r"((?:\bPARTITION BY RANGE_BUCKET\(.*?\)\)\s*)?\bCLUSTER BY (?:\w+\s*,\s*)*\w+)")
 
 
-def as_ddl(statement: str, temp: set, clusters: dict | None = None) -> str:
+def as_ddl(statement: str, temp: set, stored: dict | None = None) -> str:
     """Return a DML statement as the DDL that leaves its table the same rows; any other statement as it is.
 
     DELETE FROM t WHERE c          CREATE OR REPLACE TABLE t AS SELECT * FROM t WHERE (c) IS NOT TRUE
     INSERT INTO t [(columns)] q    CREATE OR REPLACE TABLE t AS SELECT * | columns FROM t UNION ALL (q)
     UPDATE t SET x = v WHERE c     CREATE OR REPLACE TABLE t AS SELECT * REPLACE (IF((c) IS TRUE, v, x) AS x) FROM t
-    A table in `temp` is made TEMP, and one of the run's in `clusters` keeps its CLUSTER BY, as BigQuery replaces a
-    table only with its own. A column list must be the table's columns in order, and an UPDATE sets one column.
+    A table in `temp` is made TEMP, and one of the run's in `stored` keeps its PARTITION BY and CLUSTER BY, as
+    BigQuery replaces a table only with its own. A column list must be the table's columns in order, and an UPDATE
+    sets one column.
     """
     code = blanked(statement)
     m = DML.search(code)
     if not m:
         return statement
     head, verb, table, rest = statement[:m.start()], m[1], m[2], statement[m.end():]
-    clustered = f"CLUSTER BY {clusters[m[3]]} " if m[3] in (clusters or {}) and m[3] not in temp else ""
-    made = f"{head}CREATE OR REPLACE {'TEMP ' if m[3] in temp else ''}TABLE {table} {clustered}AS "
+    kept = f"{stored[m[3]]} " if m[3] in (stored or {}) and m[3] not in temp else ""
+    made = f"{head}CREATE OR REPLACE {'TEMP ' if m[3] in temp else ''}TABLE {table} {kept}AS "
     if verb == "DELETE FROM":
         return f"{made}SELECT * FROM {table} WHERE (\n{re.sub(r'^WHERE', '', rest.strip())}\n) IS NOT TRUE"
     if verb == "INSERT INTO":
@@ -86,15 +88,15 @@ class Sandbox:
     """
 
     def __init__(self, client: object) -> None:
-        self.client, self.temp, self.bytes, self.queries, self.calls, self.clusters = client, set(), 0, 0, [], {}
+        self.client, self.temp, self.bytes, self.queries, self.calls, self.stored = client, set(), 0, 0, [], {}
 
     def query(self, sql: str, job_config: object = None, job_retry: object = None) -> object:
         if job_config is not None and getattr(job_config, "create_session", False):
             self.temp = set()  # a new session: none of the old one's temporary tables
         temp = self.temp | set(TEMP.findall(sql))
-        self.clusters |= dict(CLUSTERED.findall(blanked(sql)))  # each table as first made, in the SQL that makes it
+        self.stored |= dict(STORED.findall(blanked(sql)))  # each table as first made, in the SQL that makes it
         pieces = nayose.statements(sql + ";") if DML.search(sql) else None
-        sent = ";\n".join(as_ddl(s, temp, self.clusters) for s in pieces) if pieces else sql
+        sent = ";\n".join(as_ddl(s, temp, self.stored) for s in pieces) if pieces else sql
         if not sql.lstrip().upper().startswith("CREATE OR REPLACE PROCEDURE"):
             self.temp |= set(TEMP.findall(sql))  # a procedure's temporary tables are made when it is called
         job = self.client.query(sent, job_config=job_config, job_retry=job_retry)

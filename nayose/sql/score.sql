@@ -30,6 +30,8 @@
 --                         of one, so that lookup.sql can report it.
 --   @outside              how many of the run's records the records table doesn't hold. A lookup's records table
 --                         holds only its record's blocks (nayose.lookup). In any other job, it is 0.
+--   @key_buckets, @rule_buckets   the partitions an update reads of every_key and rule_keys, or [-1] for all of them:
+--                         SET here, on BigQuery alone
 -- Writes:
 --   rule_keys and every_key   each record's keys, which are the index a lookup reads by key
 --   cands                     the pairs the batch's keys list, each with the generators that listed it
@@ -192,12 +194,13 @@ SELECT rules.i, key, id FROM (
 WHERE key IS NOT NULL AND rules.used;
 
 -- rule_keys holds every record's rule keys. The records made again leave it, and the changed records' keys join it.
-CREATE TABLE IF NOT EXISTS rule_keys CLUSTER BY key AS SELECT i, key, id FROM made_rule_keys WHERE FALSE;
+CREATE TABLE IF NOT EXISTS rule_keys PARTITION BY RANGE_BUCKET(bucket, GENERATE_ARRAY(0, 4000, 1)) CLUSTER BY key AS
+SELECT i, key, id, bucket_of(key) AS bucket FROM made_rule_keys WHERE FALSE;
 
 -- when: EXISTS (SELECT 1 FROM changed WHERE redone)
 DELETE FROM rule_keys WHERE id IN (SELECT id FROM changed WHERE redone);
 
-INSERT INTO rule_keys SELECT i, key, id FROM made_rule_keys;
+INSERT INTO rule_keys SELECT i, key, id, bucket_of(key) FROM made_rule_keys;
 
 -- rule_blocks holds every record of each rule key the batch holds. in_batch is TRUE for the batch's records, and n is
 -- the number of records that hold the key.
@@ -207,11 +210,23 @@ INSERT INTO rule_keys SELECT i, key, id FROM made_rule_keys;
 CREATE OR REPLACE TEMP TABLE rule_blocks AS
 SELECT i, key, id, TRUE AS in_batch, COUNT(*) OVER (PARTITION BY i, key) AS n FROM rule_keys;
 
+-- An update reads only the index's partitions (buckets) that its batch's keys fall in. BigQuery skips a partition for
+-- a value it knows before the query runs, never for a join, so a SET puts the buckets in @rule_buckets, a variable
+-- of the deployed procedure. A read by bucket bills the bucket column too, 8 bytes a row, so where that outweighs the
+-- rows skipped, the variable keeps [-1], which reads the index whole. On DuckDB, which bills nothing and skips no
+-- partition, it always does (run_statement).
+-- when: NOT @lookup AND NOT EXISTS (SELECT 1 FROM this_batch WHERE batch = 0)
+SET @rule_buckets = (
+  SELECT IF(COUNT(DISTINCT bucket) * (AVG(bytes) + 8) < 4000 * AVG(bytes), ARRAY_AGG(DISTINCT bucket), [-1])
+  FROM (SELECT bucket_of(key) AS bucket, 8 + BYTE_LENGTH(key) + 2 + BYTE_LENGTH(id) + 2 AS bytes FROM made_rule_keys)
+);
+
 -- when: @lookup OR NOT EXISTS (SELECT 1 FROM this_batch WHERE batch = 0)
 CREATE OR REPLACE TEMP TABLE rule_blocks AS
 SELECT i, key, id, id IN (SELECT id FROM batch_records) AS in_batch, COUNT(*) OVER (PARTITION BY i, key) AS n
 FROM rule_keys
-JOIN (SELECT DISTINCT i, key FROM made_rule_keys WHERE id IN (SELECT id FROM batch_records)) USING (i, key);
+JOIN (SELECT DISTINCT i, key FROM made_rule_keys WHERE id IN (SELECT id FROM batch_records)) USING (i, key)
+WHERE bucket IN UNNEST(@rule_buckets) OR @rule_buckets[OFFSET(0)] < 0;
 
 
 -- 2. The keys. Each generator makes a key for each record from one or more of its fields, joined by CHR(31) as a
@@ -279,17 +294,25 @@ WHERE key IS NOT NULL AND generators.used;
 -- every_key holds every record's keys of the generators planned, which are the index a lookup reads by key. The
 -- records made again leave it, and the changed records' keys join it: here in an update, and in the build once its
 -- plan has said which generators the index holds (section 4).
-CREATE TABLE IF NOT EXISTS every_key CLUSTER BY key AS SELECT g, key, id FROM made_keys WHERE FALSE;
+CREATE TABLE IF NOT EXISTS every_key PARTITION BY RANGE_BUCKET(bucket, GENERATE_ARRAY(0, 4000, 1)) CLUSTER BY key AS
+SELECT g, key, id, bucket_of(key) AS bucket FROM made_keys WHERE FALSE;
 
 -- when: EXISTS (SELECT 1 FROM changed WHERE redone)
 DELETE FROM every_key WHERE id IN (SELECT id FROM changed WHERE redone);
 
 -- when: @lookup OR NOT EXISTS (SELECT 1 FROM this_batch WHERE batch = 0)
-INSERT INTO every_key SELECT g, key, id FROM made_keys;
+INSERT INTO every_key SELECT g, key, id, bucket_of(key) FROM made_keys;
 
 -- block_size gives a block's whole size if records holds only part of it. A lookup makes the table first, with the
 -- blocks it read in part. In any other job, this statement makes it empty.
 CREATE TEMP TABLE IF NOT EXISTS block_size (g INT64, key STRING, n INT64);
+
+-- An update's @key_buckets, as @rule_buckets above.
+-- when: NOT @lookup AND NOT EXISTS (SELECT 1 FROM this_batch WHERE batch = 0)
+SET @key_buckets = (
+  SELECT IF(COUNT(DISTINCT bucket) * (AVG(bytes) + 8) < 4000 * AVG(bytes), ARRAY_AGG(DISTINCT bucket), [-1])
+  FROM (SELECT bucket_of(key) AS bucket, 8 + BYTE_LENGTH(key) + 2 + BYTE_LENGTH(id) + 2 AS bytes FROM made_keys)
+);
 
 -- key_blocks gives each key its block's size n among all the run's records. It keeps only the blocks that touch the
 -- batch and hold two records or more, since only those can make a pair. A lookup also keeps its record's blocks of
@@ -302,6 +325,7 @@ WITH touched AS (
   SELECT e.g, e.key, e.id, COUNT(*) OVER (PARTITION BY e.g, e.key) AS held
   FROM every_key AS e
   JOIN (SELECT DISTINCT g, key FROM made_keys WHERE id IN (SELECT id FROM batch_records)) USING (g, key)
+  WHERE e.bucket IN UNNEST(@key_buckets) OR @key_buckets[OFFSET(0)] < 0
 )
 SELECT t.g, t.key, t.id, t.id IN (SELECT id FROM batch_records) AS in_batch, COALESCE(u.n, t.held) AS n
 FROM touched AS t LEFT JOIN block_size AS u USING (g, key)
@@ -506,7 +530,7 @@ SELECT CAST(JSON_VALUE(k, '$.g') AS INT64) AS g FROM key_plan, UNNEST(JSON_QUERY
 CREATE OR REPLACE TABLE planned_keys AS SELECT g FROM listing;
 
 -- when: NOT @lookup AND EXISTS (SELECT 1 FROM this_batch WHERE batch = 0)
-INSERT INTO every_key SELECT g, key, id FROM made_keys WHERE g IN (SELECT g FROM listing);
+INSERT INTO every_key SELECT g, key, id, bucket_of(key) FROM made_keys WHERE g IN (SELECT g FROM listing);
 
 -- In the run's first batch every record is the batch's, so every block is.
 -- when: NOT @lookup AND EXISTS (SELECT 1 FROM this_batch WHERE batch = 0)
