@@ -304,8 +304,7 @@ def values_of(name: str, refit: bool = True, lookup: bool = False, given: bool =
                     oversized=int(c["score"]["oversized"]))
     if name == "score":
         s = c["score"]
-        return dict(generators=list(s["generators"]), rules=list(s["rules"]),
-                    keep_from=-math.inf if lookup else float(s["keep_from"]), search_floor=float(s["search_floor"]),
+        return dict(keep_from=-math.inf if lookup else float(s["keep_from"]), search_floor=float(s["search_floor"]),
                     oversized=int(s["oversized"]), largest_listed=int(s["largest_listed"]), lookup=lookup, outside=0)
     if name == "report":
         floor, likely = float(c["lookup"]["at_least"]), float(c["lookup"]["likely_from"])

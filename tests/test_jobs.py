@@ -243,7 +243,7 @@ def test_an_update_leaves_the_key_index_a_build_of_the_same_records_makes(made_a
                             for t in ("every_key", "rule_keys")}
     assert remade == 2 and index(updated) == index(built)
     used = {g for (g,) in updated.rows("SELECT g FROM generators WHERE used")}  # the update's: it made only those keys
-    assert used == planned and len(planned) < len(nayose.config()["score"]["generators"])  # the build left some out
+    assert used == planned and len(planned) < updated.value("SELECT COUNT(*) FROM generators")  # the build left some out
 
 
 def test_each_scored_pair_has_the_levels_its_records_give_now_a_record_made_again_s_too(made_again):

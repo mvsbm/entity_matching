@@ -211,7 +211,7 @@ all of the run's.
 4. The key plan (`key_plan`, `nayose/plan.py`, a Python UDF as `fit_model` is). Each pattern of levels, one of each
    comparison, whose points reach `keep_from` at the run's size says what its pairs share for sure: `level_atoms`
    says what each level guarantees (an equal name is equal folded and read, one digit off is one deletion apart), and
-   `key_atoms` what a generator's key needs. Each pattern keeps its cheapest generator whose key its pairs surely
+   `generators` (`shares`) what two records sharing a generator's key share. Each pattern keeps its cheapest generator whose key its pairs surely
    share (the cost: the pairs its blocks hold with the batch), and the other generators list nothing in this job. A
    bigger run has a lower prior, so fewer patterns reach the floor, and a crowded field's own key (a birth date's, at
    a billion records) leaves its pairs to the keys pairing it with another field (`birth_postal`, `phone`). report.txt's
@@ -253,9 +253,8 @@ job loads:
 The SQL text never changes between runs. What changes is given to it:
 
 - **`nayose/config.toml`** holds the values, one section per stage file: thresholds, seeds, lists (legal forms,
-  prefectures, kana folding) and sizes. `[score]` names the generators and rules that a run uses (`generators`,
-  `rules`). Each one is written once in `score.sql`, and leaving one out of the list runs without it. `nayose.values_of`
-  turns a section into the `@name` parameters a stage reads, together with the regexes built from the lists.
+  prefectures, kana folding) and sizes. The generators and the rules are lists in
+  `score.sql` (`generators`, `rules`): deleting one's line there runs without it. `nayose.values_of` turns a section into the `@name` parameters a stage reads, together with the regexes built from the lists.
   `run_file` gives each statement only the values it names, because BigQuery refuses a parameter that a statement
   does not read.
 - **`nayose/mapping.sql`** maps the input's columns to the fields that `records.sql` reads. Each column is read

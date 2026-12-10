@@ -523,19 +523,19 @@ def pair_key(*columns: str) -> str:
 
 
 # TRIAL KEYS: keys no generator makes yet, tried on a build before they list a pair. Each: its key from records, in
-# BigQuery's SQL as score.sql's made_keys writes one (a key used moves there), and its atoms, as score.sql's key_atoms
-# gives a generator's. They lean on the names, the field the real file fills most.
+# BigQuery's SQL as score.sql's made_keys writes one (a key used moves there), and what two records sharing it share, as
+# score.sql's generators say it. They lean on the names, the field the real file fills most.
 TRIALS = {
-    "name_deletions": (deletions("person_name__kana_fold"), ["name_fold_del1"]),  # a typo in the name, whatever else
-    "name_deletions_prefecture": (deletions("person_name__kana_fold", "prefecture"), ["name_fold_del1", "prefecture"]),
-    "name_reading_city": (pair_key("person_name__kana_fold_long_vowel", "city"), ["name_reading", "city"]),
+    "name_deletions": (deletions("person_name__kana_fold"), "name_fold_del1"),  # a typo in the name, whatever else
+    "name_deletions_prefecture": (deletions("person_name__kana_fold", "prefecture"), "name_fold_del1+prefecture"),
+    "name_reading_city": (pair_key("person_name__kana_fold_long_vowel", "city"), "name_reading+city"),
     "name_reading_town_code": (pair_key("person_name__kana_fold_long_vowel", "town_code"),
-                               ["name_reading", "town_code"]),
+                               "name_reading+town_code"),
     "name_letters": (  # the reading's letters in order: a family and a given name swapped, or two letters
         "SELECT ARRAY_TO_STRING(ARRAY(SELECT ch FROM UNNEST(SPLIT(person_name__kana_fold_long_vowel, '')) AS ch "
         "ORDER BY ch), '') AS key, id FROM records WHERE person_name__kana_fold_long_vowel IS NOT NULL",
-        ["name_letters"]),
-    "given_name_city": (pair_key("given_name__kana_fold", "city"), ["given", "city"]),  # a family name changed
+        "name_letters"),
+    "given_name_city": (pair_key("given_name__kana_fold", "city"), "given+city"),  # a family name changed
 }
 
 
@@ -603,17 +603,16 @@ def report_trials(engine: DuckDB, c: dict, sample: int, points: float) -> list[s
 
 def trial_gains(engine: DuckDB, keep_from: float) -> dict[str, int]:
     """Return, for each of TRIALS, the patterns of levels at `keep_from` it would surely list and no generator used
-    surely lists (plan.py, given the run's model, prior, generators and score.sql's atoms)."""
+    surely lists (plan.py, given the run's model, prior, generators and level_atoms)."""
     rows = engine.con.execute
     given = dict(
         model=[dict(comparison=c, gamma=g, label=lb, bits=b)
                for c, g, lb, b in rows("SELECT comparison, gamma, label, IF(comparison = 'name' AND gamma = 6, "  # as
                                        "(SELECT name_most FROM level_bits), bits) FROM model").fetchall()],  # key_plan
         prior_bits=engine.value("SELECT prior_bits FROM level_bits"), floor=keep_from,
-        generators=[*(dict(name=n, cost=0) for (n,) in rows("SELECT name FROM generators WHERE used").fetchall()),
-                    *(dict(name=n, cost=0, used=False) for n in TRIALS)],
-        keys=[*(dict(name=n, atoms=a) for n, a in rows("SELECT name, atoms FROM key_atoms").fetchall()),
-              *(dict(name=n, atoms=a) for n, (_, a) in TRIALS.items())],
+        generators=[*(dict(name=n, shares=s, cost=0)
+                      for n, s in rows("SELECT name, shares FROM generators WHERE used").fetchall()),
+                    *(dict(name=n, shares=[s], cost=0, used=False) for n, (_, s) in TRIALS.items())],
         levels=[dict(comparison=c, gamma=g, sure=s, likely=lk)
                 for c, g, s, lk in rows("SELECT comparison, gamma, sure, likely FROM level_atoms").fetchall()])
     return json.loads(plan.plan(json.dumps(given)))["trials"]

@@ -236,6 +236,7 @@ def add_asked(own: Engine, asked: Asked) -> None:
     if asked.record is not None:
         own.run("CREATE OR REPLACE TEMP TABLE this_batch AS SELECT MAX(batch) + 1 AS batch FROM records")
         own.run("UPDATE records SET batch = (SELECT batch FROM this_batch) WHERE id = @id", {"id": asked.record})
+        own.run("CREATE OR REPLACE TEMP TABLE redone AS SELECT * FROM records WHERE FALSE")  # no record is made again
         return
     inputs, values = nayose.config()["input"], asked.values or {}
     given = list(({x: values.get(x) for x in inputs["columns"]} | {inputs["id"]: QUERY}).items())

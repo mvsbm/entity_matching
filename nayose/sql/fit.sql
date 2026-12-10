@@ -73,19 +73,16 @@ JOIN (SELECT id FROM records WHERE @refit
 --     u_outside is every pair less the missing ones.
 CREATE OR REPLACE TEMP TABLE u_masks AS
 WITH u_records AS (SELECT 'sample' AS scope, * FROM fit_sample UNION ALL SELECT 'file', * FROM compared)
-SELECT scope, 'name' AS comparison, IF(person_name IS NOT NULL, 1, 0) AS mask, COUNT(*) AS n
-FROM u_records GROUP BY scope, mask
-UNION ALL SELECT scope, 'company', IF(company_name__nfkc_strip_legal_form_kana_fold IS NOT NULL, 1, 0) AS mask, COUNT(*)
-          FROM u_records GROUP BY scope, mask
-UNION ALL SELECT scope, 'address',
-                 IF(address_code IS NOT NULL, 1, 0) + IF(address__address IS NOT NULL, 2, 0)
-                 + IF(postal_code IS NOT NULL, 4, 0)
-                   AS mask,
-                 COUNT(*)
-          FROM u_records GROUP BY scope, mask
-UNION ALL SELECT scope, 'phone', IF(phone IS NOT NULL, 1, 0) AS mask, COUNT(*) FROM u_records GROUP BY scope, mask
-UNION ALL SELECT scope, 'cif', IF(customer_id IS NOT NULL, 1, 0) AS mask, COUNT(*) FROM u_records GROUP BY scope, mask
-UNION ALL SELECT scope, 'birth', IF(birth_date IS NOT NULL, 1, 0) AS mask, COUNT(*) FROM u_records GROUP BY scope, mask;
+SELECT scope, f.comparison, f.mask, COUNT(*) AS n
+FROM u_records, UNNEST([
+  STRUCT('name' AS comparison, IF(person_name IS NULL, 0, 1) AS mask),
+  STRUCT('company', IF(company_name__nfkc_strip_legal_form_kana_fold IS NULL, 0, 1)),
+  STRUCT('address', IF(address_code IS NULL, 0, 1) + IF(address__address IS NULL, 0, 2) + IF(postal_code IS NULL, 0, 4)),
+  STRUCT('phone', IF(phone IS NULL, 0, 1)),
+  STRUCT('cif', IF(customer_id IS NULL, 0, 1)),
+  STRUCT('birth', IF(birth_date IS NULL, 0, 1))
+]) AS f
+GROUP BY scope, f.comparison, f.mask;
 
 CREATE OR REPLACE TEMP TABLE u_outside AS
 WITH u_records AS (SELECT 'sample' AS scope, * FROM fit_sample UNION ALL SELECT 'file', * FROM compared),
@@ -111,49 +108,32 @@ CREATE OR REPLACE TEMP TABLE u_counted AS
 WITH u_records AS (SELECT 'sample' AS scope, * FROM fit_sample UNION ALL SELECT 'file', * FROM compared)
 SELECT scope, comparison, label, SUM(sign * pairs_of(n)) AS pairs
 FROM (
-  SELECT scope, 'name' AS comparison, 'exact' AS label, 1 AS sign, COUNT(*) AS n
-  FROM u_records WHERE person_name IS NOT NULL GROUP BY scope, person_name
-  UNION ALL SELECT scope, 'name', 'fold exact', 1, COUNT(*)
-  FROM u_records WHERE person_name__kana_fold IS NOT NULL GROUP BY scope, person_name__kana_fold
-  UNION ALL SELECT scope, 'name', 'fold exact', -1, COUNT(*)
-  FROM u_records WHERE person_name IS NOT NULL AND person_name__kana_fold IS NOT NULL
-  GROUP BY scope, person_name, person_name__kana_fold
-  UNION ALL SELECT scope, 'name', 'same reading', 1, COUNT(*)
-  FROM u_records WHERE person_name__kana_fold_long_vowel IS NOT NULL GROUP BY scope, person_name__kana_fold_long_vowel
-  UNION ALL SELECT scope, 'name', 'same reading', -1, COUNT(*)
-  FROM u_records WHERE person_name IS NOT NULL AND person_name__kana_fold_long_vowel IS NOT NULL
-  GROUP BY scope, person_name, person_name__kana_fold_long_vowel
-  UNION ALL SELECT scope, 'name', 'same reading', -1, COUNT(*)
-  FROM u_records WHERE person_name__kana_fold IS NOT NULL AND person_name__kana_fold_long_vowel IS NOT NULL
-  GROUP BY scope, person_name__kana_fold, person_name__kana_fold_long_vowel
-  UNION ALL SELECT scope, 'name', 'same reading', 1, COUNT(*)
-  FROM u_records
-  WHERE person_name IS NOT NULL AND person_name__kana_fold IS NOT NULL AND person_name__kana_fold_long_vowel IS NOT NULL
-  GROUP BY scope, person_name, person_name__kana_fold, person_name__kana_fold_long_vowel
-  UNION ALL SELECT scope, 'company', 'exact', 1, COUNT(*)
-  FROM u_records WHERE company_name__nfkc_strip_legal_form_kana_fold IS NOT NULL
-  GROUP BY scope, company_name__nfkc_strip_legal_form_kana_fold
-  UNION ALL SELECT scope, 'address', 'same address', 1, COUNT(*)
-  FROM u_records WHERE address_code IS NOT NULL GROUP BY scope, address_code
-  UNION ALL SELECT scope, 'address', 'same address', 1, COUNT(*)
-  FROM u_records WHERE address__address IS NOT NULL GROUP BY scope, address__address
-  UNION ALL SELECT scope, 'address', 'same address', -1, COUNT(*)
-  FROM u_records WHERE address_code IS NOT NULL AND address__address IS NOT NULL
-  GROUP BY scope, address_code, address__address
-  UNION ALL SELECT scope, 'phone', 'exact', 1, COUNT(*) FROM u_records WHERE phone IS NOT NULL GROUP BY scope, phone
-  UNION ALL SELECT scope, 'phone', 'another number', 1, COUNT(*)
-  FROM (SELECT scope, phone AS number FROM u_records WHERE phone IS NOT NULL
-        UNION ALL SELECT scope, other_phone FROM u_records WHERE phone IS NOT NULL AND other_phone IS NOT NULL)
-  GROUP BY scope, number
-  UNION ALL SELECT scope, 'phone', 'another number', -1, COUNT(*)
-  FROM u_records WHERE phone IS NOT NULL AND other_phone IS NOT NULL
-  GROUP BY scope, LEAST(phone, other_phone), GREATEST(phone, other_phone)
-  UNION ALL SELECT scope, 'phone', 'another number', -1, COUNT(*)
-  FROM u_records WHERE phone IS NOT NULL GROUP BY scope, phone
-  UNION ALL SELECT scope, 'cif', 'exact', 1, COUNT(*)
-  FROM u_records WHERE customer_id IS NOT NULL GROUP BY scope, customer_id
-  UNION ALL SELECT scope, 'birth', 'exact', 1, COUNT(*)
-  FROM u_records WHERE birth_date IS NOT NULL GROUP BY scope, birth_date
+  SELECT scope, f.comparison, f.label, f.sign, f.equal_on, f.value, COUNT(*) AS n
+  FROM u_records, UNNEST([
+    STRUCT('name' AS comparison, 'exact' AS label, 1 AS sign, 'name' AS equal_on, person_name AS value),
+    STRUCT('name', 'fold exact', 1, 'fold', person_name__kana_fold),
+    STRUCT('name', 'fold exact', -1, 'name, fold', person_name || CHR(31) || person_name__kana_fold),
+    STRUCT('name', 'same reading', 1, 'reading', person_name__kana_fold_long_vowel),
+    STRUCT('name', 'same reading', -1, 'name, reading', person_name || CHR(31) || person_name__kana_fold_long_vowel),
+    STRUCT('name', 'same reading', -1, 'fold, reading',
+           person_name__kana_fold || CHR(31) || person_name__kana_fold_long_vowel),
+    STRUCT('name', 'same reading', 1, 'name, fold, reading',
+           person_name || CHR(31) || person_name__kana_fold || CHR(31) || person_name__kana_fold_long_vowel),
+    STRUCT('company', 'exact', 1, 'company', company_name__nfkc_strip_legal_form_kana_fold),
+    STRUCT('address', 'same address', 1, 'code', address_code),
+    STRUCT('address', 'same address', 1, 'address', address__address),
+    STRUCT('address', 'same address', -1, 'code, address', address_code || CHR(31) || address__address),
+    STRUCT('phone', 'exact', 1, 'first', phone),
+    STRUCT('phone', 'another number', 1, 'a number', phone),
+    STRUCT('phone', 'another number', 1, 'a number', IF(phone IS NULL, NULL, other_phone)),
+    STRUCT('phone', 'another number', -1, 'both', IF(phone < other_phone, phone || CHR(31) || other_phone,
+                                                     other_phone || CHR(31) || phone)),
+    STRUCT('phone', 'another number', -1, 'first', phone),
+    STRUCT('cif', 'exact', 1, 'cif', customer_id),
+    STRUCT('birth', 'exact', 1, 'birth', birth_date)
+  ]) AS f
+  WHERE f.value IS NOT NULL
+  GROUP BY scope, f.comparison, f.label, f.sign, f.equal_on, f.value
 )
 GROUP BY scope, comparison, label;
 
@@ -166,12 +146,10 @@ GROUP BY scope, comparison, label;
 --     one deletion away from it, so each longer value's deletions are joined to the shorter values.
 CREATE OR REPLACE TEMP TABLE u_values AS
 WITH u_records AS (SELECT 'sample' AS scope, * FROM fit_sample UNION ALL SELECT 'file', * FROM compared)
-SELECT scope, 'phone' AS comparison, phone AS x, COUNT(*) AS n, LENGTH(phone) AS len
-FROM u_records WHERE phone IS NOT NULL GROUP BY scope, phone
-UNION ALL SELECT scope, 'cif', customer_id, COUNT(*), LENGTH(customer_id)
-          FROM u_records WHERE customer_id IS NOT NULL GROUP BY scope, customer_id
-UNION ALL SELECT scope, 'birth', birth_date, COUNT(*), LENGTH(birth_date)
-          FROM u_records WHERE birth_date IS NOT NULL GROUP BY scope, birth_date;
+SELECT scope, f.comparison, f.x, COUNT(*) AS n, LENGTH(f.x) AS len
+FROM u_records, UNNEST([STRUCT('phone' AS comparison, phone AS x), STRUCT('cif', customer_id),
+                        STRUCT('birth', birth_date)]) AS f
+WHERE f.x IS NOT NULL GROUP BY scope, f.comparison, f.x;
 
 CREATE OR REPLACE TEMP TABLE u_one_edit AS
 WITH substituted AS (
@@ -349,35 +327,19 @@ fit_prior AS (
 -- EM learns in sessions, one for each field it pairs records by ([fit] em_sessions): the sample's pairs that share
 -- a phone, an address, a birth date or a name. Each pattern of levels is stored once, with its count of pairs. A
 -- session can't learn the comparison its field chose the pairs by, as every pair agrees on it, so that comparison is
--- NULL in its session. A value that @oversized sampled records or more hold (em_crowded) pairs none of them, as a
+-- NULL in its session. A value that @oversized sampled records or more hold pairs none of them, as a
 -- key's block of that size is no one entity's: so a session learns from fewer than @fit_records · @oversized / 2
 -- pairs, however common a name or a birth date is.
-em_crowded AS (
-  SELECT 'phone' AS session, phone AS value FROM fit_sample WHERE phone IS NOT NULL
-  GROUP BY phone HAVING COUNT(*) >= @oversized
-  UNION ALL SELECT 'address', address__address FROM fit_sample WHERE address__address IS NOT NULL
-  GROUP BY address__address HAVING COUNT(*) >= @oversized
-  UNION ALL SELECT 'birth', birth_date FROM fit_sample WHERE birth_date IS NOT NULL
-  GROUP BY birth_date HAVING COUNT(*) >= @oversized
-  UNION ALL SELECT 'name', person_name FROM fit_sample WHERE person_name IS NOT NULL
-  GROUP BY person_name HAVING COUNT(*) >= @oversized
+em_values AS (
+  SELECT f.session, f.value, x
+  FROM fit_sample AS x, UNNEST([STRUCT('phone' AS session, x.phone AS value), STRUCT('address', x.address__address),
+                                STRUCT('birth', x.birth_date), STRUCT('name', x.person_name)]) AS f
+  WHERE f.value IS NOT NULL
+  QUALIFY COUNT(*) OVER (PARTITION BY f.session, f.value) < @oversized
 ),
 em_pairs AS (  -- a pair keeps its two records whole, and name_score runs once a pair for name_level
-  SELECT 'phone' AS session, x, y, name_score(x, y) AS s_name
-  FROM fit_sample AS x JOIN fit_sample AS y ON x.phone = y.phone AND x.id < y.id
-  WHERE x.phone NOT IN (SELECT value FROM em_crowded WHERE session = 'phone')
-  UNION ALL
-  SELECT 'address', x, y, name_score(x, y)
-  FROM fit_sample AS x JOIN fit_sample AS y ON x.address__address = y.address__address AND x.id < y.id
-  WHERE x.address__address NOT IN (SELECT value FROM em_crowded WHERE session = 'address')
-  UNION ALL
-  SELECT 'birth', x, y, name_score(x, y)
-  FROM fit_sample AS x JOIN fit_sample AS y ON x.birth_date = y.birth_date AND x.id < y.id
-  WHERE x.birth_date NOT IN (SELECT value FROM em_crowded WHERE session = 'birth')
-  UNION ALL
-  SELECT 'name', x, y, CAST(NULL AS FLOAT64)  -- its name level is NULL: no name_score
-  FROM fit_sample AS x JOIN fit_sample AS y ON x.person_name = y.person_name AND x.id < y.id
-  WHERE x.person_name NOT IN (SELECT value FROM em_crowded WHERE session = 'name')
+  SELECT a.session, a.x AS x, b.x AS y, IF(a.session = 'name', NULL, name_score(a.x, b.x)) AS s_name
+  FROM em_values AS a JOIN em_values AS b ON a.session = b.session AND a.value = b.value AND a.x.id < b.x.id
 ),
 em_patterns AS (
   SELECT session, name, company, address, phone, cif, birth, COUNT(*) AS pairs
@@ -405,12 +367,11 @@ u_filled AS (
 ),
 -- u_sampled counts the pairs the sampled levels hold, a comparison at a time, from u_patterns.
 u_sampled AS (
-  SELECT scope, 'name' AS comparison, name AS gamma, SUM(pairs) AS pairs FROM u_patterns GROUP BY scope, name
-  UNION ALL SELECT scope, 'company', company, SUM(pairs) FROM u_patterns GROUP BY scope, company
-  UNION ALL SELECT scope, 'address', address, SUM(pairs) FROM u_patterns GROUP BY scope, address
-  UNION ALL SELECT scope, 'phone', phone, SUM(pairs) FROM u_patterns WHERE phone IS NOT NULL GROUP BY scope, phone
-  UNION ALL SELECT scope, 'cif', cif, SUM(pairs) FROM u_patterns WHERE cif IS NOT NULL GROUP BY scope, cif
-  UNION ALL SELECT scope, 'birth', birth, SUM(pairs) FROM u_patterns WHERE birth IS NOT NULL GROUP BY scope, birth
+  SELECT scope, f.comparison, f.gamma, SUM(pairs) AS pairs
+  FROM u_patterns, UNNEST([STRUCT('name' AS comparison, name AS gamma), STRUCT('company', company),
+                           STRUCT('address', address), STRUCT('phone', phone), STRUCT('cif', cif),
+                           STRUCT('birth', birth)]) AS f
+  WHERE f.gamma IS NOT NULL GROUP BY scope, f.comparison, f.gamma
 )
 SELECT fit_model(TO_JSON_STRING(STRUCT(
   (SELECT ARRAY_AGG(t) FROM levels AS t) AS levels, (SELECT ARRAY_AGG(t) FROM fit_prior AS t) AS prior,

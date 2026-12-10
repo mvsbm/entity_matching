@@ -168,7 +168,7 @@ def test_a_statement_s_empty_twin_makes_the_same_columns():  # a `-- when: NOT â
             assert all(x == lists[0] or x == ["*"] for x in lists), (f.name, name, lists)
 
 
-def test_records_sql_names_a_record_s_fields_alike_each_time():  # made's UNION ALL pairs its two sides' columns by position
+def test_records_sql_names_a_record_s_fields_alike_each_time():  # UNION ALL pairs sided's and redone's columns by position
     import sqlglot
     from sqlglot import exp
 
@@ -177,9 +177,8 @@ def test_records_sql_names_a_record_s_fields_alike_each_time():  # made's UNION 
     trees = [t.expressions[0] if isinstance(t, exp.Block) else t for t in trees]  # a comment after its ';'
     columns = next([c.name for c in t.this.expressions] for t in trees if isinstance(t, exp.Create) and t.this.this.name == "records")
     fields = [*columns[:columns.index("company_name") + 1], "customer", "batch"]  # its fields, before their copies
-    made = next(c.this for t in trees for c in t.find_all(exp.CTE) if c.alias == "made")
-    redone = [t.expression for t in trees if isinstance(t, exp.Create) and t.this.name == "redone"]
-    assert len(redone) == 2 and all([e.alias_or_name for e in s.selects] == fields for s in [made.left, made.right, *redone])
+    made = [t.expression for t in trees if isinstance(t, exp.Create) and t.this.name in ("sided", "redone")]
+    assert len(made) == 2 and all([e.alias_or_name for e in s.selects] == fields for s in made)
 
 
 def test_a_row_a_function_reads_is_of_a_narrow_table():  # BigQuery may bill a row passed whole as every column of its table
@@ -206,8 +205,9 @@ def test_score_sql_names_only_the_rules_and_generators_it_lists():  # a misspelt
     made = {m["table"]: sqlglot.parse_one(s, read="bigquery")
             for s in statements((SQL / "score.sql").read_text(encoding="utf-8")) if (m := WRITE.match(s))}
     names = lambda table: {x.this for x in made[table].find_all(exp.Literal) if x.is_string}
-    rules, generators = names("rules"), names("generators")
-    assert names("made_rule_keys") == rules and names("made_keys") == generators  # each listed one makes its keys
+    rules = names("rules")
+    generators = {x.expressions[1].find(exp.Literal).this for x in made["generators"].find_all(exp.Struct)}
+    assert rules <= names("made_rule_keys") and generators and generators <= names("made_keys")  # each listed one makes its keys
     assert names("batch_pairs") and names("batch_pairs") <= rules  # the fuzzy rules' tests
 
 

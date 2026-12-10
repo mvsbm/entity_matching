@@ -63,18 +63,6 @@ em_sessions = [{ field = "phone", start = [["phone", "exact"]] }, { field = "add
                { field = "birth", start = [["birth", "exact"]] }, { field = "name", start = [["name", "exact"]] }]
 
 [score]  # sql/score.sql
-# the generators and rules a run uses, by the names score.sql gives them (each written once there; its order sets a
-# generator's bit in a pair's mask and a rule's rank): leave one out to run without it
-generators = ["customer_id", "phone_prefecture", "phone_postal_area", "phone_name_initial", "person_name",
-              "company_name", "company_name_deletions", "person_name_deletions_postal_area", "given_name_postal", "address_phone",
-              "address_code_phone", "address_name_initial", "address_code_name_initial", "given_name_address_code",
-              "customer_id_deletions", "birth_date", "given_name_phone", "birth_date_deletions_prefecture", "name_reading",
-              "phone_name_tail", "postal_name_tail", "postal_area_name_tail", "name_birth_date_deletions",
-              "given_name_birth_date", "phone", "birth_postal", "birth_address_code", "birth_address", "phone_deletions",
-              "every_phone"]
-rules = ["X1_CIF_FULL_NAME", "X2_CIF_COMPANY_NAME", "X3_CIF_PHONE", "X4_FULL_NAME_ADDRCD_PHONE", "X5_COMPANY_NAME_ADDRCD_PHONE",
-         "F1_NAME~_ADDRCD_PHONE", "F2_NAME~_ADDRESS~_PHONE", "F3_NAME~_CIF", "F4_NAME_ADDRCD_PHONE~", "F5_COMPANY~_PHONE_POSTAL",
-         "F6_COMPANY~_ADDRCD_PHONE", "X6_GIVEN_ADDRCD_PHONE"]
 keep_from = -7.0     # points: scored pairs are kept from here up (and every rule pair): what a match run can offer
 search_floor = -7.0  # points: a sampled pair at or above it keeps its oversized block (people review from 4 points)
 oversized = 64       # records: a block this big or bigger is checked on a sample of as many of its records first,
