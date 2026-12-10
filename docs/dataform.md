@@ -31,14 +31,15 @@ A step that fails stops the steps after it.
    `definitions/nayose.js` and the `.sql` files of `data/console`, each under the same path.
 2. **Check the two names.** `workflow_settings.yaml` holds the dataset (`cif_dm_masked_data`) and its region
    (`asia-northeast1`). Change them there if yours differ. Both the `ext_tbl_` tables and the run are in that dataset.
-3. **Name your project, and start small.** Under *Settings* → *Workspace compilation overrides*, set the *Google Cloud
-   Project ID* to yours, and the compilation variable `run` to `smoke`: the first 100,000 `CONT_ID`s. `YOUR_PROJECT`
-   stays in the file, as this repository is public.
-4. **Look before you run.** Open a workspace: the compiled graph shows the 14 actions above and no error.
+3. **Name your project.** Under *Settings* → *Edit* → *Workspace compilation overrides*, set the *Google Cloud Project
+   ID* to yours, and leave *Table prefix* empty: nayose's jobs name their tables themselves. `YOUR_PROJECT` stays in the
+   file, as this repository is public.
+4. **Start small.** In a workspace, change `run: full` in `workflow_settings.yaml` to `run: smoke`, and don't commit it:
+   the run then takes the first 100,000 `CONT_ID`s. The compiled graph shows the 14 actions above and no error.
 5. **Run it.** *Start execution*, every action, *Execute with user credentials*. Whoever can run the console's files
    needs no other rights on BigQuery. Every action is green when the run went through and every check holds.
-6. **Run every record.** Set `run` to `full`, or clear it, and start again. It replaces the smoke run's tables, and
-   keeps people's decisions.
+6. **Run every record.** Set `run` back to `full` and start again. It replaces the smoke run's tables, and keeps
+   people's decisions.
 
 To run it on a schedule, make a *release configuration* (with the same project ID) and a *workflow configuration*. A
 scheduled run uses a service account of yours. It needs *BigQuery Job User* on the project, *BigQuery Data Editor* on the
