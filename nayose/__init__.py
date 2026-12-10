@@ -717,6 +717,12 @@ def statements(text: str) -> list[str]:
     return out
 
 
+def code_of(sql: str) -> str:
+    """Return SQL without its comments and the lines they leave blank. A `-- when:` line stays: it is code (when)."""
+    bare = NOT_CODE.sub(lambda m: "" if m[0].startswith(("--", "/*")) and not WHEN.match(m[0]) else m[0], sql)
+    return "\n".join(line.rstrip() for line in bare.splitlines() if line.strip())
+
+
 def stage_text(path: Path) -> str:
     """Return the SQL of the file at `path`. In records.sql, given_row.CONT_ID names the input's ID column:
     config.toml's [input] id is written in its place, as the mapping reads a record's ID from that column."""
@@ -849,28 +855,21 @@ def for_lookup(sql: str, temp: set) -> str | None:
     return sql
 
 
-def fingerprint(root: Path = HERE, mapping_file: Path | None = None) -> str:
+def fingerprint(mapping_file: Path | None = None) -> str:
     """Return the hash of what every job after a build needs unchanged since it.
 
-    It covers every stage file, the values (config.toml) and the input's mapping, each by name and content, every
-    function the deploy makes outside the SQL files (procedures.functions: the comparisons, the hash, nfkc and the
-    Python UDFs, each its module whole), and every value the stages read as the Python makes it from
-    config.toml (values_of: the regexes, the kana maps). Any byte counts, a comment's too: a run built before an edit
-    is built again. DuckDB's twins of the comparisons are held to them by tests/test_functions.py. A build stores the
-    hash in the table method; every other job (update, decide, match, lookup) refuses a run whose hash differs. `root`
-    is the nayose folder to hash; `mapping_file` is the deployment's mapping, where the deploy has one.
+    It covers the code of every stage file and of the input's mapping (code_of: a comment may change), config.toml's
+    values, every function the deploy makes outside the SQL files (procedures.functions: the comparisons, the hash,
+    nfkc and the Python UDFs, each its module whole, comments too), and every value the stages read as the Python makes
+    it from config.toml (values_of: the regexes, the kana maps). DuckDB's twins of the comparisons are held to them by
+    tests/test_functions.py. A build stores the hash in the table method; every other job (update, decide, match,
+    lookup) refuses a run whose hash differs. `mapping_file` is the deployment's mapping, where the deploy has one.
     """
-    if root == HERE:
-        config_file = Path(os.environ.get("NAYOSE_CONFIG") or HERE / "config.toml")
-        the_mapping = mapping_file or mapping()
-    else:
-        config_file, the_mapping = root / "config.toml", mapping_file or root / "mapping.sql"
-    hashed = [*(root / "sql").glob("*.sql"), *(p for p in (config_file, the_mapping) if p.exists())]
     digest = hashlib.sha256()
-    for f in sorted(hashed, key=lambda p: p.name):
-        digest.update(f.name.encode() + b"\0" + f.read_bytes() + b"\0")
+    for f in [*sorted(SQL.glob("*.sql")), mapping_file or mapping()]:
+        digest.update(f"{f.name}\0{code_of(f.read_text(encoding='utf-8'))}\0".encode())
     from nayose.procedures import JOBS, functions  # it imports this module, so not at its top
     digest.update("\0".join(functions("dataset.d")).encode() + b"\0")  # as the deploy makes them, any dataset alike
-    made = {stage: values_of(stage) for stage in sorted({stage for job in JOBS.values() for stage, _ in job})}
+    made = {"config": config()} | {stage: values_of(stage) for stages in JOBS.values() for stage, _ in stages}
     digest.update(json.dumps(made, sort_keys=True, ensure_ascii=False, default=str).encode())  # the Python's part
     return digest.hexdigest()

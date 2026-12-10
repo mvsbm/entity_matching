@@ -69,14 +69,19 @@ def test_a_stage_file_splits_into_its_statements_and_each_gets_the_values_it_nam
         nayose.stage(SimpleNamespace(run=lambda *a: None), "s", x=1)
 
 
-def test_the_fingerprint_follows_every_stage_file_and_the_values(tmp_path):
-    (tmp_path / "sql").mkdir()
-    (tmp_path / "sql" / "a.sql").write_text("SELECT 1;\n")
-    first = nayose.fingerprint(tmp_path)
-    (tmp_path / "config.toml").write_text("[a]\nx = 1\n")
-    second = nayose.fingerprint(tmp_path)
-    (tmp_path / "sql" / "a.sql").write_text("SELECT 2;\n")
-    assert len({first, second, nayose.fingerprint(tmp_path)}) == 3
+def test_the_fingerprint_follows_the_code_and_the_values_and_no_comment(tmp_path, monkeypatch):
+    def of(sql: str, seed: str = "seed = ") -> str:
+        (tmp_path / "a.sql").write_text(sql, encoding="utf-8")
+        values = (nayose.HERE / "config.toml").read_text(encoding="utf-8")
+        assert values.count("seed = ") == 1
+        (tmp_path / "config.toml").write_text(values.replace("seed = ", seed), encoding="utf-8")
+        return nayose.fingerprint()
+    monkeypatch.setattr(nayose, "SQL", tmp_path)
+    monkeypatch.setenv("NAYOSE_CONFIG", str(tmp_path / "config.toml"))
+    first = of("-- one\n-- when: @a\nSELECT '--1';\n")
+    assert of("/* two\nlines */\n\n-- when: @a\nSELECT '--1'; -- it's one\n", "# a comment\nseed = ") == first
+    changed = [of("-- when: @b\nSELECT '--1';\n"), of("-- when: @a\nSELECT '--2';\n"), of("-- one\n-- when: @a\nSELECT '--1';\n", "seed = 9")]
+    assert len({first, *changed}) == 4
 
 
 @pytest.mark.parametrize("now, was, said", [
