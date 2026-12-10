@@ -7,6 +7,7 @@ rate's bound, and false_pairs judges single pairs (scripts/benchmark.py reads al
 Where the labels name each record's household, a pair of two people of one household is neither true nor false: it
 is counted apart (`household`), and people decide it. A false pair joins two households.
 """
+
 import math
 
 import numpy as np
@@ -33,24 +34,34 @@ def fp_upper(fp: int, n: int, confidence: float = 0.95) -> float:
     return 1.0 if n == 0 or fp >= n else float(beta.ppf(confidence, fp + 1, n - fp))
 
 
-def pair_metrics(engine_entity: pd.Series, true_entity: pd.Series, household: pd.Series | None = None) -> dict[str, float]:
+def pair_metrics(
+    engine_entity: pd.Series, true_entity: pd.Series, household: pd.Series | None = None
+) -> dict[str, float]:
     """Pairwise TP/FP/FN of the engine's entities vs the true ones, from engine entity × true entity counts; with
     `household` (aligned to true_entity), the pairs of one household's people counted apart."""
     tp = c2(pd.DataFrame({"c": engine_entity.to_numpy(), "e": true_entity.to_numpy()}).value_counts())
-    hh = c2(pd.DataFrame({"c": engine_entity.to_numpy(), "h": household.to_numpy()}).value_counts()) - tp if household is not None else 0
+    hh = (
+        c2(pd.DataFrame({"c": engine_entity.to_numpy(), "h": household.to_numpy()}).value_counts()) - tp
+        if household is not None
+        else 0
+    )
     predicted, actual = c2(engine_entity.value_counts()), c2(true_entity.value_counts())
     fp = predicted - tp - hh
     return dict(TP=tp, FP=fp, FN=actual - tp, household=hh, recall=tp / actual if actual else 1.0)
 
 
-def entity_metrics(engine_entity: pd.Series, true_entity: pd.Series, household: pd.Series | None = None) -> dict[str, float]:
+def entity_metrics(
+    engine_entity: pd.Series, true_entity: pd.Series, household: pd.Series | None = None
+) -> dict[str, float]:
     """pair_metrics, with recall's Wilson interval and the false-pair rate's upper bound."""
     m = pair_metrics(engine_entity, true_entity, household)
     lo, hi = wilson(m["TP"], m["TP"] + m["FN"])
     return dict(**m, recall_lo=lo, recall_hi=hi, fp_rate_hi=fp_upper(m["FP"], m["TP"] + m["FP"]))
 
 
-def false_pairs(left: pd.Series, right: pd.Series, true_entity: pd.Series, household: pd.Series | None = None) -> np.ndarray:
+def false_pairs(
+    left: pd.Series, right: pd.Series, true_entity: pd.Series, household: pd.Series | None = None
+) -> np.ndarray:
     """Whether each pair (its uids on the left and the right) is false: two true entities, or with `household`, two
     households."""
     by = true_entity if household is None else household

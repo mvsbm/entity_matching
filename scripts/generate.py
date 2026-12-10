@@ -5,6 +5,7 @@ evaluation), as Parquet.
     .venv/bin/python scripts/generate.py                                   # data/medallion/bronze/<dataset>.parquet, data/labels/<dataset>.parquet
     .venv/bin/python scripts/generate.py --entities 20000 --seed 3 --out data/artifacts/s3  # another population, unsplit
 """
+
 import argparse
 from dataclasses import replace
 from pathlib import Path
@@ -14,7 +15,10 @@ import pandas as pd
 from design.generate import check, generate, load_reference, load_spec, profile, split_by_entity
 
 ROOT = Path(__file__).resolve().parents[1]
-BRONZE, LABELS = ROOT / "data" / "medallion" / "bronze", ROOT / "data" / "labels"  # records as they arrive; their entities
+BRONZE, LABELS = (
+    ROOT / "data" / "medallion" / "bronze",
+    ROOT / "data" / "labels",
+)  # records as they arrive; their entities
 
 
 def main() -> None:
@@ -29,10 +33,14 @@ def main() -> None:
     g = generate(spec, *load_reference(ROOT / "data" / "reference"))
     check(spec, g)
     entities = g.truth.groupby("ENTITY_ID").size()
-    print(f"{len(g.df):,} records · {len(entities):,} entities · {(entities > 1).mean():.1%} duplicated · typos {g.typos}")
+    print(
+        f"{len(g.df):,} records · {len(entities):,} entities · {(entities > 1).mean():.1%} duplicated · typos {g.typos}"
+    )
     hard = profile(g)
-    print(f"how hard: of {int(hard['true pairs']):,} true pairs, " +
-          " · ".join(f"{k} {v:.1%}" for k, v in hard.drop("true pairs").items()))
+    print(
+        f"how hard: of {int(hard['true pairs']):,} true pairs, "
+        + " · ".join(f"{k} {v:.1%}" for k, v in hard.drop("true pairs").items())
+    )
 
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
@@ -46,7 +54,11 @@ def main() -> None:
     for name in split.shares:
         g.df[of == name].to_parquet(BRONZE / f"{name}.parquet", index=False)
         g.truth[of == name].to_parquet(LABELS / f"{name}.parquet", index=False)
-    print(pd.DataFrame({"records": of.value_counts(), "entities": g.truth.groupby(of)["ENTITY_ID"].nunique()}).reindex(list(split.shares)))
+    print(
+        pd.DataFrame({"records": of.value_counts(), "entities": g.truth.groupby(of)["ENTITY_ID"].nunique()}).reindex(
+            list(split.shares)
+        )
+    )
 
 
 if __name__ == "__main__":

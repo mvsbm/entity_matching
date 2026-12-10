@@ -12,6 +12,7 @@ method's design threshold (accepted) with the truth.
 Cost: populations of growing size, each resolved by `python -m nayose build` in a process of its own, so the peak memory
 is that run's alone. Past the memory limit (--memory-limit) DuckDB spills to disk.
 """
+
 import argparse
 import contextlib
 import json
@@ -46,7 +47,11 @@ PERSONS, COMPANIES, TOWNS = load_reference(REFERENCE)
 def population(spec) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Records, and each record's labels (its entity and household). Past len(PERSONS) entities personas repeat: clones
     no matcher can tell apart."""
-    persons = PERSONS if spec.entities <= len(PERSONS) else pd.concat([PERSONS] * (spec.entities // len(PERSONS) + 1), ignore_index=True)
+    persons = (
+        PERSONS
+        if spec.entities <= len(PERSONS)
+        else pd.concat([PERSONS] * (spec.entities // len(PERSONS) + 1), ignore_index=True)
+    )
     g = generate(spec, persons, COMPANIES, TOWNS)
     return g.df, g.truth.set_index(UID)
 
@@ -85,7 +90,14 @@ def accepted(engine: DuckDB) -> tuple[pd.Series, pd.Series, pd.DataFrame]:
 
 def closure(edges: pd.DataFrame, ids: pd.Series) -> pd.Series:
     """Each record of `ids` with its entity, the pairs `edges` (id_l, id_r) taken, by transitive closure (nayose.entities)."""
-    joined = {x["id"]: x["entity"] for x in json.loads(entities.of(json.dumps({"pairs": [dict(l=a, r=b) for a, b in edges[["id_l", "id_r"]].itertuples(index=False)]})))}
+    joined = {
+        x["id"]: x["entity"]
+        for x in json.loads(
+            entities.of(
+                json.dumps({"pairs": [dict(l=a, r=b) for a, b in edges[["id_l", "id_r"]].itertuples(index=False)]})
+            )
+        )
+    }
     return pd.Series([joined.get(x, x) for x in ids], index=ids.to_numpy())
 
 
@@ -101,14 +113,26 @@ def by_threshold(engine: DuckDB, truth: pd.DataFrame) -> pd.DataFrame:
     ids = engine.frame("SELECT id FROM records ORDER BY id")["id"]
     e, h = true_entity.reindex(ids.to_numpy()), household.reindex(ids.to_numpy()) if household is not None else None
     scored = engine.frame("SELECT id_l, id_r, points, rule FROM scored")
-    found = pd.concat([engine.frame("SELECT l AS id_l, r AS id_r FROM cands"), scored.loc[scored["rule"].notna(), ["id_l", "id_r"]]]).drop_duplicates()
-    listed = {f"{t:g} points": scored[scored["points"] >= t] for t in THRESHOLDS} | {"every pair the keys or rules found": found}
+    found = pd.concat(
+        [engine.frame("SELECT l AS id_l, r AS id_r FROM cands"), scored.loc[scored["rule"].notna(), ["id_l", "id_r"]]]
+    ).drop_duplicates()
+    listed = {f"{t:g} points": scored[scored["points"] >= t] for t in THRESHOLDS} | {
+        "every pair the keys or rules found": found
+    }
     rows = []
     for name, pairs in listed.items():
         same = pairs["id_l"].map(true_entity).to_numpy() == pairs["id_r"].map(true_entity).to_numpy()
         false = false_pairs(pairs["id_l"], pairs["id_r"], true_entity, household)
-        rows.append(dict(listed=name, pairs=len(pairs), true=int(same.sum()), household=int((~same & ~false).sum()), false=int(false.sum()),
-                         recall=round(entity_metrics(closure(pairs[same], ids), e, h)["recall"], 4)))
+        rows.append(
+            dict(
+                listed=name,
+                pairs=len(pairs),
+                true=int(same.sum()),
+                household=int((~same & ~false).sum()),
+                false=int(false.sum()),
+                recall=round(entity_metrics(closure(pairs[same], ids), e, h)["recall"], 4),
+            )
+        )
     return pd.DataFrame(rows)
 
 
@@ -122,20 +146,40 @@ def quality(engine: DuckDB, truth: pd.DataFrame) -> dict:
     model links that are false. Pairs of two people of one household are counted apart (household_merges)."""
     engine_entity, rules, model = accepted(engine)
     true_entity, household = labelled(truth.reset_index(), DATA)
-    e, h = true_entity.reindex(engine_entity.index), household.reindex(engine_entity.index) if household is not None else None
+    e, h = (
+        true_entity.reindex(engine_entity.index),
+        household.reindex(engine_entity.index) if household is not None else None,
+    )
     m = entity_metrics(engine_entity, e, h)
-    return dict(rules_recall=round(pair_metrics(rules, e, h)["recall"], 4), recall=round(m["recall"], 4),
-                interval=f"{m['recall_lo']:.3f}–{m['recall_hi']:.3f}", false_merges=int(m["FP"]), fp_rate_at_most=f"{m['fp_rate_hi']:.2%}",
-                household_merges=int(m["household"]), **links(model),
-                false_links=int(false_pairs(model["id_l"], model["id_r"], true_entity, household).sum()))
+    return dict(
+        rules_recall=round(pair_metrics(rules, e, h)["recall"], 4),
+        recall=round(m["recall"], 4),
+        interval=f"{m['recall_lo']:.3f}–{m['recall_hi']:.3f}",
+        false_merges=int(m["FP"]),
+        fp_rate_at_most=f"{m['fp_rate_hi']:.2%}",
+        household_merges=int(m["household"]),
+        **links(model),
+        false_links=int(false_pairs(model["id_l"], model["id_r"], true_entity, household).sum()),
+    )
 
 
 def scenarios() -> pd.DataFrame:
     base = SPEC
-    variants = {"as reported (seed 0)": (base, {}), "seed 1": (replace(base, seed=1), {}), "seed 2": (replace(base, seed=2), {}),
-                "typos doubled": (replace(base, name_typo_rate=2 * base.name_typo_rate, phone_typo_rate=2 * base.phone_typo_rate,
-                                          address_typo_rate=2 * base.address_typo_rate), {}),
-                "fields emptier (last column 45% filled)": (replace(base, rate_end=0.45), {})}
+    variants = {
+        "as reported (seed 0)": (base, {}),
+        "seed 1": (replace(base, seed=1), {}),
+        "seed 2": (replace(base, seed=2), {}),
+        "typos doubled": (
+            replace(
+                base,
+                name_typo_rate=2 * base.name_typo_rate,
+                phone_typo_rate=2 * base.phone_typo_rate,
+                address_typo_rate=2 * base.address_typo_rate,
+            ),
+            {},
+        ),
+        "fields emptier (last column 45% filled)": (replace(base, rate_end=0.45), {}),
+    }
     rows, made = [], {}
     for name, (spec, changed) in variants.items():
         if repr(spec) not in made:
@@ -176,17 +220,44 @@ def cost(entities: list[int], memory_limit: str) -> pd.DataFrame:
         del records
         shutil.rmtree(d / "run", ignore_errors=True)  # a fresh folder: the run measured whole
         compute = [*([f"memory_limit={memory_limit}"] if memory_limit else []), f"temp_directory={OUT / 'spill'}"]
-        done = subprocess.run([sys.executable, "-m", "nayose", "build", str(d / "records.parquet"), "--out", str(d / "run"), "--compute", *compute],
-                              cwd=ROOT, capture_output=True, encoding="utf-8", errors="replace", check=False)  # a failed one is a row
-        peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / (1e9 if sys.platform == "darwin" else 1e6)  # the largest run's yet: they grow
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "nayose",
+                "build",
+                str(d / "records.parquet"),
+                "--out",
+                str(d / "run"),
+                "--compute",
+                *compute,
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )  # a failed one is a row
+        peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / (
+            1e9 if sys.platform == "darwin" else 1e6
+        )  # the largest run's yet: they grow
         if done.returncode:
             print(f"{size:,} records: failed\n{done.stderr[-2000:]}", flush=True)
             rows.append(dict(records=size, seconds="failed: " + done.stdout.strip().splitlines()[-1][:120]))
             continue
         said = json.loads(done.stdout.strip().splitlines()[-1])
         engine = DuckDB(d / "run" / "run.duckdb")
-        row = dict(records=size, seconds=said["seconds"], peak_memory_gb=round(peak, 2), **{f"{k} s": v for k, v in said["steps"].items()},
-                   recall="—", false_merges="—", fp_rate_at_most="—", **links(accepted(engine)[2]), false_links="—")
+        row = dict(
+            records=size,
+            seconds=said["seconds"],
+            peak_memory_gb=round(peak, 2),
+            **{f"{k} s": v for k, v in said["steps"].items()},
+            recall="—",
+            false_merges="—",
+            fp_rate_at_most="—",
+            **links(accepted(engine)[2]),
+            false_links="—",
+        )
         if n <= len(PERSONS):
             q = quality(engine, truth)
             row |= {k: q[k] for k in ("recall", "false_merges", "fp_rate_at_most", "false_links")}
@@ -195,46 +266,75 @@ def cost(entities: list[int], memory_limit: str) -> pd.DataFrame:
         print(rows[-1], flush=True)
     out = pd.DataFrame(rows)
     ok = pd.to_numeric(out["seconds"], errors="coerce").notna()
-    out.attrs["alpha"] = round(float(np.polyfit(np.log(out.loc[ok, "records"]), np.log(out.loc[ok, "seconds"].astype(float)), 1)[0]), 2) if ok.sum() > 1 else None
+    out.attrs["alpha"] = (
+        round(float(np.polyfit(np.log(out.loc[ok, "records"]), np.log(out.loc[ok, "seconds"].astype(float)), 1)[0]), 2)
+        if ok.sum() > 1
+        else None
+    )
     return out
 
 
 def markdown(df: pd.DataFrame) -> str:  # a table as GitHub writes one
-    rows = [list(map(str, df.columns)), ["---"] * len(df.columns), *([str(v) for v in r] for r in df.itertuples(index=False))]
+    rows = [
+        list(map(str, df.columns)),
+        ["---"] * len(df.columns),
+        *([str(v) for v in r] for r in df.itertuples(index=False)),
+    ]
     return "\n".join("| " + " | ".join(r) + " |" for r in rows)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--entities", type=int, nargs="+", default=[10_000, 20_000, 40_000, 60_000], help="population sizes of the cost curve")
+    parser.add_argument(
+        "--entities",
+        type=int,
+        nargs="+",
+        default=[10_000, 20_000, 40_000, 60_000],
+        help="population sizes of the cost curve",
+    )
     parser.add_argument("--memory-limit", default="", help="DuckDB's, e.g. 8GB (default: DuckDB's own, 80%% of RAM)")
     args = parser.parse_args()
     robust, curve = scenarios(), cost(args.entities, args.memory_limit)
     limit, c = args.memory_limit or "nayose's default (a quarter of the machine's memory)", nayose.config()
-    report = ["# Benchmark", "",
-              f"Written by `{shlex.join(['scripts/benchmark.py', *sys.argv[1:]])}`: the method (`nayose/sql/`, `nayose/config.toml`) through nayose's build, the run "
-              "without labels on DuckDB, on generated populations. Nothing is re-tuned. A run merges nothing by itself; each is "
-              f"measured at the method's design threshold ({LINE:g} points), as people would take a match run there "
-              "whole: every rule pair, and the model's pairs at it or above with a name compared, joined by transitive closure.", "",
-              "## Quality: scenarios", "",
-              "Each population's test split, with λ and m fitted on its train split without labels and u measured on the test split, as a run does. `false_merges` are pairs of "
-              "records in one of the run's entities that are two true entities; `false_links` are the model's links between two true entities, and "
-              "`expected_false` the false links the model expects among its own (the sum of 1 − match probability), known "
-              "without labels.", "", markdown(robust), "",
-              "## Quality: by threshold", "",
-              "The first scenario's test split, as a match run at each threshold lists its pairs (every scored pair at it or above), "
-              "decided by reviewers who take each true pair it lists and no other. `pairs` is what they review: `true` pairs, "
-              "`household` pairs (two people of one household) and `false` ones. `recall` is what their decisions give, by "
-              "transitive closure. The last row takes every true pair the keys or the rules found, whatever its points: what the "
-              f"scores lose below `keep_from` ({float(c['score']['keep_from']):g} points), where the run keeps no pair, and the "
-              "most any threshold can reach; the rest of the true pairs no key or rule finds.", "",
-              markdown(robust.attrs["by_threshold"]), "",
-              f"## Cost: files of growing size (time grows like N^{curve.attrs['alpha']})", "",
-              f"Each file is resolved by `python -m nayose build` in a process of its own, fitted on the file itself; DuckDB memory limit: "
-              f"{limit}. Peak memory is the process's, Python included. Each stage's seconds: its own column. `fit` (on {int(c['fit']['fit_records']):,} "
-              f"records) and the u sample of the file inside it ({float(c['fit']['u_max_pairs']):,.0f} pairs) grow far slower than the file (the fit's sample is fixed; only u's exact counts read every record), so at "
-              f"these sizes the total grows far slower than N. Above {len(PERSONS):,} entities personas repeat, so those rows measure "
-              "cost only.", "", markdown(curve), ""]
+    report = [
+        "# Benchmark",
+        "",
+        f"Written by `{shlex.join(['scripts/benchmark.py', *sys.argv[1:]])}`: the method (`nayose/sql/`, `nayose/config.toml`) through nayose's build, the run "
+        "without labels on DuckDB, on generated populations. Nothing is re-tuned. A run merges nothing by itself; each is "
+        f"measured at the method's design threshold ({LINE:g} points), as people would take a match run there "
+        "whole: every rule pair, and the model's pairs at it or above with a name compared, joined by transitive closure.",
+        "",
+        "## Quality: scenarios",
+        "",
+        "Each population's test split, with λ and m fitted on its train split without labels and u measured on the test split, as a run does. `false_merges` are pairs of "
+        "records in one of the run's entities that are two true entities; `false_links` are the model's links between two true entities, and "
+        "`expected_false` the false links the model expects among its own (the sum of 1 − match probability), known "
+        "without labels.",
+        "",
+        markdown(robust),
+        "",
+        "## Quality: by threshold",
+        "",
+        "The first scenario's test split, as a match run at each threshold lists its pairs (every scored pair at it or above), "
+        "decided by reviewers who take each true pair it lists and no other. `pairs` is what they review: `true` pairs, "
+        "`household` pairs (two people of one household) and `false` ones. `recall` is what their decisions give, by "
+        "transitive closure. The last row takes every true pair the keys or the rules found, whatever its points: what the "
+        f"scores lose below `keep_from` ({float(c['score']['keep_from']):g} points), where the run keeps no pair, and the "
+        "most any threshold can reach; the rest of the true pairs no key or rule finds.",
+        "",
+        markdown(robust.attrs["by_threshold"]),
+        "",
+        f"## Cost: files of growing size (time grows like N^{curve.attrs['alpha']})",
+        "",
+        f"Each file is resolved by `python -m nayose build` in a process of its own, fitted on the file itself; DuckDB memory limit: "
+        f"{limit}. Peak memory is the process's, Python included. Each stage's seconds: its own column. `fit` (on {int(c['fit']['fit_records']):,} "
+        f"records) and the u sample of the file inside it ({float(c['fit']['u_max_pairs']):,.0f} pairs) grow far slower than the file (the fit's sample is fixed; only u's exact counts read every record), so at "
+        f"these sizes the total grows far slower than N. Above {len(PERSONS):,} entities personas repeat, so those rows measure "
+        "cost only.",
+        "",
+        markdown(curve),
+        "",
+    ]
     path = ROOT / "reports" / "benchmark.md"
     path.parent.mkdir(exist_ok=True)
     path.write_text("\n".join(report), encoding="utf-8")
