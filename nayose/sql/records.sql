@@ -121,7 +121,8 @@ FROM admitted;
 --    to both, or when an organization's record holds its name in the person columns with its legal form and in
 --    NYS_CNV_O_NAME_KANA without. It is kept in the company field if that holds a written legal form, and in the
 --    person fields otherwise, there the longer of the two (the company's if neither is), where person_name weighs it
---    by how many records hold it. sided holds each record once, with each name in its one field.
+--    by how many records hold it. sided holds each record once, with each name in its one field, its customer and
+--    its batch.
 CREATE OR REPLACE TEMP TABLE sided AS
 WITH read_as AS (
   SELECT *,
@@ -138,11 +139,13 @@ same AS (
   FROM read_as
 )
 SELECT
-  * EXCEPT (full_name, person_name, company_name, written, same_full, same_person, f, p, c),
+  id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, other_phone,
+  customer_id, birth_date,
   IF(same_full AND written, NULL, full_name) AS full_name,
   IF(same_person AND written, NULL, IF(same_person AND LENGTH(c) >= LENGTH(p), company_name, person_name))
     AS person_name,
-  IF((same_full OR same_person) AND NOT written, NULL, company_name) AS company_name
+  IF((same_full OR same_person) AND NOT written, NULL, company_name) AS company_name,
+  COALESCE('c' || customer_id, 'r' || id) AS customer, (SELECT batch FROM this_batch) AS batch
 FROM same;
 
 
@@ -178,25 +181,19 @@ CREATE OR REPLACE TABLE placeholders AS
 -- record ID apart). The run's records were written with the run's placeholders already blanked; the batch's are as
 -- read. Each step below names the one before it once or twice, as BigQuery computes a WITH again where it is named.
 WITH counted AS (
-  SELECT id, person_name, company_name, address_code, address, phone, birth_date, customer_id, customer
+  SELECT person_name, company_name, address_code, address, phone, birth_date, customer_id, customer
   FROM records WHERE NOT @lookup
   UNION ALL
-  SELECT id, person_name, company_name, address_code, address, phone, birth_date, customer_id,
-         COALESCE('c' || customer_id, 'r' || id)
-  FROM sided
+  SELECT person_name, company_name, address_code, address, phone, birth_date, customer_id, customer FROM sided
 ),
-field_values AS (  -- each record's value of each field, with its customer
-  SELECT 'person_name' AS field, person_name AS value, customer FROM counted
-  UNION ALL SELECT 'company_name', company_name, customer FROM counted
-  UNION ALL SELECT 'address_code', address_code, customer FROM counted
-  UNION ALL SELECT 'address', address, customer FROM counted
-  UNION ALL SELECT 'phone', phone, customer FROM counted
-  UNION ALL SELECT 'birth_date', birth_date, customer FROM counted
-  UNION ALL SELECT 'customer_id', customer_id, NULL FROM counted
-),
-value_counts AS (  -- Each value's records (n) and customers are counted.
-  SELECT field, value, COUNT(*) AS n, COUNT(DISTINCT customer) AS customers
-  FROM field_values WHERE value IS NOT NULL GROUP BY field, value
+value_counts AS (  -- Each field's values, with their records (n) and customers.
+  SELECT f.field, f.value, COUNT(*) AS n, COUNT(DISTINCT customer) AS customers
+  FROM counted, UNNEST([
+    STRUCT('person_name' AS field, person_name AS value), STRUCT('company_name', company_name),
+    STRUCT('address_code', address_code), STRUCT('address', address), STRUCT('phone', phone),
+    STRUCT('birth_date', birth_date), STRUCT('customer_id', customer_id)
+  ]) AS f
+  WHERE f.value IS NOT NULL GROUP BY f.field, f.value
 ),
 -- valued holds every value and every run placeholder (held), n its records now: a run placeholder's before this
 -- batch, and the batch's.
@@ -243,9 +240,8 @@ WHERE k.field IS NULL;
 --    first3 and last3 keep a value's first or last three characters, and initial keeps its first character.
 --    long_vowel writes a long vowel one way, so サトウ, サトオ and サトー read alike (kana_fold has made ー into ウ).
 
--- redone holds the run's records that hold a placeholder this batch found: their fields, without their copies. The
--- INSERT below makes their copies again, with the batch's.
--- when: EXISTS (SELECT 1 FROM new_placeholders)
+-- redone holds the run's records that hold a placeholder this batch found: their fields, as sided's, without their
+-- copies. The INSERT below makes their copies again, with the batch's.
 CREATE OR REPLACE TEMP TABLE redone AS
 SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, other_phone,
        customer_id, birth_date, full_name, person_name,
@@ -260,38 +256,19 @@ WHERE person_name IN (SELECT value FROM new_placeholders WHERE field = 'person_n
    OR birth_date IN (SELECT value FROM new_placeholders WHERE field = 'birth_date')
    OR customer_id IN (SELECT value FROM new_placeholders WHERE field = 'customer_id');
 
--- If the batch found no placeholder, redone is empty, with the same columns, and no record is made again.
--- when: NOT EXISTS (SELECT 1 FROM new_placeholders)
-CREATE OR REPLACE TEMP TABLE redone AS
-SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, other_phone,
-       customer_id, birth_date, full_name, person_name,
-       company_name, customer, batch
-FROM records WHERE FALSE;
-
 -- The records made again leave the table here, and the INSERT below writes them anew.
 -- when: EXISTS (SELECT 1 FROM redone)
 DELETE FROM records WHERE id IN (SELECT id FROM redone);
 
 INSERT INTO records
--- made holds the batch's records and the run's records made again, with their fields but not yet their copies.
-WITH made AS (
-  SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, other_phone,
-         customer_id, birth_date, full_name, person_name,
-         company_name, COALESCE('c' || customer_id, 'r' || id) AS customer, (SELECT batch FROM this_batch) AS batch
-  FROM sided
-  UNION ALL
-  SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, other_phone,
-         customer_id, birth_date, full_name, person_name,
-         company_name, customer, batch
-  FROM redone
-),
--- marked holds the records of made, person_placeholder TRUE if a record's person_name is a placeholder and
--- company_placeholder TRUE if its company_name is.
-marked AS (
+-- marked holds the batch's records and the run's records made again, with their fields but not yet their copies:
+-- person_placeholder is TRUE if a record's person_name is a placeholder, and company_placeholder if its
+-- company_name is.
+WITH marked AS (
   SELECT *,
     person_name IN (SELECT value FROM placeholders WHERE field = 'person_name') AS person_placeholder,
     company_name IN (SELECT value FROM placeholders WHERE field = 'company_name') AS company_placeholder
-  FROM made
+  FROM (SELECT * FROM sided UNION ALL SELECT * FROM redone)
 ),
 -- Every placeholder is read as missing. A person_name placeholder also blanks full_name, given_name and any_name,
 -- since those fields come from the same columns. A company_name placeholder blanks any_name only where the record

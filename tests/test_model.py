@@ -43,7 +43,7 @@ def test_the_model_is_as_recorded(tmp_path, population, monkeypatch, sizes):
 
 
 def test_the_planned_keys_score_every_pair_at_the_floor_that_every_key_scores(tmp_path, population, monkeypatch):
-    # plan.py leaves a generator out only where a cheaper key surely lists its pairs (score.sql's key_atoms and
+    # plan.py leaves a generator out only where a cheaper key surely lists its pairs (score.sql's generators and
     # level_atoms): a wrong atom there loses pairs, which listing with every generator finds. A floor of 4 points leaves
     # some out on the tests' population.
     population.df.to_parquet(tmp_path / "in.parquet", index=False)
@@ -53,14 +53,12 @@ def test_the_planned_keys_score_every_pair_at_the_floor_that_every_key_scores(tm
     at_floor = "SELECT id_l, id_r, points FROM scored WHERE points >= 4 OR rule IS NOT NULL ORDER BY id_l, id_r"
     planned = DuckDB()
     nayose.build(planned, [tmp_path / "in.parquet"])
-    left_out, plan = json.loads(planned.value("SELECT plan FROM key_plan"))["left_out"], plan_module.plan
+    left_out = json.loads(planned.value("SELECT plan FROM key_plan"))["left_out"]
     monkeypatch.setattr(plan_module, "plan", lambda given: json.dumps(dict(kept=json.loads(given)["generators"])))
     every = DuckDB()
     nayose.build(every, [tmp_path / "in.parquet"])
-    assert left_out and len(json.loads(every.value("SELECT plan FROM key_plan"))["kept"]) == len(c["score"]["generators"])
+    assert left_out and every.value("SELECT COUNT(*) FROM generators") == len(json.loads(every.value("SELECT plan FROM key_plan"))["kept"])
     assert planned.rows(at_floor) == every.rows(at_floor)
-    with pytest.raises(ValueError, match="key_atoms says nothing of x"):  # a generator no atom describes would list nothing
-        plan(json.dumps(dict(model=[], prior_bits=0, floor=0, generators=[dict(g=0, name="x", cost=0)], keys=[], levels=[])))
 
 
 def test_phone_s_another_number_is_counted_as_its_pairs_compare(tmp_path, population):
@@ -109,9 +107,8 @@ def test_a_key_on_a_field_whose_agreement_weighs_nothing_lists_nothing(cif_bits,
         dict(comparison="cif", gamma=g, label=f"c{g}", bits=b) for g, b in [(0, 0.0), (1, cif_bits), (2, cif_bits)]]
     said = json.loads(plan_module.plan(json.dumps(dict(
         model=model, prior_bits=-5.0, floor=-7.0,
-        generators=[dict(g=0, name="person_name", cost=100), dict(g=1, name="customer_id_deletions", cost=1)],
-        keys=[dict(name="person_name", alt=0, atoms=["name_fold"]),
-              dict(name="customer_id_deletions", alt=0, atoms=["cif_del1"])],
+        generators=[dict(g=0, name="person_name", shares=["name_fold"], cost=100),
+                    dict(g=1, name="customer_id_deletions", shares=["cif_del1"], cost=1)],
         levels=[dict(comparison="name", gamma=2, variant=0, sure=["name_fold"], likely=[]),
                 dict(comparison="cif", gamma=2, variant=0, sure=["cif", "cif_del1"], likely=[]),
                 dict(comparison="cif", gamma=1, variant=0, sure=["cif_del1"], likely=[])]))))

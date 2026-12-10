@@ -13,9 +13,9 @@ def plan(given: str) -> str:
 
     `given` is score.sql's key_plan: the model's levels (comparison, gamma, label, bits), prior_bits at the run's size,
     the floor (@keep_from), each generator (g, its position; used: false for a trial, which lists nothing) with its
-    cost (the pairs its blocks hold with the batch's records), each generator's alternatives (key_atoms: what two
-    records that share one of its keys share) and each level's atoms (level_atoms: what every pair at the level
-    shares, sure, and what most do, likely).
+    cost (the pairs its blocks hold with the batch's records) and what two records that share one of its keys share
+    (shares: one alternative or more, each its atoms joined by +), and each level's atoms (level_atoms: what every
+    pair at the level shares, sure, and what most do, likely).
     A pattern, one level of each comparison, reaches the floor if the prior and its levels' bits do. A level with
     variants (address's same address: the code's or the address's equality) gives a case for each. A comparison none
     of whose agreeing levels weighs more than 0 bits (m = u: the fit saw no match agree on it, so its agreements fall
@@ -26,9 +26,8 @@ def plan(given: str) -> str:
     if none does, its cheapest that likely does. Every other generator is left out: what it would list, a cheaper key
     lists, so a crowded field's generator (a birth date's at a billion records) lists nothing once the keys that pair
     it with another field cover its cases. A floor reached by fewer patterns, as in a bigger run, leaves out more.
-    A generator used that key_atoms says nothing of is refused: it would never list a pair. For each trial
-    (report.txt's TRIAL KEYS), the plan counts the patterns it would surely cover that no generator used surely
-    covers.
+    For each trial (report.txt's TRIAL KEYS), the plan counts the patterns it would surely cover that no generator
+    used surely covers.
     O(P·V·G·A) for P patterns (at most 10,240), V variants, G generators and A alternatives.
     """
     given_plan = json.loads(given)
@@ -43,11 +42,7 @@ def plan(given: str) -> str:
             atoms.setdefault((a["comparison"], a["gamma"]), []).append((frozenset(a["sure"]), frozenset(a["likely"])))
     cost = {x["name"]: x["cost"] for x in given_plan["generators"] if x.get("used", True)}
     trials = sorted(x["name"] for x in given_plan["generators"] if not x.get("used", True))
-    alternatives: dict = {}
-    for k in given_plan["keys"]:
-        alternatives.setdefault(k["name"], []).append(frozenset(k["atoms"]))
-    if set(cost) - set(alternatives):
-        raise ValueError(f"score.sql: key_atoms says nothing of {', '.join(sorted(set(cost) - set(alternatives)))}")
+    alternatives = {x["name"]: [frozenset(s.split("+")) for s in x["shares"]] for x in given_plan["generators"]}
     cheapest_first = sorted(cost, key=lambda n: (cost[n], n))
     cases = []  # (pattern, points, levels, generators used that surely cover it, those that only likely do, the trials
     #             that surely do)
@@ -63,7 +58,7 @@ def plan(given: str) -> str:
             surely = [n for n in cheapest_first if any(alt <= sure for alt in alternatives[n])]
             maybe = [n for n in cheapest_first if n not in surely and any(alt <= likely for alt in alternatives[n])]
             shown = [f"{c} {labels[c, g]}" for c, g in at if g >= 0]
-            trial = [n for n in trials if any(alt <= sure for alt in alternatives.get(n, []))]
+            trial = [n for n in trials if any(alt <= sure for alt in alternatives[n])]
             cases.append((pattern, round(points, 2), shown, surely, maybe, trial))
     chosen = {(i, (s or m)[0]) for i, _, _, s, m, _ in cases if s or m}  # a pattern's variants may keep one key twice
     kept = {n for _, n in chosen}

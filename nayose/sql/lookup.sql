@@ -88,4 +88,4 @@ WHERE used
 UNION ALL
 SELECT 100 + ru.i, CONCAT('rule ', ru.rule), 0, FALSE, rb.n, NULL
 FROM rules AS ru JOIN rule_blocks AS rb ON rb.i = ru.i
-WHERE ru.used AND rb.id IN (SELECT id FROM batch_records) AND rb.n >= @oversized;
+WHERE rb.id IN (SELECT id FROM batch_records) AND rb.n >= @oversized;
