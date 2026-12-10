@@ -78,7 +78,7 @@ flowchart TB
   reporting["report.txt: nayose/reporting.py<br/>report.sql run, then its tables on a page:<br/>no record's value in it"]
   engines["Engines: nayose/engines.py<br/>DuckDB: the SQL translated, the function twins<br/>BigQuery: the SQL as written, a session a job"]
   procedures["Deploy: nayose/procedures.py<br/>stubs(), functions(), procedures(): the SQL as BigQuery's procedures,<br/>each condition decided or asked once"]
-  udfs["Python UDFs: nayose/em.py, nayose/entities.py<br/>fit_model: EM · entities_of: connected components<br/>standard library only, BigQuery's python-3.11"]
+  udfs["Python UDFs: nayose/em.py, nayose/plan.py, nayose/entities.py<br/>fit_model: EM · plan_keys: the key plan · entities_of: connected components<br/>standard library only, BigQuery's python-3.11"]
   sql[("The method: nayose/sql/*.sql, mapping.sql<br/>functions, records, fit, score, decide, match, lookup, report")]
   values[("The values: nayose/config.toml<br/>a section a stage")]
   js[("The comparisons in JavaScript: nayose/strings.js")]
@@ -112,7 +112,7 @@ files (nayose/procedures.py), embedding the Python UDFs and the JavaScript compa
 | `nayose/engines.py` | `DuckDB` and `BigQuery`, which answer the same verbs (`run`, `rows`, `value`, `frame`, `put`, `read_parquet`); the translation (`duckdb_sql`, `AVOID`) |
 | `nayose/procedures.py` | the deploy's statements: `stubs` (a procedure a job that refuses until the deploy ends), `functions` (the comparisons, the hash, the Python UDFs) and `procedures` (each job's stages as one procedure: `in_dataset`, `folded`, `queried_once`) |
 | `nayose/sql/*.sql` | the method. Each header says what the stage does, its cost, and the tables it reads and writes |
-| `nayose/em.py`, `nayose/entities.py` | `fit_model` and `entities_of`: pure functions, JSON in and JSON out |
+| `nayose/em.py`, `nayose/plan.py`, `nayose/entities.py` | `fit_model`, `plan_keys` and `entities_of`: pure functions, JSON in and JSON out |
 | `nayose/strings.js` | the character-level comparisons as BigQuery runs them |
 | `nayose/config.toml`, `nayose/mapping.sql` | the values, and the input's columns ([4](#4--values-and-columns)) |
 | `deploy/` | `deploy.py`, `run.py`, `smoke.py`, the Jenkinsfile and the Terraform ([10](#10--on-bigquery)) |
@@ -209,7 +209,7 @@ all of the run's.
    same name weighs by how many of the run's records hold it (`name_counts`): a name n records hold shares by chance
    (n − 1)/(named − 1) of the time, so the rarer, the more bits; weighed over the records, these u average to the
    level's. The bound, the gate and the key plan take a name two records hold, the most the level gives.
-4. The key plan (`key_plan`, `em.plan`, a Python UDF as `fit_model` is). Each pattern of levels, one of each
+4. The key plan (`key_plan`, `nayose/plan.py`, a Python UDF as `fit_model` is). Each pattern of levels, one of each
    comparison, whose points reach `keep_from` at the run's size says what its pairs share for sure: `level_atoms`
    says what each level guarantees (an equal name is equal folded and read, one digit off is one deletion apart), and
    `key_atoms` what a generator's key needs. Each pattern keeps its cheapest generator whose key its pairs surely
@@ -388,6 +388,7 @@ sqlglot's transform goes into no node it replaced.
 | `nfkc` | `NORMALIZE(x, NFKC)` | Arrow's `utf8_normalize` |
 | `one_byte_hash` | SQL UDF over code points | numpy |
 | `fit_model` | Python UDF, `em.py` | `em.fit` |
+| `plan_keys` | Python UDF, `plan.py` | `plan.plan` |
 | `entities_of` | Python UDF, `entities.py` | `entities.of` |
 
 `tests/test_functions.py` runs the JavaScript in V8 against the DuckDB twins, score for score.

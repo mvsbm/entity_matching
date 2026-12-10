@@ -39,7 +39,7 @@ from rapidfuzz.distance import DamerauLevenshtein, Hamming, JaroWinkler, Levensh
 from sqlglot import exp
 
 import nayose
-from nayose import TEMP_FUNCTION, em, entities
+from nayose import TEMP_FUNCTION, em, entities, plan
 
 STRINGS = Path(__file__).parent / "strings.js"  # the comparison functions in JavaScript, as BigQuery runs them
 
@@ -302,7 +302,7 @@ class DuckDB:
         self.con.create_function("fit_model", em.fit, ["VARCHAR", "VARCHAR", "VARCHAR"], "VARCHAR",
                                  null_handling=SPECIAL)
         self.con.create_function("entities_of", entities.of, ["VARCHAR"], "VARCHAR")
-        self.con.create_function("plan_keys", em.plan, ["VARCHAR"], "VARCHAR")
+        self.con.create_function("plan_keys", plan.plan, ["VARCHAR"], "VARCHAR")
 
     def run(self, sql: str, values: dict | None = None) -> None:
         """Run a statement, translated (duckdb_sql), with `values` as its @parameters."""

@@ -92,7 +92,7 @@ characters confused, and how often people found each band of points a match ([pe
 | `nayose/__main__.py`, `__init__.py`, `reporting.py` | the jobs and the run's folder; each stage run with its values; report.txt |
 | `nayose/engines.py` | DuckDB and BigQuery: the translation, the function twins |
 | `nayose/procedures.py` | the deploy's statements: the functions, and one procedure a job |
-| `nayose/em.py`, `entities.py`, `strings.js` | EM and connected components (Python UDFs); the comparisons in JavaScript |
+| `nayose/em.py`, `plan.py`, `entities.py`, `strings.js` | EM, the key plan and connected components (Python UDFs); the comparisons in JavaScript |
 | `config/` | `generator.toml` (the synthetic data) |
 | `deploy/` | the deploy to BigQuery, the Jenkinsfile, the Terraform |
 | `scripts/`, `design/` | design time: generate, benchmark, estimate_cost, console_files; the generator and the metrics |

@@ -23,7 +23,7 @@ import pandas as pd
 from rapidfuzz.distance import OSA, Editop, Levenshtein
 
 import nayose
-from nayose import BLANK, COMPARISONS, FIELDS, HERE, Engine, em
+from nayose import BLANK, COMPARISONS, FIELDS, HERE, Engine, plan
 from nayose.engines import DuckDB, quoted, sql_text
 
 
@@ -256,7 +256,7 @@ def report_generators(generators: pd.DataFrame) -> list[str]:
 
 
 def report_coverage(engine: Engine, c: dict) -> list[str]:
-    """Return the COVERAGE section, from score.sql's key_plan (em.plan): the patterns of levels whose points reach
+    """Return the COVERAGE section, from score.sql's key_plan (plan.py): the patterns of levels whose points reach
     keep_from at the run's size, the generators that listed them (each pattern by its cheapest key that surely lists
     its pairs), those left out, and the patterns that no key lists for sure (likely) or at all (holes)."""
     plan = json.loads(engine.value("SELECT plan FROM key_plan"))
@@ -544,7 +544,7 @@ def report_trials(engine: DuckDB, c: dict, sample: int, points: float) -> list[s
     `sample` records by hash are each paired with every record sharing one of a trial's keys in a block of fewer than
     [score] oversized records (a bigger one the gate would sample), and the pairs scored as the run scores them. For
     each trial: its pairs a record, those at keep_from or more and the matches among them (`points` or more, a name
-    compared), and how many of each the run didn't keep (new); and, from em.plan, the patterns of levels at keep_from
+    compared), and how many of each the run didn't keep (new); and, from plan.py, the patterns of levels at keep_from
     that it would surely list and no generator used surely lists.
     O(K + S·B) for K trial keys and B records a block."""
     keys = " UNION ALL ".join(f"SELECT '{name}' AS trial, key, id FROM ({sql})" for name, (sql, _) in TRIALS.items())
@@ -604,7 +604,7 @@ def report_trials(engine: DuckDB, c: dict, sample: int, points: float) -> list[s
 
 def trial_gains(engine: DuckDB, keep_from: float) -> dict[str, int]:
     """Return, for each of TRIALS, the patterns of levels at `keep_from` it would surely list and no generator used
-    surely lists (em.plan, given the run's model, prior, generators and score.sql's atoms)."""
+    surely lists (plan.py, given the run's model, prior, generators and score.sql's atoms)."""
     rows = engine.con.execute
     given = dict(
         model=[dict(comparison=c, gamma=g, label=lb, bits=b)
@@ -617,7 +617,7 @@ def trial_gains(engine: DuckDB, keep_from: float) -> dict[str, int]:
               *(dict(name=n, atoms=a) for n, (_, a) in TRIALS.items())],
         levels=[dict(comparison=c, gamma=g, sure=s, likely=lk)
                 for c, g, s, lk in rows("SELECT comparison, gamma, sure, likely FROM level_atoms").fetchall()])
-    return json.loads(em.plan(json.dumps(given)))["trials"]
+    return json.loads(plan.plan(json.dumps(given)))["trials"]
 
 
 def report_missed(engine: DuckDB, sample: int, points: float) -> list[str]:
