@@ -18,7 +18,8 @@
 -- Writes:
 --   set_aside, the batch's rows that are set aside, each with its reason;
 --   placeholders, the run's placeholders and the new ones this batch brings;
---   records, one row per record with its fields, its copies, its customer and its batch.
+--   records, one row per record with its fields, its copies, its customer and its batch;
+--   written, a temporary table of the rows this job adds to records, which score.sql makes their keys from.
 
 
 -- 0. The run's records and placeholders start empty. This batch's number is one more than the last batch's, or 0 for
@@ -244,8 +245,8 @@ WHERE k.field IS NULL;
 --    first3 and last3 keep a value's first or last three characters, and initial keeps its first character.
 --    long_vowel writes a long vowel one way, so サトウ, サトオ and サトー read alike (kana_fold has made ー into ウ).
 
--- redone holds the run's records that hold a placeholder this batch found: their fields, without their copies. The
--- INSERT below makes their copies again, with the batch's.
+-- redone holds the run's records that hold a placeholder this batch found: their fields, without their copies.
+-- written, below, makes their copies again, with the batch's.
 -- when: EXISTS (SELECT 1 FROM new_placeholders)
 CREATE OR REPLACE TEMP TABLE redone AS
 SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, other_phone,
@@ -269,11 +270,9 @@ SELECT id, given_name, any_name, address, address_code, postal_code, prefecture,
        company_name, customer, batch
 FROM records WHERE FALSE;
 
--- The records made again leave the table here, and the INSERT below writes them anew.
--- when: EXISTS (SELECT 1 FROM redone)
-DELETE FROM records WHERE id IN (SELECT id FROM redone);
-
-INSERT INTO records
+-- written holds the rows this job writes to records. score.sql reads them here, and not from records, where BigQuery
+-- would bill every record of the run.
+CREATE OR REPLACE TEMP TABLE written AS
 -- made holds the batch's records and the run's records made again, with their fields but not yet their copies.
 WITH made AS (
   SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, other_phone,
@@ -369,3 +368,9 @@ SELECT
   IF(person_name__kana_fold_one_byte IS NULL, NULL, letters.hi) AS person_name__kana_fold_letters_hi,
   customer, batch
 FROM lettered;
+
+-- The records made again leave the table here, and come back with the batch's.
+-- when: EXISTS (SELECT 1 FROM redone)
+DELETE FROM records WHERE id IN (SELECT id FROM redone);
+
+INSERT INTO records SELECT * FROM written;

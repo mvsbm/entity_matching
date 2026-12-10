@@ -313,13 +313,19 @@ flowchart LR
   decisions -->|decide| gold
   every_key -->|score| cands
   every_key -->|score| planned_keys
+  every_key -->|score| scored
   fit -->|score| cands
   fit -->|score| every_key
   fit -->|fit| model
   fit -->|score| planned_keys
   fit -->|score| scored
+  input -->|score| cands
+  input -->|score| every_key
   input -->|records| placeholders
+  input -->|score| planned_keys
   input -->|records| records
+  input -->|score| rule_keys
+  input -->|score| scored
   input -->|records| set_aside
   model -->|score| cands
   model -->|score| every_key
@@ -337,6 +343,7 @@ flowchart LR
   placeholders -->|score| scored
   planned_keys -->|score| cands
   planned_keys -->|score| every_key
+  planned_keys -->|score| scored
   records -->|score| cands
   records -->|score| every_key
   records -->|fit| fit
@@ -348,6 +355,7 @@ flowchart LR
   records -->|score| rule_keys
   records -->|score| scored
   records -->|records| set_aside
+  rule_keys -->|score| cands
   rule_keys -->|score| scored
 ```
 

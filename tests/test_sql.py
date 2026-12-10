@@ -331,6 +331,13 @@ def test_no_name_is_a_reserved_keyword_unless_backquoted(path):
     assert not {n for sql in nayose.statements(path.read_text(encoding="utf-8")) for n in reserved(sql)}
 
 
+def test_score_reads_the_run_s_records_as_few_times_as_it_can():  # BigQuery bills each read of them whole
+    sqls = [nayose.NOT_CODE.sub(" ", sql) for sql in nayose.statements(nayose.stage_text(nayose.SQL / "score.sql"))]
+    read = lambda table: [nayose.table_made(sql) for sql in sqls if re.search(rf"\b(FROM|JOIN) {table}\b", sql)]
+    assert read("compared") == ["involved"]
+    assert not {"made_keys", "made_rule_keys", "changed"} & set(read("records"))
+
+
 def test_docs_dataflow_md_is_each_job_s_data_flow_as_its_sql_has_it():  # redrawn at each change to the flow
     import importlib.util
     root = nayose.HERE.parent
