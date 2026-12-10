@@ -9,7 +9,7 @@
 -- records shaped as yours), plus statement 2's read of the columns it names of the whole external tables.
 
 -- 1. Every column this file reads is in the table it reads it from. Else it stops here, naming each column missing
---    and the tables that hold it.
+--    and the ext_tbl_ tables that hold it.
 WITH wanted AS (
   SELECT t AS table_name, c AS column_name
   FROM UNNEST([
@@ -27,6 +27,7 @@ WITH wanted AS (
 found AS (
   SELECT LOWER(table_name) AS table_name, UPPER(column_name) AS column_name
   FROM `YOUR_PROJECT.cif_dm_masked_data`.INFORMATION_SCHEMA.COLUMNS
+  WHERE STARTS_WITH(LOWER(table_name), 'ext_tbl_')  -- not nayose's own tables, which hold some of these names too
 ),
 holders AS (
   SELECT column_name, STRING_AGG(table_name, ', ' ORDER BY table_name) AS tables FROM found GROUP BY column_name
