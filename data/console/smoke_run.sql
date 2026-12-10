@@ -14,7 +14,7 @@ WITH wanted AS (
     STRUCT('ext_tbl_contact' AS t, ['CONT_ID'] AS cs),
     STRUCT('ext_tbl_contactstd', ['CONT_ID', 'FULL_NAME_KANA', 'O_PERSON_NAME_KANA', 'LAST_NAME_KANA',
                                   'GIVEN_NAME_KANA', 'NYS_CNV_P_NAME_KANA', 'NYS_CNV_O_NAME_KANA', 'ORG_NAME_KANA',
-                                  'BIRTH_DT']),
+                                  'BIRTH_DT', 'PERSON_ORG_CODE']),
     STRUCT('ext_tbl_address', ['CONT_ID', 'ADDRESS_ID', 'STD_ADDRESS', 'ORIGINAL_ADDRESS', 'SOURCE_ADDR_CD', 'POST_CD',
                                'POST_CD_KANA', 'ADDRESS_ONE', 'ADDR_CD', 'ADDRESS_TWO']),
     STRUCT('ext_tbl_contactmethod', ['CONT_ID', 'CONTACT_METHOD_ID']),
@@ -40,10 +40,9 @@ SELECT IF(COUNT(*) = 0, 'every column is where this file reads it',
           ERROR(CONCAT('not found: ', STRING_AGG(what, '; ')))) AS columns
 FROM missing;
 
--- 2. input_records, the table nayose reads: one row a CONT_ID, the first 100,000. CONTACTSTD's names and birth date
---    as they are (it holds one row a CONT_ID), the other tables' as lists (column_TABLE), each in order of its rows'
---    IDs, as the PC's file holds them. To take
---    more records, raise the LIMIT.
+-- 2. input_records, the table nayose reads: one row a CONT_ID, the first 100,000. CONTACTSTD's names, birth date
+--    and PERSON_ORG_CODE as they are (it holds one row a CONT_ID), the other tables' as lists (column_TABLE), each in
+--    order of its rows' IDs, as the PC's file holds them. To take more records, raise the LIMIT.
 CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data.input_records` AS
 WITH ids AS (
   SELECT DISTINCT CONT_ID FROM `YOUR_PROJECT.cif_dm_masked_data.ext_tbl_contact` ORDER BY CONT_ID LIMIT 100000
@@ -82,12 +81,13 @@ SELECT
   CAST(s.NYS_CNV_O_NAME_KANA AS STRING) AS NYS_CNV_O_NAME_KANA,
   CAST(s.ORG_NAME_KANA AS STRING) AS ORG_NAME_KANA,
   SUBSTR(CAST(s.BIRTH_DT AS STRING), 1, 10) AS BIRTH_DT,  -- a date, without a time of day
+  CAST(s.PERSON_ORG_CODE AS STRING) AS PERSON_ORG_CODE,  -- 1 a person's record, 2 an organization's
   a.* EXCEPT (CONT_ID), p.PHONE_NUM_PHONE, i.CIF_ID_IDENTIFIER,
   -- the generated test data's columns, which the mapping reads too: empty here
   CAST(NULL AS STRING) AS STD_ADDRESS, CAST(NULL AS STRING) AS ORIGINAL_ADDRESS, CAST(NULL AS STRING) AS SOURCE_ADDR_CD,
   CAST(NULL AS STRING) AS POST_CD, CAST(NULL AS STRING) AS POST_CD_KANA, CAST(NULL AS STRING) AS ADDRESS_ONE,
   CAST(NULL AS STRING) AS ADDR_CD, CAST(NULL AS STRING) AS ADDRESS_TWO, CAST(NULL AS STRING) AS PHONE_NUM_4,
-  CAST(NULL AS STRING) AS CIF_ID, CAST(NULL AS STRING) AS BIRTH_DATE, CAST(NULL AS STRING) AS PERSON_ORG_CODE
+  CAST(NULL AS STRING) AS CIF_ID, CAST(NULL AS STRING) AS BIRTH_DATE
 FROM `YOUR_PROJECT.cif_dm_masked_data.ext_tbl_contact` AS c JOIN ids USING (CONT_ID)
 LEFT JOIN `YOUR_PROJECT.cif_dm_masked_data.ext_tbl_contactstd` AS s USING (CONT_ID)
 LEFT JOIN addresses AS a USING (CONT_ID)

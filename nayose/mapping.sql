@@ -77,19 +77,33 @@ source AS (
     read_value(PHONE_NUM_4, TRUE, @nulls)          AS PHONE_NUM_4,
     read_value(CIF_ID, TRUE, @nulls)               AS CIF_ID,
     read_value(BIRTH_DATE, TRUE, @nulls)           AS BIRTH_DATE,
-    read_value(PERSON_ORG_CODE, TRUE, @nulls)      AS PERSON_ORG_CODE
+    TRIM(nfkc(read_value(PERSON_ORG_CODE, TRUE, @nulls))) AS PERSON_ORG_CODE  -- ２ and 2 alike
   FROM firsts
 )
+-- PERSON_ORG_CODE says whose record it is (the user, 2026-12-10): 1 a person's, 2 an organization's.
+-- - A person's record holds no company name. A name in its organization columns (NYS_CNV_O_NAME_KANA, ORG_NAME_KANA)
+--   is the person's own, written another way, or someone else's, as a policyholder's or an employer's: it is read as
+--   the person's name only where no person column holds one.
+-- - An organization's record holds no person name: its name, whichever column holds it, is the company's.
+-- - A record with neither code is read by its columns alone: a name only NYS_CNV_P_NAME_KANA holds is the person's or
+--   the company's, and records.sql keeps it in the company field if it holds a written legal form. Where a person's
+--   columns are filled, it is their name again, written its own way, and is not read as a company's.
 SELECT
   id,
-  FULL_NAME_KANA AS full_name,
-  COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA, NYS_CNV_P_NAME_KANA) AS person_name,
-  GIVEN_NAME_KANA AS given_name,
-  -- a name only NYS_CNV_P_NAME_KANA holds is the person's or the company's: records.sql keeps it in the company field
-  -- if it holds a written legal form. Where a person's columns are filled, it is their name again, written its own
-  -- way, and is not read as a company's.
-  COALESCE(IF(COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA) IS NULL,
-              NYS_CNV_P_NAME_KANA, NULL), NYS_CNV_O_NAME_KANA, ORG_NAME_KANA) AS company_name,
+  IF(PERSON_ORG_CODE = '2', NULL, FULL_NAME_KANA) AS full_name,
+  CASE PERSON_ORG_CODE
+    WHEN '2' THEN NULL
+    WHEN '1' THEN COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA, NYS_CNV_P_NAME_KANA,
+                           NYS_CNV_O_NAME_KANA, ORG_NAME_KANA)
+    ELSE COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA, NYS_CNV_P_NAME_KANA)
+  END AS person_name,
+  IF(PERSON_ORG_CODE = '2', NULL, GIVEN_NAME_KANA) AS given_name,
+  CASE PERSON_ORG_CODE
+    WHEN '1' THEN NULL
+    WHEN '2' THEN COALESCE(NYS_CNV_O_NAME_KANA, ORG_NAME_KANA, FULL_NAME_KANA, NYS_CNV_P_NAME_KANA, O_PERSON_NAME_KANA)
+    ELSE COALESCE(IF(COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA) IS NULL,
+                     NYS_CNV_P_NAME_KANA, NULL), NYS_CNV_O_NAME_KANA, ORG_NAME_KANA)
+  END AS company_name,
   COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA, NYS_CNV_P_NAME_KANA,
            NYS_CNV_O_NAME_KANA, ORG_NAME_KANA) AS any_name,
   COALESCE(STD_ADDRESS_ADDRESS, ORIGINAL_ADDRESS_ADDRESS, STD_ADDRESS, ORIGINAL_ADDRESS) AS address,

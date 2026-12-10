@@ -37,7 +37,7 @@ Records as Parquet. Locally, a file, a folder of them or a quoted glob, joined b
 | `customer_id` | CIF_ID_IDENTIFIER, else CIF_ID | the cif comparison, rules, generators |
 | `birth_date` | BIRTH_DT, else BIRTH_DATE | the birth comparison, generators, the household label, the prior |
 
-**One name, one field.** PERSON_ORG_CODE (person or company) is in the file but nayose reads nothing of it: every record is matched alike. A name held by a person field and by `company_name` (as when one column is mapped to both) is kept once: in `company_name` if it holds a written legal form, else in the person fields.
+**One name, one field.** PERSON_ORG_CODE says whose record it is: 1 a person's, 2 an organization's (`nayose/mapping.sql`). A person's record holds no company name: a name in its organization columns (`NYS_CNV_O_NAME_KANA`, `ORG_NAME_KANA`) is the person's own, or someone else's, as a policyholder's, so it is read as the person's name only where no person column holds one. An organization's record holds no person name: its name is the company's, whichever column holds it. Before, a person's name written another way in an organization column (ヤマダ・タロウ beside ヤマダ タロウ) counted twice, once as a company. A record with neither code is read by its columns alone, and a name held by a person field and by `company_name` (as when one column is mapped to both) is kept once: in `company_name` if it holds a written legal form, else in the person fields. Every record is then matched alike.
 
 ## How a value is read
 

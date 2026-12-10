@@ -62,8 +62,8 @@ def test_what_the_reader_fixes_sets_aside_and_reads_as_missing_is_as_recorded(tm
     rows += [
         row(300, FULL_NAME_KANA="　 ", O_PERSON_NAME_KANA="すずき はなこ", PHONE_NUM_4="０３-１２３４", POST_CD="100-0005"),  # blank: the next source wins; hiragana, full width
         row(301, LAST_NAME_KANA="ﾀﾅｶ", GIVEN_NAME_KANA="ｲﾁﾛｳ", ORIGINAL_ADDRESS="東京都港区六本木6丁目10番1号"),  # half-width parts, joined
-        row(302, FULL_NAME_KANA="株式会社ヤマダショウジ", NYS_CNV_O_NAME_KANA="株式会社ヤマダショウジ", PERSON_ORG_CODE="1"),  # one name twice, a legal form in it
-        row(303, FULL_NAME_KANA="ヤマダタロウ", NYS_CNV_O_NAME_KANA="ヤマダタロウ", PERSON_ORG_CODE="２ "),  # one name twice, none: the flag unread
+        row(302, FULL_NAME_KANA="株式会社ヤマダショウジ", NYS_CNV_O_NAME_KANA="株式会社ヤマダショウジ", PERSON_ORG_CODE="2"),  # an organization's: its name the company's
+        row(303, FULL_NAME_KANA="ヤマダタロウ", NYS_CNV_O_NAME_KANA="ヤマダタロウ", PERSON_ORG_CODE="１ "),  # a person's, the code full width
         row(304, NYS_CNV_O_NAME_KANA="カ)サトウショウテン"),  # a bank abbreviation first
         row(305, FULL_NAME_KANA="イトウジロウ", BIRTH_DATE="19900101"),
         row(305, FULL_NAME_KANA="イトウジロウ", BIRTH_DATE="19900102"),  # one ID, two contents: both set aside
@@ -271,3 +271,23 @@ def test_an_organization_s_name_in_the_person_columns_too_counts_once_as_person_
     sides = {i: tuple(None if pd.isna(v) else v for v in new.loc[i, ["person_name", "company_name"]]) for i in new.index}
     assert sides == {"00001": ("ヤマダショウジ", None), "00002": ("ヤマダショウジトウキョウシテン", None),
                      "00003": ("スズキイチロウ", "スズキショウテン")}
+
+
+def test_a_person_s_record_holds_no_company_name_and_an_organization_s_no_person_name(tmp_path):
+    row = lambda i, **k: {c: None for c in COLUMNS} | {"CONT_ID": f"{i:05d}"} | k
+    rows = [row(1, PERSON_ORG_CODE="1", FULL_NAME_KANA="ヤマダ タロウ", NYS_CNV_O_NAME_KANA="ヤマダ・タロウ"),  # theirs
+            row(2, PERSON_ORG_CODE="1", FULL_NAME_KANA="ヤマダ タロウ", ORG_NAME_KANA="ヤマダ ハナコ"),  # someone else's
+            row(3, PERSON_ORG_CODE="1", NYS_CNV_O_NAME_KANA="ヤマダ タロウ"),  # their name in no person column
+            row(4, PERSON_ORG_CODE="2", FULL_NAME_KANA="ｶﾌﾞｼｷｶﾞｲｼｬﾔﾏﾀﾞｼｮｳｼﾞ", GIVEN_NAME_KANA="ﾀﾛｳ"),
+            row(5, PERSON_ORG_CODE="2", FULL_NAME_KANA="ｶﾌﾞｼｷｶﾞｲｼｬﾔﾏﾀﾞｼｮｳｼﾞ", NYS_CNV_O_NAME_KANA="ﾔﾏﾀﾞｼｮｳｼﾞ"),
+            row(6, FULL_NAME_KANA="ヤマダ タロウ", NYS_CNV_O_NAME_KANA="ヤマダ・タロウ")]  # no code: read by its columns
+    pd.DataFrame(rows, columns=COLUMNS).astype("string").to_parquet(tmp_path / "in.parquet", index=False)
+    new = nayose_records(tmp_path / "in.parquet")[0].set_index("id")
+    fields = ["full_name", "person_name", "given_name", "company_name"]
+    got = {i: tuple(None if pd.isna(v) else v for v in new.loc[i, fields]) for i in new.index}
+    assert got == {"00001": ("ヤマダタロウ", "ヤマダタロウ", None, None),
+                   "00002": ("ヤマダタロウ", "ヤマダタロウ", None, None),
+                   "00003": (None, "ヤマダタロウ", None, None),
+                   "00004": (None, None, None, "カブシキガイシャヤマダショウジ"),
+                   "00005": (None, None, None, "ヤマダショウジ"),
+                   "00006": ("ヤマダタロウ", "ヤマダタロウ", None, "ヤマダ・タロウ")}
