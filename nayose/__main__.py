@@ -40,6 +40,7 @@ import duckdb
 import pyarrow.parquet as pq
 
 import nayose
+import nayose.lookup
 from nayose import InputError, reporting
 from nayose.engines import DuckDB, bigquery_literal, sql_text
 from nayose.procedures import CONSOLE_DATASET, GIVEN_MODEL
@@ -400,14 +401,14 @@ def lookup(a: argparse.Namespace) -> dict:
         raise InputError("give one of: a record's COLUMN=VALUE words, --record ID, --file FILE",
                          fix="for example: python -m nayose lookup --out runs/main --record 1234")
     with reading(a.out, copy=False) as engine:
+        find = functools.partial(nayose.lookup.lookup, engine, at_least=a.at_least, most=a.most)
         if not a.file:
-            return nayose.lookup(engine, record=a.record, values=values or None, at_least=a.at_least, most=a.most)
+            return find(record=a.record, values=values or None)
         inputs = nayose.config()["input"]
         id_column, columns, out = inputs["id"], set(inputs["columns"]), []
         for rec in pq.read_table(files(a.file)[0]).to_pylist():
             asked = {k: str(v) for k, v in rec.items() if k in columns and k != id_column and v is not None}
-            entities = (nayose.lookup(engine, values=asked, at_least=a.at_least, most=a.most)["entities"]
-                        if asked else [])
+            entities = find(values=asked)["entities"] if asked else []
             rows = [dict(asked=rec.get(id_column), entity=e["entity"], record=e["record"], points=e["points"],
                          rule=e["rule"], generators=e["generators"]) for e in entities]
             out += rows or [dict(asked=rec.get(id_column), entity=None, record=None, points=None, rule=None,

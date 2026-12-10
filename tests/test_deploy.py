@@ -20,7 +20,7 @@ from test_sql import reserved
 
 DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
 CODE = nayose.NOT_CODE  # comments and strings: what isn't code
-FILE_BUDGET = 86  # the most tracked files the repository holds: CONTRIBUTING.md, rule 10
+FILE_BUDGET = 87  # the most tracked files the repository holds: CONTRIBUTING.md, rule 10
 
 
 def test_the_repository_holds_no_more_files_than_its_budget():
@@ -539,7 +539,7 @@ def test_a_job_on_bigquery_is_all_or_nothing_and_says_how_each_way_it_ends(monke
         nothing = Tables(before, made)
         code, said = ends(nothing, ["p.run", "match", threshold])
         assert code == 2 and not nothing.sent and ("keep_from" in said["fix"]) == (threshold == "-8"), threshold
-    monkeypatch.setattr(run.nayose, "lookup", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(run.nayose.lookup, "lookup", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
     code, said = ends(Tables(before, made), ["p.run", "lookup", "--record", "1"])  # a lookup that fails says so too
     assert (code, said["error"], said["fix"]) == (1, "boom", "look it up again")
 
@@ -575,7 +575,7 @@ def test_every_function_python_calls_on_bigquery_is_one_the_deploy_makes():  # e
 
 def test_a_lookup_on_bigquery_writes_its_answer_to_looked_up_and_prints_none_of_it(monkeypatch, capsys):
     run = script("run")
-    monkeypatch.setattr(run.nayose, "lookup", lambda engine, record=None, values=None: {"record": {"id": record}, "entities": [{"shown": "ヤマダ"}]})
+    monkeypatch.setattr(run.nayose.lookup, "lookup", lambda engine, record=None, values=None: {"record": {"id": record}, "entities": [{"shown": "ヤマダ"}]})
     client = Tables({"records": 1})
     assert run.main(["p.run", "lookup", "--record", "123"], client=client, bigquery=MODULE) == 0
     said = capsys.readouterr()

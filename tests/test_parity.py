@@ -15,6 +15,7 @@ import pytest
 
 import nayose
 from nayose.engines import DuckDB
+from nayose.lookup import lookup, temporary
 
 GOLDEN = Path(__file__).parent / "fixtures" / "parity.json"
 TABLES = {  # each table as compared: its rows in an order of their own
@@ -62,7 +63,7 @@ def got(tmp_path_factory, population) -> dict:
     nayose.match(engine, 2.0)  # lower: every pair at 6 is decided now, and a match lists no decided pair
     out["match_again"] = digest(engine.frame("SELECT * FROM matched"))
     for name, ask in (("kin", dict(values={"FULL_NAME_KANA": "ヤマダ ハナコ", "POST_CD": "1500001"})), ("crowd", dict(record="8000000000"))):
-        out[f"lookup.{name}"] = hashlib.sha256(json.dumps(nayose.lookup(engine, **ask), ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]  # an oversized block the gate lists
+        out[f"lookup.{name}"] = hashlib.sha256(json.dumps(lookup(engine, **ask), ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]  # an oversized block the gate lists
 
     first, rest = g.df.iloc[: len(g.df) // 2].copy(), g.df.iloc[len(g.df) // 2:].copy()
     first.loc[first.index[:2], "PHONE_NUM_4"] = "4321"
@@ -74,12 +75,12 @@ def got(tmp_path_factory, population) -> dict:
     nayose.update(engine, [tmp / "batch.parquet"])
     taken(engine, "update", out)
     for rid in list(g.df["CONT_ID"].sample(5, random_state=3)):
-        out[f"lookup.{rid}"] = hashlib.sha256(json.dumps(nayose.lookup(engine, record=rid), ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
+        out[f"lookup.{rid}"] = hashlib.sha256(json.dumps(lookup(engine, record=rid), ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
     for i, values in enumerate(({"FULL_NAME_KANA": first["FULL_NAME_KANA"].dropna().iloc[0], "PHONE_NUM_4": "1234"}, {"POST_CD": first["POST_CD"].dropna().iloc[0]})):
-        out[f"lookup.values{i}"] = hashlib.sha256(json.dumps(nayose.lookup(engine, values=values), ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
+        out[f"lookup.values{i}"] = hashlib.sha256(json.dumps(lookup(engine, values=values), ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
     name = first["FULL_NAME_KANA"].dropna().iloc[0]  # a list column's value, typed: a list of that one item
-    assert (nayose.lookup(engine, values={"FULL_NAME_KANA": name, "PHONE_NUM_PHONE": "1234"})
-            == nayose.lookup(engine, values={"FULL_NAME_KANA": name, "PHONE_NUM_4": "1234"}))
+    assert (lookup(engine, values={"FULL_NAME_KANA": name, "PHONE_NUM_PHONE": "1234"})
+            == lookup(engine, values={"FULL_NAME_KANA": name, "PHONE_NUM_4": "1234"}))
     g.df.head(3).assign(CONT_ID=[f"7{j:09d}" for j in range(3)]).to_parquet(tmp / "tiny0.parquet", index=False)  # two small updates
     one = g.df.head(1).assign(**{c: None for c in g.df.columns if c not in ("CONT_ID", "FULL_NAME_KANA")})
     one.assign(CONT_ID="6000000000", FULL_NAME_KANA="ヌヌヌ ヌヌ").to_parquet(tmp / "tiny1.parquet", index=False)  # a record filling only its name
@@ -109,7 +110,7 @@ def test_a_lookup_writes_none_of_the_run_s_tables_even_without_a_transaction(tmp
     run = lambda: {t: digest(engine.con.execute(f'SELECT * FROM "{t}" ORDER BY ALL').df()) for t in tables}
     before = run()
     asks = [dict(record=named["CONT_ID"].iloc[3]), dict(values={"FULL_NAME_KANA": named["FULL_NAME_KANA"].iloc[5], "PHONE_NUM_4": "1234"})]
-    rolled_back = [nayose.lookup(engine, **a) for a in asks]
+    rolled_back = [lookup(engine, **a) for a in asks]
 
     @contextlib.contextmanager
     def session():  # as BigQuery's scratch: nothing undone, only the temporary tables gone after
@@ -118,11 +119,11 @@ def test_a_lookup_writes_none_of_the_run_s_tables_even_without_a_transaction(tmp
             engine.con.execute(f'DROP TABLE temp."{t}"')
     engine.scratch, sent, run_sql = session, [], engine.run
     engine.run = lambda sql, values=None: (sent.append(sql), run_sql(sql, values))[1]
-    assert [nayose.lookup(engine, **a) for a in asks] == rolled_back and run() == before
+    assert [lookup(engine, **a) for a in asks] == rolled_back and run() == before
     assert not [s for s in sent if re.match(r"(?:\s*--[^\n]*\n)*\s*CREATE (OR REPLACE )?(VIEW|TABLE)", s)]  # every table made temporary: on BigQuery a view reads the run's
     for sql in ("INSERT INTO scored SELECT * FROM batch_scored", "INSERT records SELECT 1", "DELETE records WHERE TRUE", "TRUNCATE TABLE records",
                 "MERGE INTO records USING x ON TRUE WHEN MATCHED THEN DELETE", "ALTER TABLE records ADD COLUMN x INT64", "DROP TABLE records"):
         with pytest.raises(ValueError, match=r"would write the run's|can't tell what"):  # a write it can't make temporary: refused
-            nayose.for_lookup(sql, set())
+            temporary(sql, set())
     for sql in ("CREATE TABLE x AS SELECT 1", "CREATE OR REPLACE TABLE `x` CLUSTER BY k AS SELECT 1 AS k", "/* c */ CREATE  OR REPLACE VIEW x AS SELECT 1"):
-        assert nayose.for_lookup(sql, set()).removeprefix("/* c */ ").startswith("CREATE OR REPLACE TEMP TABLE x AS SELECT 1")
+        assert temporary(sql, set()).removeprefix("/* c */ ").startswith("CREATE OR REPLACE TEMP TABLE x AS SELECT 1")

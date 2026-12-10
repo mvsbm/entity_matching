@@ -52,7 +52,7 @@ Each run ends with one JSON line on stderr. Its outcomes, their exit codes and t
     a mistake in the command (a threshold that is no number,  2     the fix it names
       or under keep_from)
 
-A lookup (nayose.lookup) writes its answer, which holds records' values, to the run's table looked_up, and prints only
+A lookup (lookup.py) writes its answer, which holds records' values, to the run's table looked_up, and prints only
 that it did, as Jenkins keeps what a job prints. It refuses while a job is marked, as that job's tables are half made.
 """
 import json
@@ -66,6 +66,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's nayose
 
 import nayose
+import nayose.lookup
 from nayose.engines import BigQuery, bigquery_literal
 from nayose.procedures import JOBS as PROCEDURES, UNFINISHED
 from nayose.reporting import report_text
@@ -357,7 +358,7 @@ def lookup(engine: BigQuery, dataset: str, given: list[str]) -> int:
         if MARK in tables(engine, dataset):
             return say(75, error=f"a job is marked running in {dataset} ({MARK}): its tables are half made",
                        fix="look up once it ends")
-        answer = nayose.lookup(engine, record=record, values=values)
+        answer = nayose.lookup.lookup(engine, record=record, values=values)
         engine.run("CREATE TABLE IF NOT EXISTS looked_up (asked STRING, asked_at TIMESTAMP, answer STRING)")
         asked = json.dumps(dict(record=record, values=values), ensure_ascii=False)
         engine.run("INSERT INTO looked_up (asked, asked_at, answer) SELECT @asked, CURRENT_TIMESTAMP(), @answer",

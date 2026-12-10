@@ -110,7 +110,7 @@ FILES = {  # each SQL file: in short, and in the code
                    "The `report_*` temporary tables `nayose.reporting.report_text` prints: counts, each field's fill and look "
                    "(`[report.looks]`), score bands, each generator's candidates."),
     "lookup.sql": ("Finds which entities one record would match, changing nothing.",
-                   "After `records.sql` and `score.sql` ran on the asked record in temporary tables (`nayose.lookup`): "
+                   "After `records.sql` and `score.sql` ran on the asked record in temporary tables (`nayose/lookup.py`): "
                    "its entities at `@at_least` points or more, or joined by a rule, best first, and each generator's "
                    "look-up. On BigQuery, `run.py` stores the answer in `looked_up`."),
 }

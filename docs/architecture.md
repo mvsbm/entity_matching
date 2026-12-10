@@ -74,7 +74,7 @@ flowchart TB
   cli["The jobs, here: nayose/__main__.py<br/>python -m nayose build, update, match, decide, lookup:<br/>a run's folder, its lock, the JSON printed, the exit code"]
   deploy["The deploy: deploy/<br/>deploy.py: stubs, functions and procedures · run.py: a job called<br/>smoke.py: BigQuery against DuckDB · Jenkinsfile · terraform/"]
   tools["Design time: scripts/, design/<br/>synthetic data, the benchmark, the cost estimate,<br/>generator quality, the console test's files"]
-  stages["Stages and jobs: nayose/__init__.py<br/>records, fit, score, decide, match, lookup, build, update:<br/>each stage file run with its values"]
+  stages["Stages and jobs: nayose/__init__.py, nayose/lookup.py<br/>records, fit, score, decide, match, build, update, lookup:<br/>each stage file run with its values"]
   reporting["report.txt: nayose/reporting.py<br/>report.sql run, then its tables on a page:<br/>no record's value in it"]
   engines["Engines: nayose/engines.py<br/>DuckDB: the SQL translated, the function twins<br/>BigQuery: the SQL as written, a session a job"]
   procedures["Deploy: nayose/procedures.py<br/>stubs(), functions(), procedures(): the SQL as BigQuery's procedures,<br/>each condition decided or asked once"]
@@ -107,7 +107,7 @@ files (nayose/procedures.py), embedding the Python UDFs and the JavaScript compa
 | File | Holds |
 |---|---|
 | `nayose/__main__.py` | the jobs as a machine runs them here: the arguments, the run's folder, its lock, the JSON printed, the exit code |
-| `nayose/__init__.py` | one function per stage and job (`records`, `fit`, `score`, `decide`, `match`, `lookup`, `build`, `update`), `values_of` (what each stage reads from `config.toml`), `stage` (a file's statements in order) and `Engine` (the verbs an engine answers) |
+| `nayose/__init__.py` | one function per stage and job (`records`, `fit`, `score`, `decide`, `match`, `build`, `update`), `values_of` (what each stage reads from `config.toml`), `stage` (a file's statements in order) and `Engine` (the verbs an engine answers) |
 | `nayose/reporting.py` | `report` and `report_text`: report.txt from report.sql's tables, with no record's value in it (the package names both too); on DuckDB, a build's sections for the keys (`report_keys`) and people's decisions by points (`report_reviewed`) |
 | `nayose/engines.py` | `DuckDB` and `BigQuery`, which answer the same verbs (`run`, `rows`, `value`, `frame`, `put`, `read_parquet`); the translation (`duckdb_sql`, `AVOID`) |
 | `nayose/procedures.py` | the deploy's statements: `stubs` (a procedure a job that refuses until the deploy ends), `functions` (the comparisons, the hash, the Python UDFs) and `procedures` (each job's stages as one procedure: `in_dataset`, `folded`, `queried_once`) |
@@ -308,7 +308,7 @@ record that no decision joins is an entity of its own.
 
 ## 7 · Lookups
 
-A lookup (`nayose.lookup`, `lookup.sql`) answers which entities a record would join, as an update of that record
+A lookup (`nayose/lookup.py`, `lookup.sql`) answers which entities a record would join, as an update of that record
 alone would score it. It reads what it touches, in three steps:
 
 1. **Its keys,** made from it alone. A stored record (`--record`) gets a new batch number. Typed values or a file's
@@ -456,7 +456,7 @@ In prod, the run is one dataset in each project, Terraform's `dataset` (`nayose`
   a sandbox dataset whose tables expire in a day, the two accounts with the least each needs, Workload Identity
   Federation for Jenkins, and the budget. The DevOps team applies it ([operations](operations.md)).
 
-A lookup has no procedure: `nayose.lookup` sends its statements, each step in a session of its own, writing only
+A lookup has no procedure: `nayose/lookup.py` sends its statements, each step in a session of its own, writing only
 temporary tables ([7](#7--lookups)). `deploy/run.py`'s `lookup` writes the answer to the run's table `looked_up`.
 
 The results are proven on DuckDB: `tests/test_parity.py` holds every job's tables to their recorded digests. The

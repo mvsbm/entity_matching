@@ -19,7 +19,7 @@
 -- and the deployed procedure wraps the statement in IF … END IF.
 --
 -- Reads: records, this_batch and redone (records.sql), compared (fit.sql), model (each level's bits) and fit (the
--- prior's bits at the file's size); block_size, a lookup's blocks read in part (nayose.lookup).
+-- prior's bits at the file's size); block_size, a lookup's blocks read in part (nayose/lookup.py).
 -- Values:
 --   @generators, @rules   the names of the generators and the rules this run uses (config.toml [score])
 --   @keep_from            a scored pair with this many points or more is kept
@@ -29,7 +29,7 @@
 --   @lookup               true if the batch is a record asked about. Each of its keys is then kept, even in a block
 --                         of one, so that lookup.sql can report it.
 --   @outside              how many of the run's records the records table doesn't hold. A lookup's records table
---                         holds only its record's blocks (nayose.lookup). In any other job, it is 0.
+--                         holds only its record's blocks (nayose/lookup.py). In any other job, it is 0.
 -- Writes:
 --   rule_keys and every_key   each record's keys, which are the index a lookup reads by key
 --   cands                     the pairs the batch's keys list, each with the generators that listed it

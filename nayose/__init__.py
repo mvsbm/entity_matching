@@ -1,27 +1,38 @@
-"""nayose: entity resolution for Japanese customer records, written as BigQuery SQL and run by a little Python.
+"""nayose finds the customer records that are one person or one company: BigQuery SQL, run by a little Python.
 
-The method is SQL in BigQuery's dialect, one file per stage (nayose/sql/<stage>.sql), each read top to bottom.
-BigQuery runs the SQL as written. DuckDB, on a laptop or in CI, runs it after sqlglot translates it
-(nayose/engines.py). A run is a set of tables: a BigQuery dataset, or a DuckDB database file.
+Where to start. The method is the SQL, and each file opens with what it does, reads and writes. Read them in this order:
 
-The jobs:
-    build(engine, files)            make a run from its first batch: records, fit, score, decide
-    update(engine, files)           add a batch: its records, its pairs scored with the build's model, decide
-    decide(engine, files)           store people's decisions and make the entities from them (decide.sql)
-    match(engine, threshold)        list the pairs at a threshold for people, less those decided or joined (match.sql)
-    lookup(engine, record|values)   find the entities a record would join, as an update of it alone, writing nothing
+    mapping.sql          the input's columns, read as the fields below
+    sql/functions.sql    the functions the others call: a value cleaned, two records compared
+    sql/records.sql      stage 1: every record cleaned, with the copies of its fields that keys and comparisons read
+    sql/fit.sql          stage 2: how much each agreement is worth, learned without labels (the arithmetic: em.py)
+    sql/score.sql        stage 3: the pairs worth comparing, and each one's points (the keys chosen: plan.py)
+    sql/decide.sql       people's decisions, and the entities they make (entities.py)
+    sql/report.sql       the run's numbers, as counts alone
+    sql/match.sql        the pairs, best first, for people to decide
+    config.toml          every number and list the SQL reads as @name
 
-The stages the jobs run:
-    records(engine, files)          stage 1: read the input files, map them (mapping.sql), make records (records.sql)
-    fit(engine)                     stage 2: learn the model on a sample, then u on the file (fit.sql, nayose/em.py)
-    score(engine)                   stage 3: the rules' pairs, the generators' candidates and their scores (score.sql)
-    reporting.report(engine, ...)   after a build or an update: report.sql, then report.txt (nayose/reporting.py)
+A run is a set of tables: a BigQuery dataset, or a DuckDB file.
+    On BigQuery, procedures.py makes these files three procedures (build, decide, match): data/console/deploy.sql.
+    On a PC and in the tests, DuckDB runs the same files, translated by engines.py, as __main__.py's commands. If you
+    only use BigQuery, skip engines.py's translation, __main__.py and lookup.py (one record looked up).
+This file holds the jobs (build, update, decide, match), their stages, and how a SQL file is run (run_file).
 
-Running SQL:
-    stage(engine, name, **values)   run a stage file's statements in order, each given the values it names (@name)
-    statements(text)                split a stage file into statements: each ends with a line that ends in ';'
-    fingerprint()                   hash what every job after a build needs unchanged: the SQL, the values, the
-                                    mapping and the functions the deploy makes
+The words the code uses, with the usual name in brackets:
+    record, entity       one customer's row; the person or company that records belong to (cluster)
+    batch                the records one job adds: a build's is number 0
+    placeholder          a value too many records hold to say anything, such as a dummy phone; it is read as missing
+    key, block           a value two records must share to be compared; the records that share it (blocking key, block)
+    generator            one way to make keys, such as phone and postal area (blocking rule)
+    rule                 a key so exact that its pairs are kept whatever their points (deterministic rule)
+    comparison, level    one field compared; how well it agreed, as gamma: the highest is equal, 0 is not, -1 missing
+    m, u, λ              how often a level comes up in true matches, in other pairs; how likely a random pair matches
+    bits, points         what a level adds, log2(m / u); a pair's sum, with the prior's (match weight)
+    oversized, gate      a block of many records; the test of a sample that says whether to list its pairs
+    atoms                what two records surely share if they share a key, or reach a level: how plan.py tells that one
+                         generator's pairs are all another's
+    twins, head          oversized blocks of the same records; the one of them that lists their pairs
+    mask                 the generators that listed a pair, a bit each
 """
 import contextlib
 import functools
@@ -36,7 +47,6 @@ import typing
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import sqlglot
 from sqlglot import exp
@@ -56,7 +66,7 @@ TIMES: dict[str, float] = {}  # each statement's seconds, by '<file>: <table it 
 ON_STATEMENT: Callable[..., None] | None = None
 # The temporary tables of a build's stage files that nothing reads past the statement of that file naming them last:
 # run_file drops each there, as DuckDB holds it in memory, or spills it to disk, until the job ends. The tables of 1M
-# rows or more at 1.27M records (made_keys: 34.5M). A lookup's are kept: it reads made_keys (score_in_scratch).
+# rows or more at 1.27M records (made_keys: 34.5M). A lookup's are kept: it reads made_keys (lookup.py).
 SPENT = {"records.sql": ("standardized", "sided"), "fit.sql": ("u_values", "fit_sample"),
          "score.sql": ("made_rule_keys", "made_keys", "gate_pairs")}
 METHOD = "CREATE OR REPLACE TABLE method AS SELECT @fingerprint AS fingerprint"  # a build's last statement
@@ -69,15 +79,13 @@ UNCHANGED = (f"SELECT IF((SELECT fingerprint FROM method) IS DISTINCT FROM @fing
 GIVEN_FIT = ("CREATE OR REPLACE TABLE fit AS SELECT CAST(NULL AS FLOAT64) AS probability, CAST(NULL AS INT64) AS "
              "fit_records, CAST(NULL AS INT64) AS records, CAST(NULL AS FLOAT64) AS prior_bits, "
              "CAST(NULL AS STRING) AS notes, @fitted AS fitted")
-QUERY = "￿asked"  # the ID of a record looked up by its values: no record has it, and it sorts after every ID
-SHOWN = ("full_name", "person_name", "company_name", "address", "postal_code", "phone", "birth_date", "customer_id")
 BLANK = "".join(ch for ch in map(chr, range(0x3001)) if ch.isspace())  # a blank value's characters: Python's whitespace
 COMPARISONS = ("name", "company", "address", "phone", "cif", "birth")  # the model's, in its order
 FIELDS = (  # a record's fields, as report.txt lists them
     "full_name", "person_name", "given_name", "company_name", "any_name", "address", "address_code", "postal_code",
     "prefecture", "town_code", "city", "phone", "customer_id", "birth_date")
 
-# Reading a statement from its text: run_file, for_lookup and the deploy's procedures do.
+# Reading a statement from its text: run_file, a lookup and the deploy's procedures do.
 PARAMETER = re.compile(r"@(\w+)")  # a value a statement reads, by name: run_file passes it, the deploy declares it
 NOT_CODE = re.compile(  # a comment (-- or /* */), or any of BigQuery's strings and quoted names: not code
     r"""--[^\n]*|/\*.*?\*/|'''.*?'''|\"\"\".*?\"\"\"|'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`[^`]*`""", re.S)
@@ -98,10 +106,6 @@ WRITE = re.compile(rf"^{LEAD}(?P<verb>" r"""
     | MERGE(?:\s+INTO)?
     | TRUNCATE\s+TABLE
     )\s+`?(?P<table>\w+)`?""", re.I | re.S | re.X)
-# A statement that only reads, or makes a temporary function, or makes a temporary table in a form WRITE doesn't
-# read: score.sql's CREATE TEMP TABLE IF NOT EXISTS block_size, which a lookup has made already (copy_for_lookup)
-READ_OR_TEMP = re.compile(
-    rf"^{LEAD}(SELECT|WITH|CREATE\s+(?:OR\s+REPLACE\s+)?TEMP(?:ORARY)?\s+(?:FUNCTION|TABLE))\b", re.I | re.S)
 TEMP_FUNCTION = re.compile(  # a statement that makes a temporary function: its leading comments and the function's name
     rf"^{LEAD}CREATE\s+(?:OR\s+REPLACE\s+)?TEMP(?:ORARY)?\s+FUNCTION\s+(?P<name>\w+)", re.I | re.S)
 
@@ -132,43 +136,9 @@ class InputError(ValueError):
         self.fix = fix
 
 
-# What an older config.toml names otherwise: (section, key) → as it was written, as it is written now
-RENAMED = {
-    ("score", "keys"): ("[score] keys", "[score] generators"),
-    ("records", "min_block"): ("[records] min_block", "[records] placeholder_min"),
-    ("fit", "fit_rows"): ("[fit] fit_rows", "[fit] fit_records"),
-    ("fit", "sessions"): ("[fit] sessions", "[fit] em_sessions"),
-    ("report", "patterns"): ("[report.patterns]", "[report.looks]"),
-}
-# What an older config.toml lacks
-ADDED = (("report", "sample_records"), ("report", "patterns_shown"), ("input", "lists"))
-# What an older config.toml holds that nothing reads now: (section, key) → why
-REMOVED = {("fit", "prior_recall"): "λ is counted on the file, from pairs equal on name and birth date or phone"}
-
-
 def config() -> dict:
-    """Return config.toml, or the file NAYOSE_CONFIG names (a variant, at design time).
-
-    Raises InputError for a key an older config.toml names otherwise (RENAMED, and an EM session's key, now its field),
-    holds though nothing reads it (REMOVED), or lacks (ADDED).
-    """
-    path = Path(os.environ.get("NAYOSE_CONFIG") or HERE / "config.toml")
-    c = tomllib.loads(path.read_text(encoding="utf-8"))
-    for (section, key), (was, now) in RENAMED.items():
-        if key in c.get(section, {}):
-            raise InputError(f"{path.name}: {was} is named {now} now", fix=f"rename {was} {now}")
-    for (section, key), why in REMOVED.items():
-        if key in c.get(section, {}):
-            raise InputError(f"{path.name}: [{section}] {key} is read no more: {why}",
-                             fix=f"delete [{section}] {key}")
-    if any("key" in session for session in c.get("fit", {}).get("em_sessions", [])):
-        raise InputError(f"{path.name}: [fit] em_sessions' key is named field now",
-                         fix="rename each session's key field")
-    for section, key in ADDED:
-        if key not in c.get(section, {}):
-            raise InputError(f"{path.name}: [{section}] lacks {key}",
-                             fix=f"add [{section}] {key}, as nayose/config.toml has it")
-    return c
+    """Return config.toml, or the file NAYOSE_CONFIG names (a variant, at design time)."""
+    return tomllib.loads(Path(os.environ.get("NAYOSE_CONFIG") or HERE / "config.toml").read_text(encoding="utf-8"))
 
 
 def mapping() -> Path:
@@ -278,25 +248,19 @@ def null_regex(nulls: list[str]) -> str:
             r"|^[\t-\r\x{1c}-\x{20}\x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}]*$")
 
 
-def records(engine: Engine, files: list | None, temp: set | None = None) -> None:
-    """Run stage 1 on `engine`: load the input files, then run mapping.sql and records.sql.
+def records(engine: Engine, files: list) -> None:
+    """Run stage 1 on `engine`: load the input files, then run mapping.sql and records.sql (map_and_clean).
 
     The files become the table input (on DuckDB a view of them, read in place), with every column mapping.sql reads
-    that a file lacks, as missing; with `files` None, the table input is used as it is. With `temp`, a lookup's
-    temporary tables, the input is a record asked about, and the stage writes temporary tables alone (run_file).
-    O(Δ·L), plus O(N) for the placeholders.
+    that a file lacks, as missing. O(Δ·L), plus O(N) for the placeholders.
     """
-    lookup = temp is not None
     c = config()
     if bad := [x for x in c["input"]["columns"] if not NAME.match(x)]:
         raise ValueError(f"config.toml [input] columns: {bad} are no plain column names")
     mapping_statements(mapping())  # refused before the job writes anything
-    if files is not None:
-        engine.read_parquet("input", files, c["input"]["columns"], c["input"]["lists"])
-    stage(engine, "functions", temp=temp)
-    run_file(engine, mapping(), temp=temp, **values_of("mapping"))
-    stage(engine, "records", temp=temp, **values_of("records", lookup=lookup))
-    if files is not None and engine.name == "duckdb":
+    engine.read_parquet("input", files, c["input"]["columns"], c["input"]["lists"])
+    map_and_clean(engine)
+    if engine.name == "duckdb":
         # DuckDB's input is a view of the files: the rows the report samples (unmapped) are kept as a table, which a
         # lookup of the same engine replaces
         sample = int(c["report"]["sample_records"])
@@ -305,6 +269,13 @@ def records(engine: Engine, files: list | None, temp: set | None = None) -> None
         engine.run("ALTER TABLE input_head RENAME TO input")
         for table in MAPPED:  # read by records.sql alone
             engine.run(f"DROP TABLE {table}")
+
+
+def map_and_clean(engine: Engine, lookup: bool = False) -> None:
+    """Run mapping.sql and records.sql on the table input: a batch, or with `lookup` the record asked about."""
+    stage(engine, "functions")
+    run_file(engine, mapping(), **values_of("mapping"))
+    stage(engine, "records", **values_of("records", lookup=lookup))
 
 
 def values_of(name: str, refit: bool = True, lookup: bool = False, given: bool = True) -> dict:
@@ -362,250 +333,13 @@ def fit(engine: Engine, model: str | None = None) -> None:
     stage(engine, "fit", **values_of("fit", refit=model is None))
 
 
-def score(engine: Engine, temp: set | None = None, until: str | None = None, outside: int = 0) -> None:
+def score(engine: Engine) -> None:
     """Run stage 3 on `engine`, after fit: score.sql, with config.toml's [score].
 
-    With `temp`, a lookup's temporary tables, every candidate is scored, whatever its points, in temporary tables, up
-    to the table `until` makes; `outside` is how many of the run's records the records table doesn't hold (a lookup's
-    holds its blocks' records alone). O(Δ·b + C·K·L²), plus O(Δ·L) for the keys and a scan of the key index.
+    O(Δ·b + C·K·L²), plus O(Δ·L) for the keys and a scan of the key index.
     """
-    lookup = temp is not None
-    stage(engine, "functions", temp=temp)
-    stage(engine, "score", temp=temp, until=until, **(values_of("score", lookup=lookup) | {"outside": outside}))
-
-
-# ---------- lookup ----------
-
-def lookup(engine: Engine, record: str | None = None, values: dict | None = None, at_least: float | None = None,
-           most: int | None = None) -> dict:
-    """Return the entities a record would be compared with, as an update of it alone compares it, best first.
-
-    Give `record`, a stored record's ID, to look it up as if it were new (itself left out), or `values`, by the
-    input's column names. The answer lists each entity at `at_least` points or more ([lookup] at_least, the review
-    floor), or joined by a rule, with its best record, its points, each comparison's level, the rule that would join
-    it and the generators whose keys listed it: at most `most` of them, else the closest record. It also gives the
-    record as compared, and what each generator looked up.
-
-    A lookup writes nothing to the run, and reads only what it touches, in three steps: the record's own keys
-    (asked_keys), the run's key index read by those keys (read_index), and the record scored against those records
-    alone (score_asked). Each step works in temporary tables that end with it (engine.scratch). Each statement of a
-    SQL file goes through for_lookup, which refuses any write to a run's table. The lookup's own statements write
-    temporary tables alone: copy_for_lookup's make them, and add_asked_record's three, run directly, make this_batch and
-    give a stored record asked about its batch in the copy of records, or make a typed record's input. O(G) for its
-    G keys + O(b + C·K·L²): b the pairs its keys list, C its candidates, K the comparisons, L a value's length.
-    """
-    c = config()
-    at_least = float(c["lookup"]["at_least"] if at_least is None else at_least)
-    most = int(c["lookup"]["most"] if most is None else most)
-    if (record is None) == (values is None):
-        raise InputError("give one of: a stored record's ID, or a record's values", fix="for example --record 1234")
-    if values is not None and (unknown := sorted(set(values) - set(c["input"]["columns"]))):
-        raise InputError(f"{', '.join(unknown)}: no field reads that column",
-                         fix=f"the columns a field reads: {', '.join(c['input']['columns'])}")
-    asked_id = record if record is not None else QUERY
-    unchanged(engine, build_again("look up"))  # the key index and the scores are the build's method's
-    if record is not None and not engine.value("SELECT COUNT(*) FROM records WHERE id = @id", {"id": asked_id}):
-        raise InputError(f"{record}: no record of the run has that ID",
-                         fix="give a record ID the run holds, or the record's values")
-    run_size = engine.value("SELECT COUNT(*) FROM records")
-    keys = asked_keys(engine, record, values, asked_id)
-    ids, blocks = read_index(engine, keys, record, asked_id, int(c["score"]["oversized"]))
-    asked_record, candidates, entities, checked = score_asked(engine, record, values, asked_id, ids, blocks, run_size,
-                                                              at_least)
-    return lookup_answer(record, asked_record, candidates, entities, checked, at_least, most)
-
-
-def asked_keys(engine: Engine, record: str | None, values: dict | None, asked_id: str) -> dict[str, set]:
-    """Return the keys of the record asked about, made from it alone: its every_key and rule_keys rows (step 1)."""
-    with engine.scratch():
-        score_in_scratch(engine, record, values, [asked_id] if record is not None else [], until="made_keys")
-        return {"every_key": set(engine.rows("SELECT g, key FROM made_keys WHERE id = @id", {"id": asked_id})),
-                "rule_keys": set(engine.rows("SELECT i, key FROM made_rule_keys WHERE id = @id", {"id": asked_id}))}
-
-
-def read_index(engine: Engine, keys: dict[str, set], record: str | None, asked_id: str,
-               oversized: int) -> tuple[set, dict]:
-    """Return the records the run's key index holds under the record's keys (step 2).
-
-    That is every record of each rule key and of each block, but of an oversized block (`oversized` records or more)
-    only its first records by hash: the gate's sample (score.sql), and one more, so the record asked about may rank
-    anywhere. Returns the IDs, and each block's (g, key) with [its size, the IDs read].
-    """
-    ids = {asked_id} if record is not None else set()
-    if keys["rule_keys"]:
-        rows = engine.rows("SELECT i, key, id FROM rule_keys WHERE key IN UNNEST(@keys)",
-                           {"keys": sorted({key for _, key in keys["rule_keys"]})})
-        ids |= {record_id for rule_rank, key, record_id in rows if (rule_rank, key) in keys["rule_keys"]}
-    blocks: dict[tuple, list] = {}
-    if keys["every_key"]:
-        rows = engine.rows("SELECT g, key, id, COUNT(*) OVER (PARTITION BY g, key) AS n FROM every_key "
-                           "WHERE key IN UNNEST(@keys) QUALIFY COUNT(*) OVER (PARTITION BY g, key) < @oversized "
-                           "OR ROW_NUMBER() OVER (PARTITION BY g, key ORDER BY er_hash(id)) <= @oversized + 1",
-                           {"keys": sorted({key for _, key in keys["every_key"]}), "oversized": oversized})
-        for g, key, record_id, n in rows:
-            if (g, key) in keys["every_key"]:
-                blocks.setdefault((g, key), [n, set()])[1].add(record_id)
-    return ids | {record_id for _, read in blocks.values() for record_id in read}, blocks
-
-
-def score_asked(engine: Engine, record: str | None, values: dict | None, asked_id: str, ids: set, blocks: dict,
-                run_size: int, at_least: float) -> tuple:
-    """Score the record against the records read, and return the record as compared and lookup.sql's tables (step 3).
-
-    A block read in part is scored at its whole size. An oversized block that the gate lists makes every pair of it a
-    candidate, so that block is then read whole, from the run's index, and the record scored again: each pass reads
-    more, and the loop ends once no block read in part is listed. The index is read outside the scratch, whose
-    every_key is the lookup's own. Returns (the record as compared, candidates, entities, checked).
-    """
-    extra = 0 if record is not None else 1  # a typed record isn't in the index: its blocks hold one record more
-    while True:
-        with engine.scratch():
-            in_part = [(g, key, n + extra) for (g, key), (n, read) in blocks.items() if n > len(read)]
-            temp = score_in_scratch(engine, record, values, sorted(ids), outside=run_size - len(ids), sized=in_part)
-            gate_listed = set(engine.rows("SELECT g, key FROM gated WHERE verdict = 'listed'"))
-            to_read = gate_listed & {(g, key) for g, key, _ in in_part}  # a block read in part that the gate listed
-            if not to_read:
-                return lookup_tables(engine, temp, record, asked_id, at_least)
-        read_whole(engine, to_read, blocks, ids)
-
-
-def read_whole(engine: Engine, to_read: set, blocks: dict, ids: set) -> None:
-    """Add every record of the blocks `to_read`, as (g, key), to `blocks` and `ids`, from the run's key index."""
-    index = engine.rows("SELECT g, key, id FROM every_key WHERE key IN UNNEST(@keys)",
-                        {"keys": sorted({key for _, key in to_read})})
-    for g, key, record_id in index:
-        if (g, key) in to_read:
-            blocks[g, key][1].add(record_id)
-            ids.add(record_id)
-
-
-def lookup_tables(engine: Engine, temp: set, record: str | None, asked_id: str, at_least: float) -> tuple:
-    """Run lookup.sql on the scored temporary tables `temp`, and return the record as compared and lookup.sql's tables.
-
-    That is (the record as compared, candidates, entities, checked), as score_asked returns them.
-    """
-    c = config()
-    stage(engine, "lookup", temp=temp, at_least=at_least, likely_from=float(c["lookup"]["likely_from"]),
-          oversized=int(c["score"]["oversized"]), stored=record is not None)
-    return (engine.frame(f"SELECT {', '.join(SHOWN)} FROM records WHERE id = @id", {"id": asked_id}).iloc[0],
-            engine.frame("SELECT * FROM candidates ORDER BY points DESC, id"),
-            engine.frame("SELECT * FROM entities ORDER BY rule IS NULL, ROUND(points, 2) DESC, points DESC, id"),
-            engine.frame("SELECT * FROM checked ORDER BY position"))
-
-
-def score_in_scratch(engine: Engine, record: str | None, values: dict | None, ids: list, until: str | None = None,
-                     outside: int = 0, sized: Sequence[tuple[int, str, int]] = ()) -> set:
-    """Score the record asked about in temporary tables of the run's names, and return those tables' names.
-
-    The temporary tables hold the run as the lookup sees it (copy_for_lookup), with the record asked about as a batch
-    of its own (add_asked_record). score.sql then runs on them, up to the table `until` makes. `outside` is how many
-    of the run's records the temporary records table doesn't hold; `sized` gives each block it holds in part with its
-    whole size, as (g, key, n).
-    """
-    temp = copy_for_lookup(engine, ids, sized)
-    add_asked_record(engine, record, values, temp)
-    if compared := for_lookup(statement_making("fit", "compared"), temp):  # the columns score compares: fit.sql's view
-        engine.run(compared)
-    score(engine, temp=temp, until=until, outside=outside)
-    return temp
-
-
-def copy_for_lookup(engine: Engine, ids: list, sized: Sequence[tuple[int, str, int]]) -> set:
-    """Copy the run's tables a lookup reads into temporary tables of the same names, and return their names.
-
-    records and gold hold `ids` alone, each read by ID (on BigQuery, from its clustering's blocks); placeholders is
-    copied whole. block_size holds `sized`. A statement reads a temporary table before the run's of the same name.
-    """
-    if sized:  # three arrays, as a parameter is an array of values on both engines
-        engine.run("CREATE OR REPLACE TEMP TABLE block_size AS SELECT g, @key[OFFSET(i)] AS key, @n[OFFSET(i)] AS n "
-                   "FROM UNNEST(@g) AS g WITH OFFSET AS i",
-                   {"g": [g for g, _, _ in sized], "key": [key for _, key, _ in sized], "n": [n for _, _, n in sized]})
-    else:
-        engine.run("CREATE OR REPLACE TEMP TABLE block_size (g INT64, key STRING, n INT64)")
-    temp = {"block_size"}
-    for table in ("records", "gold"):
-        engine.run(f"CREATE TEMP TABLE {table} AS SELECT * FROM {table} WHERE id IN UNNEST(@ids)", {"ids": ids})
-        temp.add(table)
-    engine.run("CREATE TEMP TABLE placeholders AS SELECT * FROM placeholders")
-    temp.add("placeholders")
-    return temp
-
-
-def add_asked_record(engine: Engine, record: str | None, values: dict | None, temp: set) -> None:
-    """Make the record asked about a batch of its own in the temporary tables.
-
-    A stored record (`record`) gets the next batch number. A typed one (`values`) is made a record by records.sql,
-    as a file's would be; InputError is raised when every value it gives reads as missing.
-    """
-    if record is not None:
-        temp.add("this_batch")
-        engine.run("CREATE OR REPLACE TEMP TABLE this_batch AS SELECT MAX(batch) + 1 AS batch FROM records")
-        engine.run("UPDATE records SET batch = (SELECT batch FROM this_batch) WHERE id = @id", {"id": record})
-        return
-    inputs, values = config()["input"], values or {}
-    given = list(({x: values.get(x) for x in inputs["columns"]} | {inputs["id"]: QUERY}).items())
-    temp.add("input")
-    listed = {x.casefold() for x in inputs["lists"]}
-
-    def cell(i: int, x: str, v: object) -> str:  # a value of a list column is a list of that one item
-        one = "NULL" if v is None else f"@v{i}"
-        return f"ARRAY<STRING>[{'' if v is None else one}]" if x.casefold() in listed else f"CAST({one} AS STRING)"
-    cells = ", ".join(f"{cell(i, x, v)} AS `{x}`" for i, (x, v) in enumerate(given))
-    engine.run(f"CREATE OR REPLACE TEMP TABLE input AS SELECT {cells}",
-               {f"v{i}": str(v) for i, (_, v) in enumerate(given) if v is not None})
-    records(engine, None, temp=temp)
-    filled = f"SELECT COUNT(*) FROM records WHERE id = @id AND COALESCE({', '.join(SHOWN)}) IS NOT NULL"
-    if not engine.value(filled, {"id": QUERY}):
-        shown = [f"{k}={v}" for k, v in values.items() if v not in (None, "")]
-        raise InputError(f"{', '.join(shown)}: read as missing, as a file's would be" if shown else "no value given",
-                         fix="give a value a record holds: a name, a phone, a postal code")
-
-
-def lookup_answer(record: str | None, asked_record: pd.Series, candidates: pd.DataFrame, entities: pd.DataFrame,
-                  checked: pd.DataFrame, at_least: float, most: int) -> dict:
-    """Return what a lookup gives back (docs/data.md, "A lookup's answer"), from lookup.sql's tables."""
-    answers = [entity_found(x) for _, x in entities.iterrows()]
-    near = candidates.iloc[0] if len(candidates) and not answers else None
-    closest = None if near is None else dict(record=near["id"], entity=near["entity"],
-                                             points=round(float(near["points"]), 2), shown=shown_fields(near))
-    return dict(record={"id": record, **{k: as_text(asked_record[k]) for k in asked_record.index}},
-                entities=answers[:most], entities_total=len(answers), at_least=at_least, candidates=len(candidates),
-                likely=sum(e["likely"] for e in answers), closest=closest,
-                checked=[generator_checked(x) for _, x in checked.iterrows()])
-
-
-def as_text(v: object) -> str | None:
-    """Return a cell as text, or None where it is missing."""
-    return None if pd.isna(v) else str(v)
-
-
-def shown_fields(x: pd.Series) -> dict:
-    """Return the fields a lookup shows of a record (SHOWN), from its row."""
-    return {f: as_text(x[f]) for f in SHOWN}
-
-
-def entity_found(x: pd.Series) -> dict:
-    """Return one entity of a lookup's answer, from its row of lookup.sql's entities."""
-    generators = sorted(x["generators"].split("+")) if as_text(x["generators"]) else []
-    return dict(entity=x["entity"], record=x["id"], points=round(float(x["points"]), 2), likely=bool(x["likely"]),
-                rule=as_text(x["rule"]), generators=generators, compared={k: x[f"level_{k}"] for k in COMPARISONS},
-                records=int(x["records"]), shown=shown_fields(x))
-
-
-def generator_checked(x: pd.Series) -> dict:
-    """Return one generator (or rule) of a lookup's answer, from its row of lookup.sql's checked: the records its
-    keys found in its blocks of normal size (in_blocks), and why not more."""
-    out = dict(generator=x["generator"], in_blocks=int(x["in_blocks"]))
-    if x["lacks"]:
-        out["why"] = "the record has no value for it"
-    if not pd.isna(x["untrusted"]):
-        out["why"] = f"its value is on {int(x['untrusted']):,} records: the rule doesn't trust it"
-    # a frame made from Arrow holds a list as an array, one made from rows as a list; NULL (no oversized block) neither
-    if isinstance(x["oversized"], (list, np.ndarray)) and len(x["oversized"]):
-        out["oversized"] = [dict(records=int(b["records"]), sampled=int(b["sampled"]),
-                                 best=None if b["best"] is None else round(float(b["best"]), 2), verdict=b["verdict"])
-                            for b in x["oversized"]]
-    return out
+    stage(engine, "functions")
+    stage(engine, "score", **values_of("score"))
 
 
 # ---------- the jobs ----------
@@ -737,34 +471,32 @@ def statement_making(stage_name: str, table: str) -> str:
     return next(s for s in statements(stage_text(SQL / f"{stage_name}.sql")) if table_made(s) == table)
 
 
-def stage(engine: Engine, name: str, temp: set | None = None, until: str | None = None, **values: object) -> None:
+def stage(engine: Engine, name: str, until: str | None = None, **values: object) -> None:
     """Run the stage nayose/sql/<name>.sql on `engine`, its statements in order (run_file)."""
-    run_file(engine, SQL / f"{name}.sql", temp=temp, until=until, **values)
+    run_file(engine, SQL / f"{name}.sql", until=until, **values)
 
 
-def run_file(engine: Engine, path: Path, temp: set | None = None, until: str | None = None,
-             **values: object) -> None:
+def run_file(engine: Engine, path: Path, until: str | None = None, **values: object) -> None:
     """Run the SQL file at `path` on `engine`, its statements in order.
 
     Each statement is given the values it names as @name, and only those: BigQuery refuses a parameter a statement
     doesn't read. A statement whose leading comments say `-- when: <condition>` runs only where the condition holds;
-    in a deployed procedure, the condition becomes an IF (nayose.procedures). With `temp`, a lookup's temporary
-    tables, each statement first goes through for_lookup, so that it writes temporary tables alone. With `until`, the
-    file stops after the statement that makes that table, whether or not it ran. On a DuckDB build, each of the file's
-    SPENT tables is dropped after the statement that names it last.
+    in a deployed procedure, the condition becomes an IF (nayose.procedures). With `until`, the file stops after the
+    statement that makes that table, whether or not it ran. On a DuckDB build, each of the file's SPENT tables is
+    dropped after the statement that names it last.
     """
     sqls = statements(stage_text(path))
-    spent = SPENT[path.name] if path.name in SPENT and temp is None and engine.name == "duckdb" else ()
+    spent = SPENT[path.name] if path.name in SPENT and engine.name == "duckdb" else ()
     last = {t: max(i for i, s in enumerate(sqls) if re.search(rf"\b{t}\b", NOT_CODE.sub("", s))) for t in spent}
     for i, sql in enumerate(sqls):
-        run_statement(engine, sql, values, temp, path.name)
+        run_statement(engine, sql, values, path.name)
         for table in (t for t in spent if last[t] == i):
             engine.run(f"DROP TABLE IF EXISTS {table}")
         if until is not None and table_made(sql) == until:
             return
 
 
-def run_statement(engine: Engine, sql: str, values: dict, temp: set | None, file: str) -> None:
+def run_statement(engine: Engine, sql: str, values: dict, file: str) -> None:
     """Run one statement of `file` with the values it names, unless its `-- when:` condition is false (run_file)."""
     parameters = set(PARAMETER.findall(NOT_CODE.sub("", sql)))
     guard = when(sql)
@@ -773,14 +505,11 @@ def run_statement(engine: Engine, sql: str, values: dict, temp: set | None, file
         raise ValueError(f"{file} names @{', @'.join(sorted(missing))}, which no value gives")
     if guard and not engine.value(f"SELECT {guard}", {k: values[k] for k in guard_values}):
         return
-    runnable = sql if temp is None else for_lookup(sql, temp)
-    if runnable is None:  # a table the lookup holds already: for_lookup skips it
-        return
     label = f"{file}: {table_made(sql) or '(no table)'}"
     if ON_STATEMENT:
         ON_STATEMENT(label)
     started = time.perf_counter()
-    engine.run(runnable, {k: values[k] for k in parameters})
+    engine.run(sql, {k: values[k] for k in parameters})
     seconds = time.perf_counter() - started
     TIMES[label] = TIMES.get(label, 0.0) + seconds
     if ON_STATEMENT:
@@ -825,34 +554,6 @@ def when(sql: str) -> str | None:
     if not conditions:
         return None
     return conditions[0].split("--")[0].strip() or None
-
-
-def for_lookup(sql: str, temp: set) -> str | None:
-    """Return `sql` as a lookup runs it, so that it never writes the run's tables; None to skip it.
-
-    - A table or view it makes becomes a temporary table, unclustered, and its name is added to `temp`. A view
-      can't stay one: BigQuery's views read the run's tables, never a session's.
-    - A table it makes only if missing is skipped where `temp` already holds it (copy_for_lookup copied it first).
-    - A table it changes must be one of `temp`'s; any other is refused.
-    - Any other statement must only read, or make a temporary table or function; any other is refused.
-    A statement reads a temporary table before the run's table of the same name, on both engines.
-    """
-    head = WRITE.match(sql)
-    if not head:
-        if READ_OR_TEMP.match(sql):
-            return sql
-        raise ValueError(f"a lookup can't tell what this statement writes, so it isn't run: {sql.strip()[:80]}")
-    verb, table = verb_of(head), head["table"]
-    if verb == "CREATE TABLE IF NOT EXISTS" and table in temp:
-        return None
-    if verb.startswith("CREATE"):
-        temp.add(table)
-        # a temporary table can't be clustered
-        rest = re.sub(r"^\s*CLUSTER\s+BY\s+\w+(?:\s*,\s*\w+)*", "", sql[head.end():], flags=re.I)
-        return f"{head['lead']}CREATE OR REPLACE TEMP TABLE {table}{rest}"
-    if table not in temp:
-        raise ValueError(f"a lookup would write the run's {table} ({verb}): it holds no temporary table of that name")
-    return sql
 
 
 def fingerprint(mapping_file: Path | None = None) -> str:
