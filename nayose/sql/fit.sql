@@ -103,7 +103,8 @@ JOIN all_pairs USING (scope) LEFT JOIN missing USING (scope, comparison);
 --     level counts the pairs equal on the address code or on the address. Phone's 'another number' counts the pairs
 --     that share a number of their phone lists, first or other (each number's holders, n of them, make n(n−1)/2; a
 --     pair that shares both its numbers holds the same two, and is taken away once), less those equal on the first.
---     All come by inclusion–exclusion, and sign adds or takes away each term.
+--     All come by inclusion–exclusion: equal_on names what a term's pairs are equal on, and sign adds or takes away
+--     the term.
 CREATE OR REPLACE TEMP TABLE u_counted AS
 WITH u_records AS (SELECT 'sample' AS scope, * FROM fit_sample UNION ALL SELECT 'file', * FROM compared)
 SELECT scope, comparison, label, SUM(sign * pairs_of(n)) AS pairs
@@ -327,9 +328,9 @@ fit_prior AS (
 -- EM learns in sessions, one for each field it pairs records by ([fit] em_sessions): the sample's pairs that share
 -- a phone, an address, a birth date or a name. Each pattern of levels is stored once, with its count of pairs. A
 -- session can't learn the comparison its field chose the pairs by, as every pair agrees on it, so that comparison is
--- NULL in its session. A value that @oversized sampled records or more hold pairs none of them, as a
--- key's block of that size is no one entity's: so a session learns from fewer than @fit_records · @oversized / 2
--- pairs, however common a name or a birth date is.
+-- NULL in its session. em_values leaves out a value that @oversized sampled records or more hold, as a key's block of
+-- that size is no one entity's: so a session learns from fewer than @fit_records · @oversized / 2 pairs, however
+-- common a name or a birth date is.
 em_values AS (
   SELECT f.session, f.value, x
   FROM fit_sample AS x, UNNEST([STRUCT('phone' AS session, x.phone AS value), STRUCT('address', x.address__address),
@@ -337,7 +338,7 @@ em_values AS (
   WHERE f.value IS NOT NULL
   QUALIFY COUNT(*) OVER (PARTITION BY f.session, f.value) < @oversized
 ),
-em_pairs AS (  -- a pair keeps its two records whole, and name_score runs once a pair for name_level
+em_pairs AS (  -- a pair keeps its two records whole; name_score runs once a pair, and not where the name chose it
   SELECT a.session, a.x AS x, b.x AS y, IF(a.session = 'name', NULL, name_score(a.x, b.x)) AS s_name
   FROM em_values AS a JOIN em_values AS b ON a.session = b.session AND a.value = b.value AND a.x.id < b.x.id
 ),
