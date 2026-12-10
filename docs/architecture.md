@@ -204,7 +204,7 @@ all of the run's.
 2. The 30 generators' keys list the pairs worth comparing (`every_key`). Some match a value exactly, some a value with
    one character deleted, and some a name's reading; every_phone's, each number of a phone list, its first and its
    other. A build's report.txt tries 6 keys more on the run (TRIAL KEYS, reporting.py's TRIALS).
-3. The model's bits (`level_bits`). A pair of the same name weighs by how many of the run's records hold it
+3. The points (`level_bits`). A pair of the same name weighs by how many of the run's records hold it
    (`name_counts`): a name n records hold shares by chance (n − 1)/(named − 1) of the time, so the rarer, the more
    bits; weighed over the records, these u average to the level's. The key plan takes a name two records hold, the most
    the level gives.

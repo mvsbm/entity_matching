@@ -66,7 +66,7 @@ WHERE rk.nth = 1 AND (rk.points >= @at_least OR j.rule IS NOT NULL);
 -- of normal size hold (in_blocks), whether the record lacks its key (lacks), and the record's oversized blocks with
 -- the gate's verdict (oversized). in_blocks counts a stored record asked about, but not a typed one. Then, for each
 -- rule whose key value is held by @oversized records or more, untrusted gives how many records hold it. A rule's
--- position is 100 + its rank, past every generator's (0 to 21), so checked lists the generators first and the rules
+-- position is 100 + its rank, past every generator's, so checked lists the generators first and the rules
 -- after, each in its order.
 CREATE OR REPLACE TEMP TABLE checked AS
 WITH mine AS (
