@@ -59,6 +59,8 @@ import json
 import re
 import sys
 import time
+import types
+import typing
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's nayose
@@ -240,7 +242,7 @@ def still_running(engine: BigQuery, dataset: str, session: str) -> bool:
     return bool(running)
 
 
-def main(argv: list[str] | None = None, client: object = None, bigquery: object = None) -> int:
+def main(argv: list[str] | None = None, client: typing.Any = None, bigquery: types.ModuleType | None = None) -> int:
     """Run the job the arguments name, and return its exit code: 0, 1 if the job failed, 2 for a mistake, 75 to try
     again later."""
     args = sys.argv[1:] if argv is None else argv
@@ -316,7 +318,7 @@ def all_or_nothing(engine: BigQuery, dataset: str, job: str, given: list[str]) -
             undo_after(engine, dataset, stopped)
     except Running as e:  # stopped waiting mid-query or mid-load: it carries on, so its undo waits
         return say(75, error=f"the job's query or load still runs in BigQuery (session {e})",
-                   cause=described(e.__cause__), fix=f"undo once it ends: python deploy/run.py {dataset} undo")
+                   cause=described(e.__cause__ or e), fix=f"undo once it ends: python deploy/run.py {dataset} undo")
     return finished(engine, dataset, job, round(time.perf_counter() - t, 1), cloned)
 
 

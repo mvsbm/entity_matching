@@ -140,7 +140,10 @@ class Progress:
         self.kept = self.kept if isinstance(self.kept, dict) else {}  # damaged: the next job writes it anew
         first = {k: v for k, v in PROFILE.items() if job == "build" or not k.startswith("fit.sql")}  # an update: no fit
         self.weights = self.kept.get(job) or first
-        self.done, self.times, self.running, self.began = {}, {}, None, time.perf_counter()
+        self.done: dict[str, float] = {}
+        self.times: dict[str, int] = {}
+        self.running: tuple[str, float] | None = None
+        self.began = time.perf_counter()
         self.lock, self.stop, self.shown = threading.Lock(), threading.Event(), sys.stderr.isatty()
 
     def __enter__(self) -> "Progress":
@@ -249,11 +252,11 @@ def reading(out: Path, copy: bool = True) -> Iterator[DuckDB]:
     if not (out / RUN).is_file():
         raise InputError(f"no run at {out}",
                          fix=f"check the path, or build one: python -m nayose build FILE --out {out}")
-    in_place = not copy and os.name != "nt"
-    with contextlib.nullcontext() if in_place else tempfile.TemporaryDirectory(prefix="nayose-") as tmp:
+    in_place = not copy and sys.platform != "win32"
+    with contextlib.nullcontext(str(out)) if in_place else tempfile.TemporaryDirectory(prefix="nayose-") as folder:
         if not in_place:
-            shutil.copyfile(out / RUN, Path(tmp) / RUN)
-        engine = DuckDB(out / RUN if in_place else Path(tmp) / RUN, read_only=in_place)
+            shutil.copyfile(out / RUN, Path(folder) / RUN)
+        engine = DuckDB(Path(folder) / RUN, read_only=in_place)
         try:
             yield engine
         finally:
@@ -266,7 +269,7 @@ def locked(f: typing.IO) -> bool:
     The lock is flock on POSIX, and a byte's lock on Windows.
     """
     try:
-        if os.name == "nt":
+        if sys.platform == "win32":
             import msvcrt
             msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
         else:
@@ -287,7 +290,8 @@ def timed(steps: dict[str, float], name: str, do: Callable[..., None], *args: ob
 
 def build(a: argparse.Namespace) -> dict:
     """Run the build job: make a run from its first batch, keeping people's decisions where it replaces one."""
-    out, given, steps = a.out, files(a.given), {}
+    out, given = a.out, files(a.given)
+    steps: dict[str, float] = {}
     if (out / RUN).is_file() and not a.overwrite:
         raise InputError(f"{out} already holds a run",
                          fix="choose another folder, or replace the run: "
@@ -335,7 +339,8 @@ def saved_decisions(out: Path) -> str | None:
 
 def update(a: argparse.Namespace) -> dict:
     """Run the update job: add a batch to the run. A batch with no new record raises NothingNew, or InputError."""
-    out, given, steps = a.out, files(a.given), {}
+    out, given = a.out, files(a.given)
+    steps: dict[str, float] = {}
     with writing(out, compute=limits(a)) as engine, Progress(out, "update", engine):
         nayose.unchanged(engine, nayose.build_again("update", out))
         before = engine.value("SELECT COUNT(*) FROM records")
@@ -380,11 +385,11 @@ def match(a: argparse.Namespace) -> dict:
         nayose.unchanged(engine, nayose.build_again("match", a.out))
         nayose.match(engine, a.threshold)
         band = reporting.band_sql(nayose.values_of("report")["edges"])  # a sample: as many pairs a band, by hash
-        bands = engine.con.execute(f"SELECT COUNT(DISTINCT {band}) FROM matched").fetchone()[0]
+        bands = engine.con.execute(f"SELECT COUNT(DISTINCT {band}) FROM matched").fetchall()[0][0]
         spread = (f"QUALIFY ROW_NUMBER() OVER (PARTITION BY {band} ORDER BY hash(id_l, id_r)) "
                   f"<= {max(1, a.sample // max(bands, 1))}") if a.sample else ""
         pairs = engine.con.execute(f"COPY (SELECT * FROM matched {spread} ORDER BY points DESC, id_l, id_r) "
-                                   f"TO {sql_text(str(into))} (FORMAT parquet)").fetchone()[0]
+                                   f"TO {sql_text(str(into))} (FORMAT parquet)").fetchall()[0][0]
     return dict(pairs=pairs, threshold=a.threshold, into=str(into), seconds=round(time.perf_counter() - t, 2))
 
 

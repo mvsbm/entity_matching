@@ -17,6 +17,8 @@ Runs as nayose-deployer (deploy/Jenkinsfile).
 """
 import argparse
 import sys
+import types
+import typing
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's nayose
@@ -25,7 +27,7 @@ from nayose.engines import BigQuery
 from nayose.procedures import functions, procedures, stubs
 
 
-def main(argv: list[str] | None = None, client: object = None, bigquery: object = None) -> int:
+def main(argv: list[str] | None = None, client: typing.Any = None, bigquery: types.ModuleType | None = None) -> int:
     """Make nayose in the dataset the arguments name, and return the exit code.
 
     `client` and `bigquery` go to engines.BigQuery: a test's fakes, or None for BigQuery's own.

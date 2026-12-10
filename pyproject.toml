@@ -25,6 +25,7 @@ line-length = 120  # CONTRIBUTING.md rule 9, held for the prod code (nayose/, de
 select = ["E", "W", "F", "I", "UP", "B", "PLE", "PLW", "ANN", "C90", "C4", "DTZ", "PERF", "PTH", "PIE", "RET", "SIM",
           "RUF", "TID251"]
 ignore = [
+    "ANN401",  # typing.Any: a query's cell, and BigQuery's client or a test's stand-in for it
     "C408",  # dict(name=value): how this code writes a row, its names unquoted
     "RUF001", "RUF002", "RUF003",  # characters that look like others: Japanese text, full-width digits and Greek are meant
 ]
@@ -42,6 +43,14 @@ max-complexity = 10  # CONTRIBUTING.md rule 9, held for the prod code
 "tests/*" = ["TID251", "E501", "C901", "ANN", "E731"]  # a test's own process, which exits by itself; not prod code
 "scripts/*" = ["E501", "C901", "ANN"]  # design time: not prod code
 "design/*" = ["E501", "C901", "ANN"]
+
+[tool.mypy]  # the prod code's types, held by CI
+files = ["nayose", "deploy"]
+ignore_missing_imports = true  # pandas, pyarrow and BigQuery's client come without types: read as Any
+
+[[tool.mypy.overrides]]  # the generator bigquery_check.py makes its files with: design time, not prod code
+module = ["design.*"]
+follow_imports = "skip"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

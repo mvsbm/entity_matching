@@ -21,6 +21,8 @@ import itertools
 import re
 import shutil
 import tempfile
+import types
+import typing
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 
@@ -31,6 +33,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import sqlglot
+from duckdb.func import ARROW, SPECIAL
 from rapidfuzz import process
 from rapidfuzz.distance import DamerauLevenshtein, Hamming, JaroWinkler, Levenshtein
 from sqlglot import exp
@@ -40,7 +43,8 @@ from nayose import TEMP_FUNCTION, em, entities
 
 STRINGS = Path(__file__).parent / "strings.js"  # the comparison functions in JavaScript, as BigQuery runs them
 
-FUNCTIONS = {  # each character-level comparison the SQL calls as cl_<name>(a, b) and cl_<name>_cut(a, b, threshold)
+# each character-level comparison the SQL calls as cl_<name>(a, b) and cl_<name>_cut(a, b, threshold)
+FUNCTIONS: dict[str, tuple[bool, Callable]] = {
     "jaro_winkler": (True, JaroWinkler.similarity),  # True: a similarity, passing at the threshold or above
     "levenshtein": (False, Levenshtein.distance),  # False: a distance, passing at the threshold or below
     "damerau_levenshtein": (False, DamerauLevenshtein.distance),
@@ -84,11 +88,11 @@ def duckdb_sql(sql: str) -> str:
     """Return `sql` (BigQuery's dialect) as DuckDB runs it; raise ValueError for what DuckDB would answer otherwise."""
     if bad := avoided(sql):
         raise ValueError("; ".join(bad) + f": {sql.strip()[:160]}")
-    trees = [tree.transform(as_bigquery) for tree in sqlglot.parse(sql, read="bigquery")]
-    return ";\n".join(t.sql(dialect="duckdb", unsupported_level=sqlglot.ErrorLevel.RAISE) for t in trees)
+    trees = [tree.transform(as_bigquery) for tree in sqlglot.parse(sql, read="bigquery") if tree]
+    return ";\n".join(t.sql(dialect="duckdb", unsupported_level=sqlglot.ErrorLevel.RAISE) for t in trees if t)
 
 
-def as_bigquery(node: exp.Expression) -> exp.Expression:
+def as_bigquery(node: exp.Expr) -> exp.Expr | None:
     """Return the node so that DuckDB answers it as BigQuery does, where sqlglot's translation would answer otherwise:
 
     - CLUSTER BY: BigQuery's storage order, what a filter on its columns prunes by; DuckDB keeps none, so it goes;
@@ -121,7 +125,7 @@ def as_bigquery(node: exp.Expression) -> exp.Expression:
     return node
 
 
-def first_visit(node: exp.Expression) -> bool:
+def first_visit(node: exp.Expr) -> bool:
     """Return whether as_bigquery meets `node` for the first time, and mark it met.
 
     transform never meets a node twice: it goes into no node it replaced, nor into what replaced it. The mark is a
@@ -134,16 +138,16 @@ def first_visit(node: exp.Expression) -> bool:
     return True
 
 
-def translate_arguments(node: exp.Expression) -> None:
+def translate_arguments(node: exp.Expr) -> None:
     """Translate each argument of `node` (as_bigquery), before node is replaced: transform goes into no node it
     replaced, so a DIV within a DIV, an array[OFFSET(i)] or a REGEXP_EXTRACT within one would stay as sqlglot writes
     it."""
     for key, value in list(node.args.items()):
-        if isinstance(value, exp.Expression):
+        if isinstance(value, exp.Expr):
             node.set(key, value.transform(as_bigquery))
 
 
-def regexp_as_bigquery(node: exp.RegexpExtract | exp.RegexpExtractAll) -> exp.Expression:
+def regexp_as_bigquery(node: exp.RegexpExtract | exp.RegexpExtractAll) -> exp.Expr:
     """Return REGEXP_EXTRACT(_ALL) as BigQuery answers it: its group's match, and NULL where nothing matches.
 
     Where the regex has one group, the match is that group's: sqlglot counts groups with Python's re, which can't
@@ -189,8 +193,8 @@ def compare(name: str, cut: bool = False) -> Callable[..., pa.Array]:
         null = pc.or_(a.is_null(), b.is_null())
         x, y = pc.fill_null(a, "").to_pylist(), pc.fill_null(b, "").to_pylist()
         t = None if threshold is None or not len(threshold) else threshold[0].as_py()
-        early = {} if t is None else {"score_cutoff": min(max(t - 1e-6, 0.0), 1.0) if similarity else max(int(t), 0)}
-        scores = process.cpdist(x, y, scorer=scorer, **early)
+        early = None if t is None else min(max(t - 1e-6, 0.0), 1.0) if similarity else max(int(t), 0)
+        scores = process.cpdist(x, y, scorer=scorer, score_cutoff=early)
         return pa.array(np.asarray(scores, dtype=float), mask=null.to_numpy(zero_copy_only=False))
 
     return f if cut else lambda a, b: f(a, b, None)  # two signatures: DuckDB counts a function's parameters
@@ -264,7 +268,7 @@ class DuckDB:
     comparisons, EM) and to everything else the machine runs. With `read_only`, only temporary objects can be made.
     """
     name = "duckdb"
-    MISSING = (duckdb.CatalogException,)  # what a query of a table the run lacks raises
+    MISSING: tuple[type[Exception], ...] = (duckdb.CatalogException,)  # what a query of a table the run lacks raises
     MEMORY_LIMIT = "25%"  # of the machine's memory (DuckDB's own default is 80%): about 6 GB to spill none at 1.27M
 
     def __init__(self, path: Path | None = None, compute: dict | None = None, read_only: bool = False) -> None:
@@ -287,16 +291,16 @@ class DuckDB:
         # reads all three as missing; hash(to_json(r)) tells them apart, three times slower on 194 columns
         self.con.execute("CREATE OR REPLACE TEMP MACRO row_hash(r) AS hash(r)")
         for name in FUNCTIONS:  # cl_*: DuckDB's own function where it answers as the twin does (native), else the twin
-            self.con.create_function(f"twin_{name}", compare(name), ["VARCHAR", "VARCHAR"], "DOUBLE", type="arrow")
+            self.con.create_function(f"twin_{name}", compare(name), ["VARCHAR", "VARCHAR"], "DOUBLE", type=ARROW)
             self.con.create_function(f"twin_{name}_cut", compare(name, cut=True), ["VARCHAR", "VARCHAR", "DOUBLE"],
-                                     "DOUBLE", type="arrow")
+                                     "DOUBLE", type=ARROW)
             self.con.execute(f"CREATE OR REPLACE TEMP MACRO cl_{name}(a, b) AS {native(name, cut=False)}")
             self.con.execute(f"CREATE OR REPLACE TEMP MACRO cl_{name}_cut(a, b, t) AS {native(name, cut=True)}")
-        self.con.create_function("nfkc", nfkc, ["VARCHAR"], "VARCHAR", type="arrow")
-        self.con.create_function("one_byte_hash", one_byte_hash, ["VARCHAR"], "VARCHAR", type="arrow")
+        self.con.create_function("nfkc", nfkc, ["VARCHAR"], "VARCHAR", type=ARROW)
+        self.con.create_function("one_byte_hash", one_byte_hash, ["VARCHAR"], "VARCHAR", type=ARROW)
         # EM and decide's components: the same Python as BigQuery's Python UDFs
-        three = ["VARCHAR", "VARCHAR", "VARCHAR"]
-        self.con.create_function("fit_model", em.fit, three, "VARCHAR", null_handling="special")
+        self.con.create_function("fit_model", em.fit, ["VARCHAR", "VARCHAR", "VARCHAR"], "VARCHAR",
+                                 null_handling=SPECIAL)
         self.con.create_function("entities_of", entities.of, ["VARCHAR"], "VARCHAR")
         self.con.create_function("plan_keys", em.plan, ["VARCHAR"], "VARCHAR")
 
@@ -308,7 +312,7 @@ class DuckDB:
         """Return a query's rows, as tuples."""
         return self.con.execute(duckdb_sql(sql), values or None).fetchall()
 
-    def value(self, sql: str, values: dict | None = None) -> object:
+    def value(self, sql: str, values: dict | None = None) -> typing.Any:
         """Return a query's first row's first value."""
         return self.rows(sql, values)[0][0]
 
@@ -431,17 +435,20 @@ class BigQuery:
     and load is labelled nayose_job=<job>, so INFORMATION_SCHEMA.JOBS gives each job's cost.
     """
     name = "bigquery"
+    MISSING: tuple[type[Exception], ...]
 
-    def __init__(self, dataset: str, client: object = None, bigquery: object = None, job: str | None = None) -> None:
+    def __init__(self, dataset: str, client: typing.Any = None, bigquery: types.ModuleType | None = None,
+                 job: str | None = None) -> None:
         self.bigquery = bigquery or importlib.import_module("google.cloud.bigquery")
         self.client = client or self.bigquery.Client(project=dataset.split(".")[0])
-        self.dataset, self.session, self.labels = dataset, None, {"nayose_job": job} if job else {}
+        self.dataset, self.labels = dataset, {"nayose_job": job} if job else {}
+        self.session: str | None = None  # the first query makes it (_job)
         try:  # what a query of a table the dataset lacks raises; the client library brings it
             self.MISSING = (importlib.import_module("google.api_core.exceptions").NotFound,)
         except ImportError:  # a test's fake client, without the library: no such error to catch
             self.MISSING = ()
 
-    def _job(self, sql: str, values: dict | None = None) -> object:
+    def _job(self, sql: str, values: dict | None = None) -> typing.Any:
         """Run `sql` with its calls qualified, in the job's session (the first query makes it); return its result."""
         text = qualified(sql, self.dataset)
         # job_retry=None: the client library otherwise sends a job that failed on a passing error again whole, and a
@@ -452,7 +459,7 @@ class BigQuery:
             self.session = job.session_info.session_id
         return result
 
-    def _config(self, values: dict | None) -> object:
+    def _config(self, values: dict | None) -> typing.Any:
         """Return a query's configuration: in the job's session, the dataset the default, `values` its parameters."""
         bq = self.bigquery
         session = [bq.ConnectionProperty("session_id", self.session)] if self.session else []
@@ -477,7 +484,7 @@ class BigQuery:
         """Return a query's rows, as tuples."""
         return [tuple(r.values()) for r in self._job(sql, values)]
 
-    def value(self, sql: str, values: dict | None = None) -> object:
+    def value(self, sql: str, values: dict | None = None) -> typing.Any:
         """Return a query's first row's first value."""
         return self.rows(sql, values)[0][0]
 
