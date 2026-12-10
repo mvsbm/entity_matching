@@ -31,6 +31,7 @@ jobs:
           cache-dependency-glob: requirements.txt
       - run: uv pip install --system -r requirements.txt
       - run: ruff check .  # the rules in pyproject.toml [tool.ruff.lint]
+      - run: mypy  # the prod code's types, pyproject.toml [tool.mypy]
       - run: python -m pytest -n auto  # -n auto: a test a core
   windows:  # the tests on Windows, set up as a person sets it up there (setup_venv.ps1)
     name: windows

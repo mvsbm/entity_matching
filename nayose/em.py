@@ -207,7 +207,7 @@ def learn(levels: list[dict], counts: dict, prior_counts: dict, patterns: list[d
         anchors, m = usable(model, found, filled_m)
         lam = prior_rate(anchors, m) * scale
     learned, filled_m = learn_m(model, with_pairs, patterns_of, names, min(lam, LAMBDA_CAP))
-    adjusted = sensible_m(model, {tuple(x) for x in filled_m})
+    adjusted = sensible_m(model, {(name, label) for name, label in filled_m})
     skipped = [s for s in sessions if s not in em_pairs]
     by_session = {s: [[name, label, m] for (name, label), m in m_of.items()] for s, m_of in learned.items()}
     return dict(model, probability=min(lam, LAMBDA_CAP), fit_records=records,
@@ -537,7 +537,7 @@ def plan(given: str) -> str:
         points = given_plan["prior_bits"] + sum(bits[c, g] for c, g in at if g >= 0)
         if points < given_plan["floor"]:
             continue
-        nothing = [(frozenset(), frozenset())]
+        nothing: list[tuple[frozenset, frozenset]] = [(frozenset(), frozenset())]
         for variant in itertools.product(*(atoms.get((c, g), nothing) for c, g in at)):
             sure = frozenset().union(*(s for s, _ in variant))
             likely = sure.union(*(lk for _, lk in variant))

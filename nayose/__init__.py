@@ -52,7 +52,8 @@ NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")  # a column name config.toml may 
 MAPPED = ("mapped",)  # the table a mapping makes, for records.sql
 TIMES: dict[str, float] = {}  # each statement's seconds, by '<file>: <table it makes>': an entry a statement of the
 # stage files, whatever the jobs; a build starts it again (report_slowest)
-ON_STATEMENT = None  # the CLI's progress line, if any (__main__.Progress): told a statement's label, then its seconds
+# the CLI's progress line, if any (__main__.Progress): told a statement's label, then its seconds
+ON_STATEMENT: Callable[..., None] | None = None
 # The temporary tables of a build's stage files that nothing reads past the statement of that file naming them last:
 # run_file drops each there, as DuckDB holds it in memory, or spills it to disk, until the job ends. The tables of 1M
 # rows or more at 1.27M records (made_keys: 34.5M). A lookup's are kept: it reads made_keys (score_in_scratch).
@@ -113,7 +114,7 @@ class Engine(typing.Protocol):
 
     def run(self, sql: str, values: dict | None = None) -> None: ...  # a statement, given its @values
     def rows(self, sql: str, values: dict | None = None) -> list[tuple]: ...
-    def value(self, sql: str, values: dict | None = None) -> object: ...  # the first row's first value
+    def value(self, sql: str, values: dict | None = None) -> typing.Any: ...  # the first row's first value
     def frame(self, sql: str, values: dict | None = None) -> pd.DataFrame: ...  # a small result only
     def columns(self, table: str) -> list[tuple[str, str]]: ...  # a table's columns, as (name, type)
     def put(self, table: str, frame: pd.DataFrame) -> None: ...  # a small frame made a table
@@ -231,7 +232,7 @@ def check_mapping_statement(file: str, sql: str) -> None:
     if name is not None and name.lower() in method_tables():
         raise InputError(f"{file}: the temporary table {name} has the name of one of the method's tables, "
                          "which it would hide", fix="give it a name of its own")
-    if name is None and not isinstance(tree, exp.Query):
+    if tree is None or (name is None and not isinstance(tree, exp.Query)):
         raise InputError(f"{file}: a mapping reads, and makes temporary tables alone, "
                          f"one statement to a line ending in ';': {tail}",
                          fix="make it CREATE OR REPLACE TEMP TABLE <a name of its own> AS SELECT …")
@@ -242,7 +243,7 @@ def check_mapping_statement(file: str, sql: str) -> None:
                              fix="write [SAFE_OFFSET(0)] for the first item (SAFE_: missing where the list is empty)")
 
 
-def temp_table_name(tree: exp.Expression | None) -> str | None:
+def temp_table_name(tree: exp.Expr | None) -> str | None:
     """Return the name of the temporary table a parsed statement makes, or None where it makes none."""
     if not (isinstance(tree, exp.Create) and tree.kind == "TABLE" and tree.find(exp.TemporaryProperty)):
         return None
@@ -435,7 +436,7 @@ def read_index(engine: Engine, keys: dict[str, set], record: str | None, asked_i
         rows = engine.rows("SELECT i, key, id FROM rule_keys WHERE key IN UNNEST(@keys)",
                            {"keys": sorted({key for _, key in keys["rule_keys"]})})
         ids |= {record_id for rule_rank, key, record_id in rows if (rule_rank, key) in keys["rule_keys"]}
-    blocks = {}
+    blocks: dict[tuple, list] = {}
     if keys["every_key"]:
         rows = engine.rows("SELECT g, key, id, COUNT(*) OVER (PARTITION BY g, key) AS n FROM every_key "
                            "WHERE key IN UNNEST(@keys) QUALIFY COUNT(*) OVER (PARTITION BY g, key) < @oversized "
@@ -503,7 +504,8 @@ def score_in_scratch(engine: Engine, record: str | None, values: dict | None, id
     """
     temp = copy_for_lookup(engine, ids, sized)
     add_asked_record(engine, record, values, temp)
-    engine.run(for_lookup(statement_making("fit", "compared"), temp))  # the columns score compares: fit.sql's view
+    if compared := for_lookup(statement_making("fit", "compared"), temp):  # the columns score compares: fit.sql's view
+        engine.run(compared)
     score(engine, temp=temp, until=until, outside=outside)
     return temp
 
@@ -540,7 +542,7 @@ def add_asked_record(engine: Engine, record: str | None, values: dict | None, te
         engine.run("CREATE OR REPLACE TEMP TABLE this_batch AS SELECT MAX(batch) + 1 AS batch FROM records")
         engine.run("UPDATE records SET batch = (SELECT batch FROM this_batch) WHERE id = @id", {"id": record})
         return
-    inputs = config()["input"]
+    inputs, values = config()["input"], values or {}
     given = list(({x: values.get(x) for x in inputs["columns"]} | {inputs["id"]: QUERY}).items())
     temp.add("input")
     listed = {x.casefold() for x in inputs["lists"]}
@@ -785,6 +787,12 @@ def table_made(sql: str) -> str | None:
     return head["table"] if head else None
 
 
+def lead_of(sql: str) -> str:
+    """Return a statement's leading comments and spaces (LEAD, which fits any text)."""
+    found = re.match(LEAD, sql, re.S)
+    return found["lead"] if found else ""
+
+
 def verb_of(head: re.Match) -> str:
     """Return the verb of a statement WRITE matched, in capitals with single spaces: CREATE OR REPLACE TEMP TABLE."""
     return " ".join(head["verb"].upper().split())
@@ -800,7 +808,7 @@ def when(sql: str) -> str | None:
     def lines(text: str) -> list[str]:  # the conditions of text's -- lines, outside its /* */ comments
         return WHEN.findall(NOT_CODE.sub(lambda m: " " if m[0].startswith("/*") else m[0], text))
 
-    conditions = lines(re.match(LEAD, sql, re.S)["lead"])
+    conditions = lines(lead_of(sql))
     start = sql.strip()[:80]  # the statement's start, for a refusal
     if len(conditions) > 1:
         raise ValueError(f"a statement holds one condition at most: {start}")

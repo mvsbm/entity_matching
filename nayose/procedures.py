@@ -19,7 +19,9 @@ is in the build procedure, whose v_lookup is FALSE (values_of), as
 
 (this_batch is the job's temporary table, so it keeps no dataset).
 """
+import inspect
 import re
+from collections.abc import Collection
 from pathlib import Path
 
 import sqlglot
@@ -73,7 +75,7 @@ def functions(dataset: str) -> list[str]:
     python_udfs = ((em, "fit_model", "counts STRING, settings STRING, given_fit STRING", "fit"),
                    (em, "plan_keys", "given STRING", "plan"), (entities, "entities_of", "pairs STRING", "of"))
     for module, name, args, entry in python_udfs:
-        source = Path(module.__file__).read_text(encoding="utf-8")  # python-3.11 there, and the standard library only
+        source = inspect.getsource(module)  # python-3.11 there, and the standard library only
         if "'''" in source:
             raise ValueError(f"{module.__name__}: no triple single quotes, which end BigQuery's raw string")
         out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.{name}({args}) RETURNS STRING LANGUAGE python "
@@ -92,7 +94,7 @@ def functions(dataset: str) -> list[str]:
 #   the local job and CLI    nayose/__init__.py, nayose/__main__.py
 #   deploy/run.py            call_procedure: the files it loads, the arguments it passes
 #   tests/test_deploy.py
-JOBS = {
+JOBS: dict[str, list[tuple[str, dict]]] = {
     "build": [("functions", {}), ("mapping", {}), ("records", {}), ("fit", {"refit": True}), ("score", {}),
               ("decide", {"given": False}), ("report", {})],
     "decide": [("functions", {}), ("decide", {"given": True})],
@@ -113,7 +115,7 @@ UNFINISHED = "deploy: the last deploy did not finish; deploy again"  # what a jo
 KEPT = ("decisions",)  # people's decisions: a build keeps them, as the CLI's build does
 
 
-def in_dataset(sql: str, dataset: str, temp: set = frozenset()) -> str:
+def in_dataset(sql: str, dataset: str, temp: Collection[str] = ()) -> str:
     """Return a statement with each table it names written with the dataset, but a WITH's names and `temp`'s.
 
     BigQuery reads a procedure's and a view's tables without a default dataset: SET @@dataset_id names none there.
@@ -153,7 +155,7 @@ def procedures(dataset: str, mapping: Path | None = None) -> list[str]:
 
 def sql_functions(dataset: str, mapping: Path | None) -> list[str]:
     """Return each stage file's CREATE TEMP FUNCTION made a function of `dataset`, in the order the jobs meet them."""
-    made = {}
+    made: dict[str, str] = {}
     for stage in dict.fromkeys(stage for stages in JOBS.values() for stage, _ in stages):
         for sql in stage_statements(stage, mapping):
             if function := TEMP_FUNCTION.match(sql):
@@ -171,7 +173,8 @@ def job_statements(job: str, stages: list, dataset: str, mapping: Path | None) -
     NEW_RUN stage's statements are one IF v_new_run block. The tables written are the run's (run_table_written), in
     the order first written.
     """
-    declared, own = {}, {}
+    declared: dict = {}
+    own: dict[str, list[str]] = {}
     for stage, told in stages:
         declared |= nayose.values_of(stage, **told)
         own[stage] = [sql for sql in stage_statements(stage, mapping) if not TEMP_FUNCTION.match(sql)]
@@ -203,9 +206,10 @@ def in_procedure(sql: str, dataset: str, temp: set, known: dict | None = None) -
     condition is always false is left out. BigQuery runs each other condition as a query of its own, about a second.
     """
     sql = in_dataset(VALUE_OR_NOT_CODE.sub(as_variable, sql), dataset, temp)
-    guard = nayose.when(sql)  # a -- comment, which in_dataset leaves: its tables get the dataset further down
-    if guard:  # the -- when: line is dropped: the IF says the condition, or the deploy has decided it
-        lead = re.match(nayose.LEAD, sql, re.S)["lead"]
+    # the condition is a -- comment, which in_dataset leaves: its tables get the dataset further down
+    guard: str | bool | None = nayose.when(sql)
+    if isinstance(guard, str):  # the -- when: line is dropped: the IF says the condition, or the deploy has decided it
+        lead = nayose.lead_of(sql)
         sql = re.sub(r"^[ \t]*--\s*when:.*\n", "", lead, count=1, flags=re.M | re.I) + sql[len(lead):]
         guard = folded(guard, known or {})
         if guard is False:
@@ -230,21 +234,21 @@ def queried_once(body: list[str]) -> tuple[list[str], list[str]]:
     Its first IF becomes SET v_condition_n = (condition), numbered in the job's order, and each IF reads the
     variable, or NOT it.
     """
-    places: dict[str, list[tuple[int, bool]]] = {}
+    places: dict[str, list[tuple[int, bool, str]]] = {}  # each condition's IFs: which, negated or not, what it runs
     for i, sql in enumerate(body):
         if m := IF_BLOCK.fullmatch(sql):
             tree = sqlglot.parse_one(m[1], read="bigquery")
             negated = isinstance(tree, exp.Not)
-            places.setdefault((tree.this if negated else tree).sql(dialect="bigquery"), []).append((i, negated))
-    names = []
+            places.setdefault((tree.this if negated else tree).sql(dialect="bigquery"), []).append((i, negated, m[2]))
+    names: list[str] = []
     for condition, at in places.items():
         reads = {t.name for t in sqlglot.parse_one(f"SELECT {condition}", read="bigquery").find_all(exp.Table)}
         if len(at) < 2 or any((w := writes(sql)) is None or w & reads for sql in body[at[0][0]:at[-1][0]]):
             continue
         names.append(f"condition_{len(names) + 1}")
-        for k, (i, negated) in enumerate(at):
+        for k, (i, negated, runs) in enumerate(at):
             ask = f"SET v_{names[-1]} = ({condition});\n" if k == 0 else ""
-            body[i] = f"{ask}IF {'NOT ' * negated}v_{names[-1]} THEN\n{IF_BLOCK.fullmatch(body[i])[2]};\nEND IF"
+            body[i] = f"{ask}IF {'NOT ' * negated}v_{names[-1]} THEN\n{runs};\nEND IF"
     return body, names
 
 
@@ -274,7 +278,7 @@ def folded(condition: str, known: dict) -> str | bool:
     True or False where they decide it alone, the rest of the condition where they decide a part (NOT v_lookup AND x
     is x where v_lookup is FALSE), and the condition as written where it names none of them.
     """
-    def value(node: exp.Expression) -> exp.Expression:
+    def value(node: exp.Expr) -> exp.Expr:
         return exp.Boolean(this=known[node.name]) if isinstance(node, exp.Column) and not node.table \
             and node.name in known else node
     tree = sqlglot.parse_one(condition, read="bigquery")

@@ -446,7 +446,7 @@ def learn(levels: list[dict], counts: dict, prior_counts: dict, patterns: list[d
         anchors, m = usable(model, found, filled_m)
         lam = prior_rate(anchors, m) * scale
     learned, filled_m = learn_m(model, with_pairs, patterns_of, names, min(lam, LAMBDA_CAP))
-    adjusted = sensible_m(model, {tuple(x) for x in filled_m})
+    adjusted = sensible_m(model, {(name, label) for name, label in filled_m})
     skipped = [s for s in sessions if s not in em_pairs]
     by_session = {s: [[name, label, m] for (name, label), m in m_of.items()] for s, m_of in learned.items()}
     return dict(model, probability=min(lam, LAMBDA_CAP), fit_records=records,
@@ -776,7 +776,7 @@ def plan(given: str) -> str:
         points = given_plan["prior_bits"] + sum(bits[c, g] for c, g in at if g >= 0)
         if points < given_plan["floor"]:
             continue
-        nothing = [(frozenset(), frozenset())]
+        nothing: list[tuple[frozenset, frozenset]] = [(frozenset(), frozenset())]
         for variant in itertools.product(*(atoms.get((c, g), nothing) for c, g in at)):
             sure = frozenset().union(*(s for s, _ in variant))
             likely = sure.union(*(lk for _, lk in variant))
@@ -1009,7 +1009,7 @@ def learn(levels: list[dict], counts: dict, prior_counts: dict, patterns: list[d
         anchors, m = usable(model, found, filled_m)
         lam = prior_rate(anchors, m) * scale
     learned, filled_m = learn_m(model, with_pairs, patterns_of, names, min(lam, LAMBDA_CAP))
-    adjusted = sensible_m(model, {tuple(x) for x in filled_m})
+    adjusted = sensible_m(model, {(name, label) for name, label in filled_m})
     skipped = [s for s in sessions if s not in em_pairs]
     by_session = {s: [[name, label, m] for (name, label), m in m_of.items()] for s, m_of in learned.items()}
     return dict(model, probability=min(lam, LAMBDA_CAP), fit_records=records,
@@ -1339,7 +1339,7 @@ def plan(given: str) -> str:
         points = given_plan["prior_bits"] + sum(bits[c, g] for c, g in at if g >= 0)
         if points < given_plan["floor"]:
             continue
-        nothing = [(frozenset(), frozenset())]
+        nothing: list[tuple[frozenset, frozenset]] = [(frozenset(), frozenset())]
         for variant in itertools.product(*(atoms.get((c, g), nothing) for c, g in at)):
             sure = frozenset().union(*(s for s, _ in variant))
             likely = sure.union(*(lk for _, lk in variant))
@@ -1992,7 +1992,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '4b82c63d351d2d8da47ff783169612866383019d8c7bf9c5ec581d42d2d73c38', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '81a9b08d0e6fd43dab0970e8f7b3ef8ff906d13776ea2ef2be7285d974a35a4d', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 IF v_new_run AND EXISTS (SELECT 1 FROM `YOUR_PROJECT.cif_dm_masked_data`.INFORMATION_SCHEMA.TABLES WHERE table_name = 'given_model') THEN
 SET v_refit = FALSE;
@@ -3712,14 +3712,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.cif_dm_masked_data`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT '4b82c63d351d2d8da47ff783169612866383019d8c7bf9c5ec581d42d2d73c38' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT '81a9b08d0e6fd43dab0970e8f7b3ef8ff906d13776ea2ef2be7285d974a35a4d' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '4b82c63d351d2d8da47ff783169612866383019d8c7bf9c5ec581d42d2d73c38', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '81a9b08d0e6fd43dab0970e8f7b3ef8ff906d13776ea2ef2be7285d974a35a4d', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -3816,7 +3816,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '4b82c63d351d2d8da47ff783169612866383019d8c7bf9c5ec581d42d2d73c38', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '81a9b08d0e6fd43dab0970e8f7b3ef8ff906d13776ea2ef2be7285d974a35a4d', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

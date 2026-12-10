@@ -9,5 +9,6 @@ pytest==9.2.0  # tests/: engine self-checks
 pytest-xdist==3.8.0  # tests/: on every core at once (-n auto)
 mini-racer==0.14.1  # tests/test_functions.py: the comparison functions' JavaScript run in V8, against rapidfuzz
 ruff==0.17.0  # CI: the rules in pyproject.toml [tool.ruff]
+mypy==2.4.1  # CI: the prod code's types, pyproject.toml [tool.mypy]
 sqlglot==30.25.0  # BigQuery SQL translated for DuckDB (nayose.engines)
 -e .  # the nayose package and the design kit

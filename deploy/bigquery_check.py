@@ -24,6 +24,8 @@ import json
 import re
 import sys
 import tempfile
+import types
+import typing
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from pathlib import Path
@@ -47,7 +49,7 @@ DML = re.compile(r"\b(DELETE FROM|INSERT INTO|UPDATE(?=\s+\S+\s+SET\b))\s+((?:`[
 CLUSTERED = re.compile(r"CREATE TABLE IF NOT EXISTS (?:`[^`]+`\.)?(\w+)\b[^;]*?\bCLUSTER BY ((?:\w+\s*,\s*)*\w+)")
 
 
-def as_ddl(statement: str, temp: set, clusters: dict | None = None) -> str:
+def as_ddl(statement: str, temp: set[str], clusters: dict[str, str] | None = None) -> str:
     """Return a DML statement as the DDL that leaves its table the same rows; any other statement as it is.
 
     DELETE FROM t WHERE c          CREATE OR REPLACE TABLE t AS SELECT * FROM t WHERE (c) IS NOT TRUE
@@ -61,7 +63,8 @@ def as_ddl(statement: str, temp: set, clusters: dict | None = None) -> str:
     if not m:
         return statement
     head, verb, table, rest = statement[:m.start()], m[1], m[2], statement[m.end():]
-    clustered = f"CLUSTER BY {clusters[m[3]]} " if m[3] in (clusters or {}) and m[3] not in temp else ""
+    by = (clusters or {}).get(m[3])
+    clustered = f"CLUSTER BY {by} " if by and m[3] not in temp else ""
     made = f"{head}CREATE OR REPLACE {'TEMP ' if m[3] in temp else ''}TABLE {table} {clustered}AS "
     if verb == "DELETE FROM":
         return f"{made}SELECT * FROM {table} WHERE (\n{re.sub(r'^WHERE', '', rest.strip())}\n) IS NOT TRUE"
@@ -69,7 +72,10 @@ def as_ddl(statement: str, temp: set, clusters: dict | None = None) -> str:
         listed = re.match(r"\(([^)]*)\)\s*", rest)
         columns, query = (listed[1], rest[listed.end():]) if listed else ("*", rest)
         return f"{made}SELECT {columns} FROM {table} UNION ALL (\n{query}\n)"
-    column, value, condition = re.fullmatch(r"SET\s+(\w+)\s*=\s*([\s\S]+?)\s+WHERE\s+([\s\S]+)", rest.strip()).groups()
+    changed = re.fullmatch(r"SET\s+(\w+)\s*=\s*([\s\S]+?)\s+WHERE\s+([\s\S]+)", rest.strip())
+    if not changed:
+        raise ValueError(f"an UPDATE of one column, with a WHERE: {statement.strip()[:80]}")
+    column, value, condition = changed.groups()
     return f"{made}SELECT * REPLACE (IF(({condition}) IS TRUE, {value}, {column}) AS {column}) FROM {table}"
 
 
@@ -85,8 +91,11 @@ class Sandbox:
     query processed, and keeps each CALL's job, whose statements plan_of lists.
     """
 
-    def __init__(self, client: object) -> None:
-        self.client, self.temp, self.bytes, self.queries, self.calls, self.clusters = client, set(), 0, 0, [], {}
+    def __init__(self, client: typing.Any) -> None:
+        self.client, self.bytes, self.queries = client, 0, 0
+        self.temp: set[str] = set()
+        self.calls: list = []
+        self.clusters: dict[str, str] = {}
 
     def query(self, sql: str, job_config: object = None, job_retry: object = None) -> object:
         if job_config is not None and getattr(job_config, "create_session", False):
@@ -115,7 +124,7 @@ class Sandbox:
 class Counted:
     """A query job that adds the bytes it processed to its Sandbox's count once its result is read."""
 
-    def __init__(self, job: object, sandbox: Sandbox) -> None:
+    def __init__(self, job: typing.Any, sandbox: Sandbox) -> None:
         self.job, self.sandbox = job, sandbox
 
     def result(self, *args: object, **kwargs: object) -> object:
@@ -127,9 +136,11 @@ class Counted:
         return getattr(self.job, name)
 
 
-def script(name: str) -> object:
+def script(name: str) -> types.ModuleType:
     """Return deploy/<name>.py as a module."""
     spec = importlib.util.spec_from_file_location(name, ROOT / "deploy" / f"{name}.py")
+    if spec is None or spec.loader is None:
+        raise ImportError(f"deploy/{name}.py can't be loaded")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -162,7 +173,7 @@ def files(folder: Path, entities: int) -> tuple[dict[str, Path], str]:
     return out, str(first["FULL_NAME_KANA"].dropna().iloc[0])
 
 
-def normal(v: object) -> object:
+def normal(v: typing.Any) -> typing.Any:
     """Return a value as both engines' rows can be compared: floats to 9 places, arrays as tuples, NaN as None."""
     if hasattr(v, "tolist") and not isinstance(v, (str, bytes)):
         v = v.tolist()
@@ -241,15 +252,15 @@ def same_functions(duck: DuckDB, bq: BigQuery) -> None:
 
 def schema_kept(bq: BigQuery) -> None:
     """Hold records' columns to records.sql's: an INSERT sent as UNION ALL would widen a type an INSERT refuses."""
-    declared = re.search(r"CREATE TABLE IF NOT EXISTS records \(([\s\S]*?)\)\s*CLUSTER",
-                         (nayose.SQL / "records.sql").read_text(encoding="utf-8"))[1]
+    (declared,) = re.findall(r"CREATE TABLE IF NOT EXISTS records \(([\s\S]*?)\)\s*CLUSTER",
+                             (nayose.SQL / "records.sql").read_text(encoding="utf-8"))
     want = [tuple(c.split()) for c in " ".join(declared.split()).split(", ")]
     got = [(n, t.replace("FLOAT", "FLOAT64").replace("INTEGER", "INT64").replace("BOOLEAN", "BOOL"))
            for n, t in bq.columns("records")]
     say("records' columns as records.sql declares them", got == want, f"{len(got)} columns")
 
 
-def job(run: object, client: Sandbox, dataset: str, plans: list, *argv: str) -> tuple[int, str]:
+def job(run: types.ModuleType, client: Sandbox, dataset: str, plans: list, *argv: str) -> tuple[int, str]:
     """Run one job through deploy/run.py; print its last line and its costliest statements, adding them all to
     `plans`; return its exit code and what it printed."""
     out, err, calls = io.StringIO(), io.StringIO(), len(client.calls)
@@ -274,7 +285,7 @@ def job(run: object, client: Sandbox, dataset: str, plans: list, *argv: str) -> 
     return code, out.getvalue()
 
 
-def plan_of(client: object, call: object) -> list[dict]:
+def plan_of(client: typing.Any, call: typing.Any) -> list[dict]:
     """Return each statement a CALL ran, in order, with what BigQuery measured and its query plan's stages."""
     out = []
     for child in sorted(client.list_jobs(parent_job=call.job_id), key=lambda j: j.created):
@@ -319,7 +330,8 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
         client = Sandbox(real)
         run, folder = script("run"), Path(tempfile.mkdtemp(prefix="nayose_check_"))
-        given, name, plans = *files(folder, a.entities), []
+        given, name = files(folder, a.entities)
+        plans: list[dict] = []
         say("deploy", script("deploy").main([dataset], client=client) == 0)
         duck, bq = DuckDB(), BigQuery(dataset, client=real)
 
