@@ -317,8 +317,7 @@ WHERE (t.held > 1 OR @lookup)  -- records holds two of the block's records or mo
 
 -- 3. The model's bits, as a score reads them. level_bits holds the prior and, for each comparison, an array of
 --    its levels' bits. Level γ's bits are at OFFSET(γ + 1), so the missing level, -1, is at OFFSET(0) and weighs 0.
---    points_of gives a pair's points, the prior plus its levels' bits, added in the model's order. bound_of gives an
---    upper bound of a pair's points from cheap tests alone.
+--    points_of gives a pair's points, the prior plus its levels' bits, added in the model's order.
 --    Each array lists the model's levels in order of gamma, so OFFSET(γ + 1) is level γ only if model holds every
 --    gamma of the comparison from 0 up, without a gap. It does: fit.sql writes a row for each of functions.sql's
 --    levels.
@@ -326,7 +325,7 @@ WHERE (t.held > 1 OR @lookup)  -- records holds two of the block's records or mo
 --    records of a name n of the run's named records hold share it by chance (n − 1)/(named − 1) of the time, its u,
 --    against the level's u for a name at large; weighed over the records, the names' u average to the level's. So the
 --    pair's bits are the level's, plus log2(the level's u / the name's u): name_most − log2(n − 1), name_most being a
---    name two records hold, the most the level gives, which the bound, the gate and the key plan take.
+--    name two records hold, the most the level gives, which the key plan takes.
 
 -- name_counts gives each name the run's records that hold it, the batch's among them. A lookup reads the run's.
 -- shortcut: it is counted again from records each job, a scan of every name; keep it by batch should an update's
@@ -357,15 +356,12 @@ SELECT
   ARRAY_CONCAT([CAST(0 AS FLOAT64)], ARRAY(SELECT bits FROM model WHERE comparison = 'phone' ORDER BY gamma)) AS phone,
   ARRAY_CONCAT([CAST(0 AS FLOAT64)], ARRAY(SELECT bits FROM model WHERE comparison = 'cif' ORDER BY gamma)) AS cif,
   ARRAY_CONCAT([CAST(0 AS FLOAT64)], ARRAY(SELECT bits FROM model WHERE comparison = 'birth' ORDER BY gamma)) AS birth,
-  -- Each *_after is the most bits a fuzzy comparison can still earn once its leading equalities fail.
-  (SELECT MAX(bits) FROM model WHERE comparison = 'name' AND gamma <= 3) AS name_after,
-  (SELECT MAX(bits) FROM model WHERE comparison = 'company' AND gamma <= 1) AS company_after,
   (SELECT m.bits + LOG(m.file_u * GREATEST(size.named - 1, 1), 2) FROM model AS m, size
    WHERE m.comparison = 'name' AND m.gamma = 6) AS name_most;
 
 -- bits_at returns level gamma's bits from one of level_bits' arrays, as functions.sql numbers the levels. A missing
--- side (level -1) is at OFFSET(0) and weighs 0. gamma is ANY TYPE, as is could_reach's bound, because DuckDB binds a
--- typed parameter's argument twice, and these arguments are whole comparisons.
+-- side (level -1) is at OFFSET(0) and weighs 0. gamma is ANY TYPE, because DuckDB binds a typed parameter's argument
+-- twice, and these arguments are whole comparisons.
 CREATE OR REPLACE TEMP FUNCTION bits_at(levels ANY TYPE, gamma ANY TYPE) AS (levels[OFFSET(gamma + 1)]);
 
 -- name_bits returns a pair's name bits: at the same name, by held, the run's records that hold it (name_counts); at
@@ -390,76 +386,6 @@ CREATE OR REPLACE TEMP FUNCTION probability_of(points FLOAT64) AS (
        ELSE POWER(CAST(2 AS FLOAT64), points) / (CAST(1 AS FLOAT64) + POWER(CAST(2 AS FLOAT64), points))
   END
 );
-
--- The next four functions give an upper bound of a pair's points from cheap tests alone: equalities, lengths, the
--- names' letters and the cheap comparisons' own levels. If a leading equality settles a fuzzy comparison's level, the
--- bound takes that level. Otherwise it takes the best level the comparison can still reach. A Jaro–Winkler level
--- counts only if name_jw_most or jaro_winkler_most, the most the score can be, reaches cut_from of its threshold,
--- as a cl_* cut does. No pair that the bound rules out could reach the floor it is tested against, so the costly
--- comparisons run only on the pairs it keeps.
--- name_bound takes the given name's level if the given names are equal (else the else level), or the best
--- Jaro–Winkler level that the names' letters still allow, whichever is higher.
-CREATE OR REPLACE TEMP FUNCTION name_bound(x ANY TYPE, y ANY TYPE, w ANY TYPE) AS (
-  CASE WHEN x.person_name IS NULL OR y.person_name IS NULL THEN bits_at(w.name, -1)
-       WHEN x.person_name = y.person_name THEN w.name_most                                            -- exact
-       WHEN x.person_name__kana_fold = y.person_name__kana_fold THEN bits_at(w.name, 5)               -- fold exact
-       WHEN x.person_name__kana_fold_long_vowel = y.person_name__kana_fold_long_vowel
-         THEN bits_at(w.name, 4)                                                                      -- same reading
-       WHEN x.person_name__kana_fold IS NULL OR y.person_name__kana_fold IS NULL THEN w.name_after
-       ELSE GREATEST(IF(x.given_name__kana_fold = y.given_name__kana_fold, bits_at(w.name, 2), bits_at(w.name, 0)),
-                     CASE WHEN name_jw_most(x, y) < cut_from(CAST(0.75 AS FLOAT64))
-                            THEN bits_at(w.name, 0)  -- most pairs stop here, so name_jw_most runs once for them
-                          WHEN name_jw_most(x, y) < cut_from(CAST(0.95 AS FLOAT64))
-                            THEN GREATEST(bits_at(w.name, 0), bits_at(w.name, 1))  -- else, fold JW low
-                          ELSE GREATEST(bits_at(w.name, 0), bits_at(w.name, 1), bits_at(w.name, 3))  -- and JW high
-                     END)
-  END
-);
-
--- company_bound takes the company's JW low level only if jaro_winkler_most allows it.
-CREATE OR REPLACE TEMP FUNCTION company_bound(x ANY TYPE, y ANY TYPE, w ANY TYPE) AS (
-  CASE WHEN x.company_name__nfkc_strip_legal_form_kana_fold IS NULL
-            OR y.company_name__nfkc_strip_legal_form_kana_fold IS NULL
-         THEN bits_at(w.company, -1)                                                                  -- missing
-       WHEN x.company_name__nfkc_strip_legal_form_kana_fold = y.company_name__nfkc_strip_legal_form_kana_fold
-         THEN bits_at(w.company, 2)                                                                   -- exact
-       WHEN jaro_winkler_most(x.company_name__nfkc_strip_legal_form_kana_fold,
-                              y.company_name__nfkc_strip_legal_form_kana_fold)
-            >= cut_from(CAST(0.8 AS FLOAT64)) THEN w.company_after
-       ELSE bits_at(w.company, 0)                                                                     -- else
-  END
-);
-
--- address_bound takes "address close" only if the two addresses' lengths differ by two characters or less, and "same
--- postal" only if the postal codes are equal.
-CREATE OR REPLACE TEMP FUNCTION address_bound(x ANY TYPE, y ANY TYPE, w ANY TYPE) AS (
-  CASE WHEN (x.address_code IS NULL OR y.address_code IS NULL)
-            AND (x.address__address IS NULL OR y.address__address IS NULL)
-            AND (x.postal_code IS NULL OR y.postal_code IS NULL) THEN bits_at(w.address, -1)
-       WHEN x.address_code = y.address_code OR x.address__address = y.address__address
-         THEN bits_at(w.address, 3)                                                                   -- same address
-       ELSE GREATEST(bits_at(w.address, 0),                                                           -- else
-                     IF(x.address__address IS NOT NULL AND y.address__address IS NOT NULL
-                        AND ABS(LENGTH(x.address__address) - LENGTH(y.address__address)) <= 2,
-                        bits_at(w.address, 2), bits_at(w.address, 0)),                                -- address close
-                     IF(x.postal_code = y.postal_code, bits_at(w.address, 1), bits_at(w.address, 0)))  -- same postal
-  END
-);
-
--- bound_of adds the prior and each comparison's bound in the model's order, as points_of adds a pair's points. The
--- cheap comparisons (phone, cif and birth) take their own level.
-CREATE OR REPLACE TEMP FUNCTION bound_of(x ANY TYPE, y ANY TYPE, w ANY TYPE) AS (
-  w.prior_bits + name_bound(x, y, w) + company_bound(x, y, w) + address_bound(x, y, w)
-  + bits_at(w.phone, gamma_phone(x, y)) + bits_at(w.cif, gamma_cif(x, y)) + bits_at(w.birth, gamma_birth(x, y))
-);
-
--- could_reach is TRUE if a pair whose points are at most bound could reach floor. bound_of adds its bits in
--- points_of's order, each at least the pair's own level's, so rounding never leaves a pair's bound under its points.
--- A margin under the floor keeps the test safe should the two orders ever part.
-CREATE OR REPLACE TEMP FUNCTION could_reach(bound ANY TYPE, floor ANY TYPE) AS (
-  bound >= floor - CAST(0.000000001 AS FLOAT64)
-);
-
 
 -- 4. The keys this job lists pairs with. key_plan (plan_keys: plan.py's plan) finds the patterns of levels, one of each
 --    comparison, whose points reach @keep_from at the run's size, and keeps, for each, the cheapest generator whose
@@ -489,7 +415,7 @@ CREATE OR REPLACE TEMP TABLE key_costs AS SELECT g, SUM(n - 1) AS cost FROM key_
 -- when: NOT @lookup
 CREATE OR REPLACE TEMP TABLE key_plan AS
 SELECT plan_keys(TO_JSON_STRING(STRUCT(
-  (SELECT ARRAY_AGG(STRUCT(comparison, gamma, label,  -- the same name at its most, as the bound takes it
+  (SELECT ARRAY_AGG(STRUCT(comparison, gamma, label,  -- the same name at its most, as two records hold it
                             IF(comparison = 'name' AND gamma = 6, (SELECT name_most FROM level_bits), bits) AS bits))
    FROM model) AS model,
   (SELECT prior_bits FROM level_bits) AS prior_bits, @keep_from AS floor,
@@ -585,23 +511,20 @@ WHERE a.nth_in_batch <= @oversized AND b.nth_in_block <= @oversized
   AND NOT EXISTS (SELECT 1 FROM listed AS seen WHERE seen.l = LEAST(a.id, b.id) AND seen.r = GREATEST(a.id, b.id));
 
 CREATE OR REPLACE TEMP TABLE gated AS
--- gate_scored holds each sampled pair that the bound keeps, with its points. name_score is name_level's argument.
--- BigQuery has been seen to compute a SQL function's arguments once, before its body, so name_score runs once a pair
--- here; this is observed behaviour, not documented.
+-- gate_scored holds each sampled pair with its points. name_score is name_level's argument. BigQuery has been seen to
+-- compute a SQL function's arguments once, before its body, so name_score runs once a pair here; this is observed
+-- behaviour, not documented.
 WITH gate_scored AS (
   SELECT p.l, p.r,
          points_of(name_level(x, y, name_score(x, y)), nc.n, gamma_company(x, y), gamma_address(x, y),
                    gamma_phone(x, y), gamma_cif(x, y), gamma_birth(x, y), w) AS points
   FROM (SELECT DISTINCT l, r FROM gate_pairs) AS p JOIN compared AS x ON x.id = p.l JOIN compared AS y ON y.id = p.r
   LEFT JOIN name_counts AS nc ON nc.person_name = x.person_name CROSS JOIN level_bits AS w
-  WHERE could_reach(bound_of(x, y, w), @search_floor)
 ),
--- sampled counts every sampled pair of a block, those the bound dropped among them. best and hits read only the pairs
--- scored.
 stats AS (
   SELECT p.g, p.key, COUNT(*) AS sampled, MAX(s.points) AS best,
          COUNT(CASE WHEN s.points >= @search_floor THEN 1 END) AS hits
-  FROM gate_pairs AS p LEFT JOIN gate_scored AS s USING (l, r) GROUP BY p.g, p.key
+  FROM gate_pairs AS p JOIN gate_scored AS s USING (l, r) GROUP BY p.g, p.key
 )
 SELECT z.g, z.key, z.n AS records, pairs_of(z.n) AS pairs,
        COALESCE(s.sampled, 0) AS sampled, s.best, COALESCE(s.hits, 0) AS hits,
@@ -640,9 +563,9 @@ generator_names AS (  -- each mask becomes the generators' names, in their order
 SELECT pairs.l, pairs.r, generator_names.generators FROM pairs JOIN generator_names USING (mask);
 
 
--- 7. The scores. Each candidate that the bound keeps, and every rule pair, gets its levels and its points. The pairs
---    with @keep_from points or more are kept, and so is every rule pair. named is true if a name was compared, the
---    person's or the company's. The batch's pairs are added to the run's scored. Each pair is scored once, in the
+-- 7. The scores. Each candidate, and every rule pair, gets its levels and its points. The pairs with @keep_from points
+--    or more are kept, and so is every rule pair. named is true if a name was compared, the person's or the
+--    company's. The batch's pairs are added to the run's scored. Each pair is scored once, in the
 --    batch that brings its later record, and again in each job that makes one of its records again.
 CREATE OR REPLACE TEMP TABLE batch_pairs AS  -- each of the batch's candidates and rule pairs appears once
 WITH rule_hits AS (
@@ -669,18 +592,17 @@ rule_pairs AS (  -- each pair a rule finds, with the first rule in order that fi
 SELECT l, r, c.generators, p.rule FROM cands AS c FULL JOIN rule_pairs AS p USING (l, r);
 
 CREATE OR REPLACE TEMP TABLE batch_scored AS
-WITH in_bound AS (  -- in_bound computes the names' Jaro–Winkler (s_name) once for each pair the bound keeps
+WITH names_scored AS (  -- names_scored computes the names' Jaro–Winkler (s_name) once a pair
   SELECT p.l, p.r, p.generators, p.rule, x, y, name_score(x, y) AS s_name, nc.n AS name_held
   FROM batch_pairs AS p JOIN compared AS x ON x.id = p.l JOIN compared AS y ON y.id = p.r
-  LEFT JOIN name_counts AS nc ON nc.person_name = x.person_name CROSS JOIN level_bits AS w
-  WHERE p.rule IS NOT NULL OR could_reach(bound_of(x, y, w), @keep_from)
+  LEFT JOIN name_counts AS nc ON nc.person_name = x.person_name
 ),
 levelled AS (
   SELECT l, r, generators, rule, name_held, name_level(x, y, s_name) AS gamma_name,
          gamma_company(x, y) AS gamma_company,
          gamma_address(x, y) AS gamma_address, gamma_phone(x, y) AS gamma_phone, gamma_cif(x, y) AS gamma_cif,
          gamma_birth(x, y) AS gamma_birth
-  FROM in_bound
+  FROM names_scored
 ),
 weighed AS (
   SELECT lv.*,

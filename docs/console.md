@@ -20,25 +20,23 @@ Every file here is written for:
 
 You need the roles *BigQuery User* on the project and *BigQuery Data Editor* on `cif_dm_masked_data`.
 
-## The smoke run: three files, in this order
+## The smoke run: two files, in this order
+
+The whole run is on BigQuery: it learns its model there, and needs no PC.
 
 1. **[data/console/deploy.sql](../data/console/deploy.sql): install nayose.** It makes nayose's functions and its three
    jobs in `cif_dm_masked_data`: `build` (the matching), `match` (the list to review) and `decide` (people's decisions
    read back). It takes about a minute. Run it once, and again with each new version of the repository: a run built by
    an older version is then built again.
-2. **`bigquery_model.sql`, from the PC's run folder (`runs\prod`): the PC's model.** Each build on the PC writes it
-   beside `report.txt`. It makes the table `given_model` in `cif_dm_masked_data`, the model the PC learned (rates and
-   counts, no record's value). The build on BigQuery then keeps that model and learns none. Run it again after each
-   build on the PC; to have BigQuery learn its own model instead, `DROP TABLE` it.
-3. **[data/console/smoke_run.sql](../data/console/smoke_run.sql): the run.** It
+2. **[data/console/smoke_run.sql](../data/console/smoke_run.sql): the run.** It
    1. checks that every column it reads is in the table it reads it from;
    2. makes `input_records`, the table nayose reads, from the first 100,000 `CONT_ID`s: one row a `CONT_ID`, the
       names, birth date and `PERSON_ORG_CODE` of `ext_tbl_contactstd` as they are and the address, phone and CIF
       tables' as lists, as the PC's file holds them;
-   3. runs the build (`CALL build(TRUE)`): it cleans and compares the records, makes their keys, scores the pairs with
-      the PC's model and makes the entities;
-   4. shows the run's counts, and the model it scored with: `the PC model, from given_model`, with `fit_records`
-      125,000, the PC's sample;
+   3. runs the build (`CALL build(TRUE)`): it cleans and compares the records, learns the model, makes the records'
+      keys, scores the pairs and makes the entities;
+   4. shows the run's counts, and the model it scored with: `learned here`. `the PC model, from given_model` means that
+      the dataset holds a PC's model (below);
    5. lists every pair the run kept, from −7 points up (config.toml's `keep_from`), best first, both records side
       by side (their CIF IDs in `customer_id_l` and `customer_id_r`). They stay in the table `matched` of
       `cif_dm_masked_data`. To list fewer, raise the number in `match(-7.0)`: it lists the pairs from that many
@@ -57,16 +55,28 @@ Explorer: the table `matched` of `cif_dm_masked_data`, its *Preview* tab, which 
 1.27 million records, plus its read of the external tables; a first cap, as below, ten times that:
 100 GB (`107374182400`).
 
-The PC and `deploy.sql` must be of the same version of the repository: after downloading a new one, build on the PC
-again and run all three files.
+## A model from a PC instead (optional)
+
+A build on a PC writes `bigquery_model.sql` in its run folder (`runs\prod`), beside `report.txt`. Run between the two
+files, it makes the table `given_model` in `cif_dm_masked_data`: the model the PC learned (rates and counts, no record's
+value). Each build on BigQuery then keeps that model and learns none, until the table goes:
+
+```sql
+DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.given_model;
+```
+
+Run that once if you ran a `bigquery_model.sql` before and now want BigQuery to learn its own model. To keep the PC's,
+the PC and `deploy.sql` must be of the same version of the repository: after downloading a new one, build on the PC
+again and run `bigquery_model.sql` again.
 
 ## When something goes wrong
 
 - **"not found: ext_tbl_contact.FULL_NAME_KANA (in ext_tbl_contactstd)"**, at statement 1 of `smoke_run.sql`: a
   column isn't in the table the file reads it from; the brackets name the tables that hold it. Send the message to
   your technical contact.
-- **"the model given has other levels than this nayose compares"**: the PC's nayose and `deploy.sql` are of different
-  versions. Build on the PC with the version `deploy.sql` came from, and run `bigquery_model.sql` again.
+- **"the model given has other levels than this nayose compares"**: the dataset holds a PC's model (`given_model`) of
+  another version. Drop it, as above, or build on the PC with the version `deploy.sql` came from and run
+  `bigquery_model.sql` again.
 - **"the method, its values or the mapping changed since the run was built"**: a new `deploy.sql` was installed.
   Run `smoke_run.sql` again.
 - **"deploy: the last deploy did not finish"**: `deploy.sql` stopped partway. Run it again.

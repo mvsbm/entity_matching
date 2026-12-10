@@ -32,7 +32,6 @@ CREATE TABLE IF NOT EXISTS records (
   address__address STRING, postal_code__first3 STRING, any_name__initial STRING, given_name__kana_fold STRING,
   address__address_first3 STRING,
   person_name__kana_fold_long_vowel STRING, person_name__kana_fold_one_byte STRING,
-  company_name__nfkc_strip_legal_form_kana_fold_one_byte STRING, address__address_one_byte_hash STRING,
   person_name__kana_fold_long_vowel_last3 STRING, person_name__kana_fold_letters_lo INT64,
   person_name__kana_fold_letters_hi INT64, customer STRING, batch INT64
 ) CLUSTER BY id;  -- On BigQuery, a lookup by ID then reads only the blocks that hold those IDs.
@@ -333,19 +332,11 @@ readings AS (
     NULLIF(SUBSTR(address__address, 1, 3), '') AS address__address_first3,
     NULLIF(REGEXP_REPLACE(REGEXP_REPLACE(person_name__kana_fold, r'([オコソトノホモヨロ])[ウオ]', r'\1ウ'),
                           r'([エケセテネヘメレ])[イエ]', r'\1イ'), '') AS person_name__kana_fold_long_vowel,
-    -- one_byte is the copy that a similarity reads. It is NULL unless the value is katakana alone. Each katakana
-    -- becomes a one-byte character of its own (@one_byte), so DuckDB's own similarity functions, which count bytes,
-    -- compare it character by character. BigQuery's JavaScript functions give the copy the same scores.
+    -- one_byte is the copy that the letters below and near_name read. It is NULL unless the name is katakana alone.
+    -- Each katakana becomes a one-byte character of its own (@one_byte), so DuckDB's own distance, which counts bytes,
+    -- compares it character by character. BigQuery's JavaScript functions give the copy the same distance.
     IF(REGEXP_CONTAINS(person_name__kana_fold, r'^[\x{30a0}-\x{30ff}]+$'), TRANSLATE(person_name__kana_fold, @katakana_block, @one_byte), NULL)
-      AS person_name__kana_fold_one_byte,
-    IF(REGEXP_CONTAINS(company_name__nfkc_strip_legal_form_kana_fold, r'^[\x{30a0}-\x{30ff}]+$'),
-       TRANSLATE(company_name__nfkc_strip_legal_form_kana_fold, @katakana_block, @one_byte), NULL)
-      AS company_name__nfkc_strip_legal_form_kana_fold_one_byte,
-    -- one_byte_hash is the copy that an edit distance reads. It is NULL if the value is ASCII alone, which needs no
-    -- copy. Each character becomes one byte, chosen by its code point, and two characters may share a byte. So the
-    -- copies are never farther apart than the values, and their distance, which DuckDB computes natively, is a cheap
-    -- lower bound on the values' distance (functions.sql).
-    IF(REGEXP_CONTAINS(address__address, r'[^\x00-\x7f]'), one_byte_hash(address__address), NULL) AS address__address_one_byte_hash
+      AS person_name__kana_fold_one_byte
   FROM copies
 ),
 lettered AS (
@@ -362,8 +353,7 @@ SELECT
   customer_id, birth_date, full_name, person_name, company_name,
   person_name__kana_fold, company_name__nfkc_strip_legal_form_kana_fold, address__address, postal_code__first3,
   any_name__initial, given_name__kana_fold, address__address_first3, person_name__kana_fold_long_vowel,
-  person_name__kana_fold_one_byte, company_name__nfkc_strip_legal_form_kana_fold_one_byte,
-  address__address_one_byte_hash,
+  person_name__kana_fold_one_byte,
   NULLIF(SUBSTR(person_name__kana_fold_long_vowel, -3), '') AS person_name__kana_fold_long_vowel_last3,
   IF(person_name__kana_fold_one_byte IS NULL, NULL, letters.lo) AS person_name__kana_fold_letters_lo,
   IF(person_name__kana_fold_one_byte IS NULL, NULL, letters.hi) AS person_name__kana_fold_letters_hi,

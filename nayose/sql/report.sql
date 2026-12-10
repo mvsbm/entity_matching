@@ -86,8 +86,8 @@ FROM sampled_values LEFT JOIN top USING (field) LEFT JOIN looks USING (field)
 GROUP BY field;
 
 -- report_scores counts the batch's pairs by band. A pair scored at @keep_from points or more is in band k if k of
--- @edges are at or below its points. Band -1 counts the rest of the batch's pairs (batch_pairs): those that scored
--- below @keep_from, and those that the bound kept from being scored.
+-- @edges are at or below its points. Band -1 counts the rest of the batch's pairs (batch_pairs), which scored below
+-- @keep_from.
 CREATE OR REPLACE TEMP TABLE report_scores AS
 SELECT band, COUNT(*) AS pairs
 FROM (SELECT ARRAY_LENGTH(ARRAY(SELECT e FROM UNNEST(@edges) AS e WHERE e <= points)) AS band

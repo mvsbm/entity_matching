@@ -235,11 +235,12 @@ def same_functions(duck: DuckDB, bq: BigQuery) -> None:
     a = [*names, "", "サトウ", "ｻﾄｳ", "佐藤", "サトー", "ab", "ヴァ"]
     b = [*names[1:], names[0], "", "サトウ", "サトウ", "佐籐", "サトウ", "ba", "バ"]
     duck.put("pairs", pd.DataFrame({"i": range(len(a)), "a": a, "b": b}))
-    calls = ", ".join([*(f"cl_{n}(a, b)" for n in FUNCTIONS), "er_hash(a)"])
+    calls = ", ".join([*(f"cl_{n}_cut(a, b, {0 if similarity else 99})"  # a threshold every pair passes: exact scores
+                         for n, (similarity, _) in FUNCTIONS.items()), "er_hash(a)"])
     ours = duck.rows(f"SELECT {calls} FROM pairs ORDER BY i")
     theirs = bq.rows(f"SELECT {calls} FROM UNNEST(@a) AS a WITH OFFSET AS i JOIN UNNEST(@b) AS b WITH OFFSET AS j "
                      "ON i = j ORDER BY i", {"a": a, "b": b})
-    same(f"cl_{', cl_'.join(FUNCTIONS)} and er_hash on {len(a)} pairs", ours, theirs)
+    same(f"the comparisons ({', '.join(FUNCTIONS)}) and er_hash on {len(a)} pairs", ours, theirs)
     points = [c for c in range(1, 0x30000) if not 0xD800 <= c <= 0xDFFF]
     got = [n for (n,) in bq.rows("SELECT nfkc(CODE_POINTS_TO_STRING([c])) FROM UNNEST(GENERATE_ARRAY(1, 196607)) AS c "
                                  "WHERE c NOT BETWEEN 55296 AND 57343 ORDER BY c")]

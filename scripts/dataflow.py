@@ -95,8 +95,7 @@ FILES = {  # each SQL file: in short, and in the code
     "score.sql": ("Stage 3: finds the pairs worth comparing and gives each its points. Nothing merges here.",
                   "The rules' pairs (`rule_keys`); the 30 generators' keys (`every_key`: exact, deletion and reading "
                   "keys); the gate on blocks of `oversized` records (kept only if a sample holds a pair at "
-                  "`search_floor`); `bound_of`, an upper bound from cheap tests, so the costly comparisons run only "
-                  "where needed; then each comparison's level and `points_of` (the prior plus each level's bits). "
+                  "`search_floor`); then each comparison's level and `points_of` (the prior plus each level's bits). "
                   "Writes `cands` and `scored` (the pairs from `keep_from` points up, and every rule pair)."),
     "decide.sql": ("Stores people's decisions and groups records into entities from them.",
                    "Reads `given` (`given_text`, `said`) and refuses a wrong file with its fix (`ERROR`); adds to "

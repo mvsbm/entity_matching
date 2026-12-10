@@ -13,7 +13,7 @@ BEGIN
 SELECT ERROR('deploy: the last deploy did not finish; deploy again');
 END;
 
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.cl_jaro_winkler(a STRING, b STRING) RETURNS FLOAT64 LANGUAGE js AS r"""// The character-level comparison functions as DuckDB's twins score them (nayose/engines.py: rapidfuzz 3), for
+CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.cl_jaro_winkler_cut(a STRING, b STRING, threshold FLOAT64) RETURNS FLOAT64 LANGUAGE js AS r"""// The character-level comparison functions as DuckDB's twins score them (nayose/engines.py: rapidfuzz 3), for
 // BigQuery's JavaScript UDFs: each takes two strings (code points, not UTF-16 units). Jaro and Jaro–Winkler are float32s,
 // as rapidfuzz's cpdist returns them, the rest as it does: so the last bit of the double, which rapidfuzz's builds round
 // differently (arm64 fuses Jaro–Winkler's boost into one multiply-add), never reaches a comparison.
@@ -81,13 +81,9 @@ if (typeof module !== "undefined") module.exports = {jaro, jaro_winkler, damerau
 
 return a === null || b === null ? null : jaro_winkler(a, b);""";
 
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.cl_jaro_winkler_cut(a STRING, b STRING, threshold FLOAT64) AS (`YOUR_PROJECT.cif_dm_masked_data`.cl_jaro_winkler(a, b));
-
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.cl_levenshtein(a STRING, b STRING) AS (CAST(EDIT_DISTANCE(a, b) AS FLOAT64));
-
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.cl_levenshtein_cut(a STRING, b STRING, threshold FLOAT64) AS (CAST(LEAST(EDIT_DISTANCE(a, b), FLOOR(threshold) + 1) AS FLOAT64));
 
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.cl_damerau_levenshtein(a STRING, b STRING) RETURNS FLOAT64 LANGUAGE js AS r"""// The character-level comparison functions as DuckDB's twins score them (nayose/engines.py: rapidfuzz 3), for
+CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.cl_damerau_levenshtein_cut(a STRING, b STRING, threshold FLOAT64) RETURNS FLOAT64 LANGUAGE js AS r"""// The character-level comparison functions as DuckDB's twins score them (nayose/engines.py: rapidfuzz 3), for
 // BigQuery's JavaScript UDFs: each takes two strings (code points, not UTF-16 units). Jaro and Jaro–Winkler are float32s,
 // as rapidfuzz's cpdist returns them, the rest as it does: so the last bit of the double, which rapidfuzz's builds round
 // differently (arm64 fuses Jaro–Winkler's boost into one multiply-add), never reaches a comparison.
@@ -155,9 +151,7 @@ if (typeof module !== "undefined") module.exports = {jaro, jaro_winkler, damerau
 
 return a === null || b === null ? null : damerau_levenshtein(a, b);""";
 
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.cl_damerau_levenshtein_cut(a STRING, b STRING, threshold FLOAT64) AS (`YOUR_PROJECT.cif_dm_masked_data`.cl_damerau_levenshtein(a, b));
-
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.cl_hamming(a STRING, b STRING) RETURNS FLOAT64 LANGUAGE js AS r"""// The character-level comparison functions as DuckDB's twins score them (nayose/engines.py: rapidfuzz 3), for
+CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.cl_hamming_cut(a STRING, b STRING, threshold FLOAT64) RETURNS FLOAT64 LANGUAGE js AS r"""// The character-level comparison functions as DuckDB's twins score them (nayose/engines.py: rapidfuzz 3), for
 // BigQuery's JavaScript UDFs: each takes two strings (code points, not UTF-16 units). Jaro and Jaro–Winkler are float32s,
 // as rapidfuzz's cpdist returns them, the rest as it does: so the last bit of the double, which rapidfuzz's builds round
 // differently (arm64 fuses Jaro–Winkler's boost into one multiply-add), never reaches a comparison.
@@ -225,8 +219,6 @@ if (typeof module !== "undefined") module.exports = {jaro, jaro_winkler, damerau
 
 return a === null || b === null ? null : hamming(a, b);""";
 
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.cl_hamming_cut(a STRING, b STRING, threshold FLOAT64) AS (`YOUR_PROJECT.cif_dm_masked_data`.cl_hamming(a, b));
-
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.er_hash(x ANY TYPE) AS (CAST(CONCAT('0x', SUBSTR(TO_HEX(MD5(COALESCE(CAST(x AS STRING), ''))), 1, 15)) AS INT64));
 
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.first_item(a ANY TYPE) AS ((SELECT CAST(x AS STRING) FROM UNNEST(a) AS x WITH OFFSET AS i WHERE x IS NOT NULL ORDER BY i LIMIT 1));
@@ -234,8 +226,6 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.first_item(a ANY TY
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.row_hash(r ANY TYPE) AS (FARM_FINGERPRINT(TO_JSON_STRING(r)));
 
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.nfkc(x STRING) AS (NORMALIZE(x, NFKC));
-
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.one_byte_hash(x STRING) AS (CODE_POINTS_TO_STRING(ARRAY(SELECT 33 + MOD(c, 94) FROM UNNEST(TO_CODE_POINTS(x)) AS c WITH OFFSET AS i ORDER BY i)));
 
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.fit_model(counts STRING, settings STRING, given_fit STRING) RETURNS STRING LANGUAGE python OPTIONS (runtime_version = 'python-3.11', entry_point = 'fit') AS r'''"""Stage 2, fit: learn the Fellegi–Sunter model from the counts fit.sql leaves, to the same numbers Splink 5.0 gives.
 
@@ -856,14 +846,14 @@ def of(pairs: str) -> str:
 -- 2. The model's comparisons, which the fit (stage 2) and the scores call. Each compares two records on its fields,
 --    and takes both records whole, as rows (x and y). Each returns a gamma, the level the pair lands in. The level is
 --    -1 if either side is missing. The other levels count down from the highest to 0, the else level.
---    The cl_* functions compare by character (engines.py). In BigQuery they run as JavaScript, or as BigQuery's own
---    EDIT_DISTANCE for Levenshtein. In DuckDB they run as DuckDB's own functions if both strings take one byte a
+--    The cl_*_cut functions compare by character (engines.py). In BigQuery they run as JavaScript, or as BigQuery's
+--    own EDIT_DISTANCE for Levenshtein. In DuckDB they run as DuckDB's own functions if both strings take one byte a
 --    character, and as rapidfuzz otherwise. A similarity passes at its threshold or above, and a distance passes at
---    its threshold or below. A cl_*_cut function returns the same score if the score passes its threshold. If the
---    score fails, it may return another failing score, so that it can stop early.
---    An edit distance is never less than the difference of the two lengths. Nor is it less than the distance between
---    the strings' one_byte_hash copies (records.sql). So the functions test those first, and skip the call if it
---    can't pass. The levels come out the same. A fuzzy level costs O(L²) a pair, for strings of L characters.
+--    its threshold or below. A score that passes its threshold is exact. If the score fails, another failing score
+--    may come back, so that the function can stop early.
+--    An edit distance is never less than the difference of the two lengths. So the functions test the lengths first,
+--    and skip the call if it can't pass. The levels come out the same. A fuzzy level costs O(L²) a pair, for strings
+--    of L characters.
 --
 -- 3. The rules' fuzzy tests, which score.sql calls. Each says whether two names, companies, addresses or phones are
 --    close enough.
@@ -968,17 +958,6 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.read_value(v STRING
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.cut_from(t FLOAT64) AS (t - CAST(0.000001 AS FLOAT64));
 
 
--- jaro_winkler_of returns the Jaro–Winkler score of a and b, exact at the threshold or above: below it, the score may
--- be returned as 0 instead. It scores their one-byte copies (records.sql) if both have one. The score is the same,
--- because Jaro–Winkler tests characters only for equality, and a copy keeps different characters different. On the
--- copies, DuckDB computes the score with its own function.
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.jaro_winkler_of(a STRING, b STRING, one_byte_a STRING, one_byte_b STRING,
-                                                threshold FLOAT64) RETURNS FLOAT64 AS (
-  IF(one_byte_a IS NOT NULL AND one_byte_b IS NOT NULL, `YOUR_PROJECT.cif_dm_masked_data`.cl_jaro_winkler_cut(one_byte_a, one_byte_b, threshold),
-     `YOUR_PROJECT.cif_dm_masked_data`.cl_jaro_winkler_cut(a, b, threshold))
-);
-
-
 -- The next five functions bound a Jaro–Winkler score from above: if a bound is below a threshold, so is the score.
 -- winkler's parameters are ANY TYPE, as read_value's steps' are, because its arguments nest.
 -- common_start returns the number of leading characters that two strings share, up to 4.
@@ -1041,8 +1020,7 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.name_score(x ANY TY
       OR x.person_name__kana_fold = y.person_name__kana_fold
       OR x.person_name__kana_fold_long_vowel = y.person_name__kana_fold_long_vowel THEN NULL
     WHEN `YOUR_PROJECT.cif_dm_masked_data`.name_jw_most(x, y) < `YOUR_PROJECT.cif_dm_masked_data`.cut_from(CAST(0.75 AS FLOAT64)) THEN CAST(0 AS FLOAT64)  -- the bound rules out 0.75
-    ELSE `YOUR_PROJECT.cif_dm_masked_data`.jaro_winkler_of(x.person_name__kana_fold, y.person_name__kana_fold, x.person_name__kana_fold_one_byte,
-                         y.person_name__kana_fold_one_byte, CAST(0.75 AS FLOAT64))
+    ELSE `YOUR_PROJECT.cif_dm_masked_data`.cl_jaro_winkler_cut(x.person_name__kana_fold, y.person_name__kana_fold, CAST(0.75 AS FLOAT64))
   END
 );
 
@@ -1069,11 +1047,9 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.gamma_company(x ANY
       OR y.company_name__nfkc_strip_legal_form_kana_fold IS NULL THEN -1  -- missing
     WHEN x.company_name__nfkc_strip_legal_form_kana_fold = y.company_name__nfkc_strip_legal_form_kana_fold
       THEN 2  -- exact
-    WHEN `YOUR_PROJECT.cif_dm_masked_data`.jaro_winkler_of(x.company_name__nfkc_strip_legal_form_kana_fold,
-                         y.company_name__nfkc_strip_legal_form_kana_fold,
-                         x.company_name__nfkc_strip_legal_form_kana_fold_one_byte,
-                         y.company_name__nfkc_strip_legal_form_kana_fold_one_byte,
-                         CAST(0.8 AS FLOAT64)) >= CAST(0.8 AS FLOAT64) THEN 1  -- JW low
+    WHEN `YOUR_PROJECT.cif_dm_masked_data`.cl_jaro_winkler_cut(x.company_name__nfkc_strip_legal_form_kana_fold,
+                             y.company_name__nfkc_strip_legal_form_kana_fold,
+                             CAST(0.8 AS FLOAT64)) >= CAST(0.8 AS FLOAT64) THEN 1  -- JW low
     ELSE 0
   END
 );
@@ -1084,9 +1060,6 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.address_close(x ANY
   CASE
     WHEN x.address__address IS NULL OR y.address__address IS NULL
       OR ABS(LENGTH(x.address__address) - LENGTH(y.address__address)) > 2 THEN FALSE
-    WHEN x.address__address_one_byte_hash IS NULL OR y.address__address_one_byte_hash IS NULL
-      THEN `YOUR_PROJECT.cif_dm_masked_data`.cl_levenshtein_cut(x.address__address, y.address__address, 2) <= 2
-    WHEN `YOUR_PROJECT.cif_dm_masked_data`.cl_levenshtein_cut(x.address__address_one_byte_hash, y.address__address_one_byte_hash, 2) > 2 THEN FALSE
     ELSE `YOUR_PROJECT.cif_dm_masked_data`.cl_levenshtein_cut(x.address__address, y.address__address, 2) <= 2
   END
 );
@@ -1167,9 +1140,9 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.gamma_birth(x ANY T
 -- near_name is TRUE if two persons' folded names are at most two edits apart (Damerau–Levenshtein). near_company is
 -- TRUE if two companies' names are at most one edit apart (Levenshtein). near_address is TRUE if two addresses score
 -- 0.9 or more by Jaro–Winkler, and near_phone if two phones are one digit off (Hamming). Each tests equality first,
--- then the lengths (near_address skips them), and calls the distance last. near_name and near_company compare the
--- one-byte copies if both values have one. Each test has its own CASE branch, so the distance is computed only if the
--- cheaper tests don't settle the answer.
+-- then the lengths (near_address skips them), and calls the distance last. near_name compares the one-byte copies if
+-- both names have one. Each test has its own CASE branch, so the distance is computed only if the cheaper tests don't
+-- settle the answer.
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.near_name(x ANY TYPE, y ANY TYPE) AS (
   CASE
     WHEN x.person_name__kana_fold IS NULL OR y.person_name__kana_fold IS NULL THEN FALSE
@@ -1189,12 +1162,8 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.near_company(x ANY 
     WHEN x.company_name__nfkc_strip_legal_form_kana_fold = y.company_name__nfkc_strip_legal_form_kana_fold THEN TRUE
     WHEN ABS(LENGTH(x.company_name__nfkc_strip_legal_form_kana_fold)
              - LENGTH(y.company_name__nfkc_strip_legal_form_kana_fold)) > 1 THEN FALSE
-    ELSE IF(x.company_name__nfkc_strip_legal_form_kana_fold_one_byte IS NOT NULL
-              AND y.company_name__nfkc_strip_legal_form_kana_fold_one_byte IS NOT NULL,
-            `YOUR_PROJECT.cif_dm_masked_data`.cl_levenshtein_cut(x.company_name__nfkc_strip_legal_form_kana_fold_one_byte,
-                               y.company_name__nfkc_strip_legal_form_kana_fold_one_byte, 1),
-            `YOUR_PROJECT.cif_dm_masked_data`.cl_levenshtein_cut(x.company_name__nfkc_strip_legal_form_kana_fold,
-                               y.company_name__nfkc_strip_legal_form_kana_fold, 1)) <= 1
+    ELSE `YOUR_PROJECT.cif_dm_masked_data`.cl_levenshtein_cut(x.company_name__nfkc_strip_legal_form_kana_fold,
+                            y.company_name__nfkc_strip_legal_form_kana_fold, 1) <= 1
   END
 );
 
@@ -1233,8 +1202,8 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.records_for_pairs(m
 
 
 -- bits_at returns level gamma's bits from one of level_bits' arrays, as functions.sql numbers the levels. A missing
--- side (level -1) is at OFFSET(0) and weighs 0. gamma is ANY TYPE, as is could_reach's bound, because DuckDB binds a
--- typed parameter's argument twice, and these arguments are whole comparisons.
+-- side (level -1) is at OFFSET(0) and weighs 0. gamma is ANY TYPE, because DuckDB binds a typed parameter's argument
+-- twice, and these arguments are whole comparisons.
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.bits_at(levels ANY TYPE, gamma ANY TYPE) AS (levels[OFFSET(gamma + 1)]);
 
 
@@ -1261,80 +1230,6 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.probability_of(poin
   CASE WHEN points >= 0 THEN CAST(1 AS FLOAT64) / (CAST(1 AS FLOAT64) + POWER(CAST(2 AS FLOAT64), -points))
        ELSE POWER(CAST(2 AS FLOAT64), points) / (CAST(1 AS FLOAT64) + POWER(CAST(2 AS FLOAT64), points))
   END
-);
-
-
--- The next four functions give an upper bound of a pair's points from cheap tests alone: equalities, lengths, the
--- names' letters and the cheap comparisons' own levels. If a leading equality settles a fuzzy comparison's level, the
--- bound takes that level. Otherwise it takes the best level the comparison can still reach. A Jaro–Winkler level
--- counts only if name_jw_most or jaro_winkler_most, the most the score can be, reaches cut_from of its threshold,
--- as a cl_* cut does. No pair that the bound rules out could reach the floor it is tested against, so the costly
--- comparisons run only on the pairs it keeps.
--- name_bound takes the given name's level if the given names are equal (else the else level), or the best
--- Jaro–Winkler level that the names' letters still allow, whichever is higher.
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.name_bound(x ANY TYPE, y ANY TYPE, w ANY TYPE) AS (
-  CASE WHEN x.person_name IS NULL OR y.person_name IS NULL THEN `YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.name, -1)
-       WHEN x.person_name = y.person_name THEN w.name_most                                            -- exact
-       WHEN x.person_name__kana_fold = y.person_name__kana_fold THEN `YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.name, 5)               -- fold exact
-       WHEN x.person_name__kana_fold_long_vowel = y.person_name__kana_fold_long_vowel
-         THEN `YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.name, 4)                                                                      -- same reading
-       WHEN x.person_name__kana_fold IS NULL OR y.person_name__kana_fold IS NULL THEN w.name_after
-       ELSE GREATEST(IF(x.given_name__kana_fold = y.given_name__kana_fold, `YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.name, 2), `YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.name, 0)),
-                     CASE WHEN `YOUR_PROJECT.cif_dm_masked_data`.name_jw_most(x, y) < `YOUR_PROJECT.cif_dm_masked_data`.cut_from(CAST(0.75 AS FLOAT64))
-                            THEN `YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.name, 0)  -- most pairs stop here, so name_jw_most runs once for them
-                          WHEN `YOUR_PROJECT.cif_dm_masked_data`.name_jw_most(x, y) < `YOUR_PROJECT.cif_dm_masked_data`.cut_from(CAST(0.95 AS FLOAT64))
-                            THEN GREATEST(`YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.name, 0), `YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.name, 1))  -- else, fold JW low
-                          ELSE GREATEST(`YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.name, 0), `YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.name, 1), `YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.name, 3))  -- and JW high
-                     END)
-  END
-);
-
-
--- company_bound takes the company's JW low level only if jaro_winkler_most allows it.
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.company_bound(x ANY TYPE, y ANY TYPE, w ANY TYPE) AS (
-  CASE WHEN x.company_name__nfkc_strip_legal_form_kana_fold IS NULL
-            OR y.company_name__nfkc_strip_legal_form_kana_fold IS NULL
-         THEN `YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.company, -1)                                                                  -- missing
-       WHEN x.company_name__nfkc_strip_legal_form_kana_fold = y.company_name__nfkc_strip_legal_form_kana_fold
-         THEN `YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.company, 2)                                                                   -- exact
-       WHEN `YOUR_PROJECT.cif_dm_masked_data`.jaro_winkler_most(x.company_name__nfkc_strip_legal_form_kana_fold,
-                              y.company_name__nfkc_strip_legal_form_kana_fold)
-            >= `YOUR_PROJECT.cif_dm_masked_data`.cut_from(CAST(0.8 AS FLOAT64)) THEN w.company_after
-       ELSE `YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.company, 0)                                                                     -- else
-  END
-);
-
-
--- address_bound takes "address close" only if the two addresses' lengths differ by two characters or less, and "same
--- postal" only if the postal codes are equal.
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.address_bound(x ANY TYPE, y ANY TYPE, w ANY TYPE) AS (
-  CASE WHEN (x.address_code IS NULL OR y.address_code IS NULL)
-            AND (x.address__address IS NULL OR y.address__address IS NULL)
-            AND (x.postal_code IS NULL OR y.postal_code IS NULL) THEN `YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.address, -1)
-       WHEN x.address_code = y.address_code OR x.address__address = y.address__address
-         THEN `YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.address, 3)                                                                   -- same address
-       ELSE GREATEST(`YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.address, 0),                                                           -- else
-                     IF(x.address__address IS NOT NULL AND y.address__address IS NOT NULL
-                        AND ABS(LENGTH(x.address__address) - LENGTH(y.address__address)) <= 2,
-                        `YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.address, 2), `YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.address, 0)),                                -- address close
-                     IF(x.postal_code = y.postal_code, `YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.address, 1), `YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.address, 0)))  -- same postal
-  END
-);
-
-
--- bound_of adds the prior and each comparison's bound in the model's order, as points_of adds a pair's points. The
--- cheap comparisons (phone, cif and birth) take their own level.
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.bound_of(x ANY TYPE, y ANY TYPE, w ANY TYPE) AS (
-  w.prior_bits + `YOUR_PROJECT.cif_dm_masked_data`.name_bound(x, y, w) + `YOUR_PROJECT.cif_dm_masked_data`.company_bound(x, y, w) + `YOUR_PROJECT.cif_dm_masked_data`.address_bound(x, y, w)
-  + `YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.phone, `YOUR_PROJECT.cif_dm_masked_data`.gamma_phone(x, y)) + `YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.cif, `YOUR_PROJECT.cif_dm_masked_data`.gamma_cif(x, y)) + `YOUR_PROJECT.cif_dm_masked_data`.bits_at(w.birth, `YOUR_PROJECT.cif_dm_masked_data`.gamma_birth(x, y))
-);
-
-
--- could_reach is TRUE if a pair whose points are at most bound could reach floor. bound_of adds its bits in
--- points_of's order, each at least the pair's own level's, so rounding never leaves a pair's bound under its points.
--- A margin under the floor keeps the test safe should the two orders ever part.
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.could_reach(bound ANY TYPE, floor ANY TYPE) AS (
-  bound >= floor - CAST(0.000000001 AS FLOAT64)
 );
 
 -- The match job. It makes one table of pairs for people to decide on, with the highest points first. The table holds
@@ -1436,7 +1331,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '8e545df207d8f7d54d3999edc19a23a13350e769a0d6b1985a45d36f34c52c21', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '20d0431d25e33d1a55737decaa448062fcbf4255fb05cf7a41f836b41b37e8d4', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 IF v_new_run AND EXISTS (SELECT 1 FROM `YOUR_PROJECT.cif_dm_masked_data`.INFORMATION_SCHEMA.TABLES WHERE table_name = 'given_model') THEN
 SET v_refit = FALSE;
@@ -1595,7 +1490,6 @@ CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.cif_dm_masked_data`.records (
   address__address STRING, postal_code__first3 STRING, any_name__initial STRING, given_name__kana_fold STRING,
   address__address_first3 STRING,
   person_name__kana_fold_long_vowel STRING, person_name__kana_fold_one_byte STRING,
-  company_name__nfkc_strip_legal_form_kana_fold_one_byte STRING, address__address_one_byte_hash STRING,
   person_name__kana_fold_long_vowel_last3 STRING, person_name__kana_fold_letters_lo INT64,
   person_name__kana_fold_letters_hi INT64, customer STRING, batch INT64
 ) CLUSTER BY id;  -- On BigQuery, a lookup by ID then reads only the blocks that hold those IDs.;
@@ -1903,19 +1797,11 @@ readings AS (
     NULLIF(SUBSTR(address__address, 1, 3), '') AS address__address_first3,
     NULLIF(REGEXP_REPLACE(REGEXP_REPLACE(person_name__kana_fold, r'([オコソトノホモヨロ])[ウオ]', r'\1ウ'),
                           r'([エケセテネヘメレ])[イエ]', r'\1イ'), '') AS person_name__kana_fold_long_vowel,
-    -- one_byte is the copy that a similarity reads. It is NULL unless the value is katakana alone. Each katakana
-    -- becomes a one-byte character of its own (v_one_byte), so DuckDB's own similarity functions, which count bytes,
-    -- compare it character by character. BigQuery's JavaScript functions give the copy the same scores.
+    -- one_byte is the copy that the letters below and near_name read. It is NULL unless the name is katakana alone.
+    -- Each katakana becomes a one-byte character of its own (v_one_byte), so DuckDB's own distance, which counts bytes,
+    -- compares it character by character. BigQuery's JavaScript functions give the copy the same distance.
     IF(REGEXP_CONTAINS(person_name__kana_fold, r'^[\x{30a0}-\x{30ff}]+$'), TRANSLATE(person_name__kana_fold, v_katakana_block, v_one_byte), NULL)
-      AS person_name__kana_fold_one_byte,
-    IF(REGEXP_CONTAINS(company_name__nfkc_strip_legal_form_kana_fold, r'^[\x{30a0}-\x{30ff}]+$'),
-       TRANSLATE(company_name__nfkc_strip_legal_form_kana_fold, v_katakana_block, v_one_byte), NULL)
-      AS company_name__nfkc_strip_legal_form_kana_fold_one_byte,
-    -- one_byte_hash is the copy that an edit distance reads. It is NULL if the value is ASCII alone, which needs no
-    -- copy. Each character becomes one byte, chosen by its code point, and two characters may share a byte. So the
-    -- copies are never farther apart than the values, and their distance, which DuckDB computes natively, is a cheap
-    -- lower bound on the values' distance (functions.sql).
-    IF(REGEXP_CONTAINS(address__address, r'[^\x00-\x7f]'), `YOUR_PROJECT.cif_dm_masked_data`.one_byte_hash(address__address), NULL) AS address__address_one_byte_hash
+      AS person_name__kana_fold_one_byte
   FROM copies
 ),
 lettered AS (
@@ -1932,8 +1818,7 @@ SELECT
   customer_id, birth_date, full_name, person_name, company_name,
   person_name__kana_fold, company_name__nfkc_strip_legal_form_kana_fold, address__address, postal_code__first3,
   any_name__initial, given_name__kana_fold, address__address_first3, person_name__kana_fold_long_vowel,
-  person_name__kana_fold_one_byte, company_name__nfkc_strip_legal_form_kana_fold_one_byte,
-  address__address_one_byte_hash,
+  person_name__kana_fold_one_byte,
   NULLIF(SUBSTR(person_name__kana_fold_long_vowel, -3), '') AS person_name__kana_fold_long_vowel_last3,
   IF(person_name__kana_fold_one_byte IS NULL, NULL, letters.lo) AS person_name__kana_fold_letters_lo,
   IF(person_name__kana_fold_one_byte IS NULL, NULL, letters.hi) AS person_name__kana_fold_letters_hi,
@@ -1986,9 +1871,8 @@ CREATE OR REPLACE VIEW `YOUR_PROJECT.cif_dm_masked_data`.compared AS
 SELECT
   id, person_name, full_name, given_name__kana_fold, person_name__kana_fold, person_name__kana_fold_long_vowel,
   person_name__kana_fold_one_byte, person_name__kana_fold_letters_lo, person_name__kana_fold_letters_hi,
-  company_name, company_name__nfkc_strip_legal_form_kana_fold,
-  company_name__nfkc_strip_legal_form_kana_fold_one_byte, address_code, address__address,
-  address__address_one_byte_hash, postal_code, phone, other_phone, customer_id, birth_date
+  company_name, company_name__nfkc_strip_legal_form_kana_fold, address_code, address__address, postal_code, phone,
+  other_phone, customer_id, birth_date
 FROM `YOUR_PROJECT.cif_dm_masked_data`.records;
 
 -- A build given a model (v_refit false) learns none, so its sample is empty.
@@ -2691,8 +2575,7 @@ END IF;
 
 -- 3. The model's bits, as a score reads them. level_bits holds the prior and, for each comparison, an array of
 --    its levels' bits. Level γ's bits are at OFFSET(γ + 1), so the missing level, -1, is at OFFSET(0) and weighs 0.
---    points_of gives a pair's points, the prior plus its levels' bits, added in the model's order. bound_of gives an
---    upper bound of a pair's points from cheap tests alone.
+--    points_of gives a pair's points, the prior plus its levels' bits, added in the model's order.
 --    Each array lists the model's levels in order of gamma, so OFFSET(γ + 1) is level γ only if model holds every
 --    gamma of the comparison from 0 up, without a gap. It does: fit.sql writes a row for each of functions.sql's
 --    levels.
@@ -2700,7 +2583,7 @@ END IF;
 --    records of a name n of the run's named records hold share it by chance (n − 1)/(named − 1) of the time, its u,
 --    against the level's u for a name at large; weighed over the records, the names' u average to the level's. So the
 --    pair's bits are the level's, plus log2(the level's u / the name's u): name_most − log2(n − 1), name_most being a
---    name two records hold, the most the level gives, which the bound, the gate and the key plan take.
+--    name two records hold, the most the level gives, which the key plan takes.
 
 -- name_counts gives each name the run's records that hold it, the batch's among them. A lookup reads the run's.
 -- shortcut: it is counted again from records each job, a scan of every name; keep it by batch should an update's
@@ -2730,13 +2613,9 @@ SELECT
   ARRAY_CONCAT([CAST(0 AS FLOAT64)], ARRAY(SELECT bits FROM `YOUR_PROJECT.cif_dm_masked_data`.model WHERE comparison = 'phone' ORDER BY gamma)) AS phone,
   ARRAY_CONCAT([CAST(0 AS FLOAT64)], ARRAY(SELECT bits FROM `YOUR_PROJECT.cif_dm_masked_data`.model WHERE comparison = 'cif' ORDER BY gamma)) AS cif,
   ARRAY_CONCAT([CAST(0 AS FLOAT64)], ARRAY(SELECT bits FROM `YOUR_PROJECT.cif_dm_masked_data`.model WHERE comparison = 'birth' ORDER BY gamma)) AS birth,
-  -- Each *_after is the most bits a fuzzy comparison can still earn once its leading equalities fail.
-  (SELECT MAX(bits) FROM `YOUR_PROJECT.cif_dm_masked_data`.model WHERE comparison = 'name' AND gamma <= 3) AS name_after,
-  (SELECT MAX(bits) FROM `YOUR_PROJECT.cif_dm_masked_data`.model WHERE comparison = 'company' AND gamma <= 1) AS company_after,
   (SELECT m.bits + LOG(m.file_u * GREATEST(size.named - 1, 1), 2) FROM `YOUR_PROJECT.cif_dm_masked_data`.model AS m, size
    WHERE m.comparison = 'name' AND m.gamma = 6) AS name_most;
 IF v_condition_3 THEN
-
 
 -- 4. The keys this job lists pairs with. key_plan (plan_keys: plan.py's plan) finds the patterns of levels, one of each
 --    comparison, whose points reach v_keep_from at the run's size, and keeps, for each, the cheapest generator whose
@@ -2766,7 +2645,7 @@ END IF;
 
 CREATE OR REPLACE TEMP TABLE key_plan AS
 SELECT `YOUR_PROJECT.cif_dm_masked_data`.plan_keys(TO_JSON_STRING(STRUCT(
-  (SELECT ARRAY_AGG(STRUCT(comparison, gamma, label,  -- the same name at its most, as the bound takes it
+  (SELECT ARRAY_AGG(STRUCT(comparison, gamma, label,  -- the same name at its most, as two records hold it
                             IF(comparison = 'name' AND gamma = 6, (SELECT name_most FROM level_bits), bits) AS bits))
    FROM `YOUR_PROJECT.cif_dm_masked_data`.model) AS model,
   (SELECT prior_bits FROM level_bits) AS prior_bits, v_keep_from AS floor,
@@ -2861,23 +2740,20 @@ WHERE a.nth_in_batch <= v_oversized AND b.nth_in_block <= v_oversized
   AND NOT EXISTS (SELECT 1 FROM listed AS seen WHERE seen.l = LEAST(a.id, b.id) AND seen.r = GREATEST(a.id, b.id));
 
 CREATE OR REPLACE TEMP TABLE gated AS
--- gate_scored holds each sampled pair that the bound keeps, with its points. name_score is name_level's argument.
--- BigQuery has been seen to compute a SQL function's arguments once, before its body, so name_score runs once a pair
--- here; this is observed behaviour, not documented.
+-- gate_scored holds each sampled pair with its points. name_score is name_level's argument. BigQuery has been seen to
+-- compute a SQL function's arguments once, before its body, so name_score runs once a pair here; this is observed
+-- behaviour, not documented.
 WITH gate_scored AS (
   SELECT p.l, p.r,
          `YOUR_PROJECT.cif_dm_masked_data`.points_of(`YOUR_PROJECT.cif_dm_masked_data`.name_level(x, y, `YOUR_PROJECT.cif_dm_masked_data`.name_score(x, y)), nc.n, `YOUR_PROJECT.cif_dm_masked_data`.gamma_company(x, y), `YOUR_PROJECT.cif_dm_masked_data`.gamma_address(x, y),
                    `YOUR_PROJECT.cif_dm_masked_data`.gamma_phone(x, y), `YOUR_PROJECT.cif_dm_masked_data`.gamma_cif(x, y), `YOUR_PROJECT.cif_dm_masked_data`.gamma_birth(x, y), w) AS points
   FROM (SELECT DISTINCT l, r FROM gate_pairs) AS p JOIN `YOUR_PROJECT.cif_dm_masked_data`.compared AS x ON x.id = p.l JOIN `YOUR_PROJECT.cif_dm_masked_data`.compared AS y ON y.id = p.r
   LEFT JOIN `YOUR_PROJECT.cif_dm_masked_data`.name_counts AS nc ON nc.person_name = x.person_name CROSS JOIN level_bits AS w
-  WHERE `YOUR_PROJECT.cif_dm_masked_data`.could_reach(`YOUR_PROJECT.cif_dm_masked_data`.bound_of(x, y, w), v_search_floor)
 ),
--- sampled counts every sampled pair of a block, those the bound dropped among them. best and hits read only the pairs
--- scored.
 stats AS (
   SELECT p.g, p.key, COUNT(*) AS sampled, MAX(s.points) AS best,
          COUNT(CASE WHEN s.points >= v_search_floor THEN 1 END) AS hits
-  FROM gate_pairs AS p LEFT JOIN gate_scored AS s USING (l, r) GROUP BY p.g, p.key
+  FROM gate_pairs AS p JOIN gate_scored AS s USING (l, r) GROUP BY p.g, p.key
 )
 SELECT z.g, z.key, z.n AS records, `YOUR_PROJECT.cif_dm_masked_data`.pairs_of(z.n) AS pairs,
        COALESCE(s.sampled, 0) AS sampled, s.best, COALESCE(s.hits, 0) AS hits,
@@ -2916,9 +2792,9 @@ generator_names AS (  -- each mask becomes the generators' names, in their order
 SELECT pairs.l, pairs.r, generator_names.generators FROM pairs JOIN generator_names USING (mask);
 
 
--- 7. The scores. Each candidate that the bound keeps, and every rule pair, gets its levels and its points. The pairs
---    with v_keep_from points or more are kept, and so is every rule pair. named is true if a name was compared, the
---    person's or the company's. The batch's pairs are added to the run's scored. Each pair is scored once, in the
+-- 7. The scores. Each candidate, and every rule pair, gets its levels and its points. The pairs with v_keep_from points
+--    or more are kept, and so is every rule pair. named is true if a name was compared, the person's or the
+--    company's. The batch's pairs are added to the run's scored. Each pair is scored once, in the
 --    batch that brings its later record, and again in each job that makes one of its records again.
 CREATE OR REPLACE TEMP TABLE batch_pairs AS  -- each of the batch's candidates and rule pairs appears once
 WITH rule_hits AS (
@@ -2945,18 +2821,17 @@ rule_pairs AS (  -- each pair a rule finds, with the first rule in order that fi
 SELECT l, r, c.generators, p.rule FROM `YOUR_PROJECT.cif_dm_masked_data`.cands AS c FULL JOIN rule_pairs AS p USING (l, r);
 
 CREATE OR REPLACE TEMP TABLE batch_scored AS
-WITH in_bound AS (  -- in_bound computes the names' Jaro–Winkler (s_name) once for each pair the bound keeps
+WITH names_scored AS (  -- names_scored computes the names' Jaro–Winkler (s_name) once a pair
   SELECT p.l, p.r, p.generators, p.rule, x, y, `YOUR_PROJECT.cif_dm_masked_data`.name_score(x, y) AS s_name, nc.n AS name_held
   FROM batch_pairs AS p JOIN `YOUR_PROJECT.cif_dm_masked_data`.compared AS x ON x.id = p.l JOIN `YOUR_PROJECT.cif_dm_masked_data`.compared AS y ON y.id = p.r
-  LEFT JOIN `YOUR_PROJECT.cif_dm_masked_data`.name_counts AS nc ON nc.person_name = x.person_name CROSS JOIN level_bits AS w
-  WHERE p.rule IS NOT NULL OR `YOUR_PROJECT.cif_dm_masked_data`.could_reach(`YOUR_PROJECT.cif_dm_masked_data`.bound_of(x, y, w), v_keep_from)
+  LEFT JOIN `YOUR_PROJECT.cif_dm_masked_data`.name_counts AS nc ON nc.person_name = x.person_name
 ),
 levelled AS (
   SELECT l, r, generators, rule, name_held, `YOUR_PROJECT.cif_dm_masked_data`.name_level(x, y, s_name) AS gamma_name,
          `YOUR_PROJECT.cif_dm_masked_data`.gamma_company(x, y) AS gamma_company,
          `YOUR_PROJECT.cif_dm_masked_data`.gamma_address(x, y) AS gamma_address, `YOUR_PROJECT.cif_dm_masked_data`.gamma_phone(x, y) AS gamma_phone, `YOUR_PROJECT.cif_dm_masked_data`.gamma_cif(x, y) AS gamma_cif,
          `YOUR_PROJECT.cif_dm_masked_data`.gamma_birth(x, y) AS gamma_birth
-  FROM in_bound
+  FROM names_scored
 ),
 weighed AS (
   SELECT lv.*,
@@ -3111,8 +2986,8 @@ FROM sampled_values LEFT JOIN top USING (field) LEFT JOIN looks USING (field)
 GROUP BY field;
 
 -- report_scores counts the batch's pairs by band. A pair scored at v_keep_from points or more is in band k if k of
--- v_edges are at or below its points. Band -1 counts the rest of the batch's pairs (batch_pairs): those that scored
--- below v_keep_from, and those that the bound kept from being scored.
+-- v_edges are at or below its points. Band -1 counts the rest of the batch's pairs (batch_pairs), which scored below
+-- v_keep_from.
 CREATE OR REPLACE TEMP TABLE report_scores AS
 SELECT band, COUNT(*) AS pairs
 FROM (SELECT ARRAY_LENGTH(ARRAY(SELECT e FROM UNNEST(v_edges) AS e WHERE e <= points)) AS band
@@ -3156,14 +3031,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.cif_dm_masked_data`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT '8e545df207d8f7d54d3999edc19a23a13350e769a0d6b1985a45d36f34c52c21' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT '20d0431d25e33d1a55737decaa448062fcbf4255fb05cf7a41f836b41b37e8d4' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '8e545df207d8f7d54d3999edc19a23a13350e769a0d6b1985a45d36f34c52c21', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '20d0431d25e33d1a55737decaa448062fcbf4255fb05cf7a41f836b41b37e8d4', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -3260,7 +3135,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '8e545df207d8f7d54d3999edc19a23a13350e769a0d6b1985a45d36f34c52c21', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '20d0431d25e33d1a55737decaa448062fcbf4255fb05cf7a41f836b41b37e8d4', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

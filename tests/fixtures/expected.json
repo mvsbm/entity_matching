@@ -107,15 +107,6 @@
    "3.5"
   ]
  },
- "one_byte_hash": [
-  "d9rhp/_#u\"RNRNR",
-  "`ab",
-  "^qO",
-  null,
-  "<)i",
-  "$%&",
-  "d9rhp/_#u\"RNRNR"
- ],
  "comparisons": {
   "jaro_winkler": "a995faa5bf9c323c",
   "jaro_winkler, 0.8": "12445f54a5843c2b",
@@ -132,5 +123,5 @@
  },
  "model_whole": "b1c4a8768b8516e5",
  "model_sampled": "a8c84ed83870a8dd",
- "handmade_records": "276:d45fb693ce8a0b9f"
+ "handmade_records": "276:d2bd053b6080a749"
 }

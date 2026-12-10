@@ -12,6 +12,7 @@ import pytest
 from nayose.engines import BUILT_IN, FUNCTIONS, STRINGS, DuckDB
 
 EXPECTED = json.loads((Path(__file__).parent / "fixtures" / "expected.json").read_text(encoding="utf-8"))
+EXACT = {True: "0", False: "99"}  # by FUNCTIONS' kind, a threshold that every score here passes: the score is exact
 
 
 def pairs(n: int, seed: int = 0) -> list[tuple[str, str]]:
@@ -50,7 +51,7 @@ def test_the_comparisons_score_as_recorded_to_the_last_bit(duck):
     duck.con.register("t", pd.DataFrame(pairs(5_000), columns=["a", "b"], dtype="string").assign(i=range(5_000)))
     for name, (similarity, _) in FUNCTIONS.items():
         for cut in ("", ", 0.8" if similarity else ", 1", ", 0.95" if similarity else ", 2"):
-            rows = duck.con.execute(f"SELECT cl_{name}{'_cut' if cut else ''}(a, b{cut}) FROM t ORDER BY i").fetchall()
+            rows = duck.con.execute(f"SELECT cl_{name}_cut(a, b{cut or ', ' + EXACT[similarity]}) FROM t ORDER BY i").fetchall()
             assert hashlib.sha256(repr(rows).encode()).hexdigest()[:16] == EXPECTED["comparisons"][f"{name}{cut}"], (name, cut)
 
 
@@ -63,7 +64,8 @@ def test_duckdb_s_own_comparisons_answer_where_both_strings_are_a_byte_a_charact
     for name, (similarity, _) in FUNCTIONS.items():
         for cut in ("0.75", "0.95") if similarity else ("1", "2"):
             test = ">=" if similarity else "<="
-            assert duck.con.execute(f"""SELECT a, b FROM t3 WHERE cl_{name}(a, b) IS DISTINCT FROM twin_{name}(a, b)
+            assert duck.con.execute(f"""SELECT a, b FROM t3
+                WHERE cl_{name}_cut(a, b, {EXACT[similarity]}) IS DISTINCT FROM twin_{name}_cut(a, b, {EXACT[similarity]})
                 OR (cl_{name}_cut(a, b, {cut}) {test} {cut}) IS DISTINCT FROM (twin_{name}_cut(a, b, {cut}) {test} {cut})""").fetchall() == [], name
     assert duck.con.execute("SELECT COUNT(*) FROM t3 WHERE strlen(a) = length(a) AND strlen(b) = length(b) AND a <> '' AND b <> ''").fetchall()[0][0] > 1_000
 
@@ -76,15 +78,8 @@ def test_javascript_scores_as_the_duckdb_twins_do(duck):
     duck.con.register("t2", pd.DataFrame(given, columns=["a", "b"], dtype="string").assign(i=range(len(given))))
     for name in (n for n in FUNCTIONS if n not in BUILT_IN):  # BigQuery's own: deploy/smoke.py checks it there
         got = json.loads(ctx.eval(f"JSON.stringify({json.dumps(given, ensure_ascii=False)}.map(([a, b]) => {name}(a, b)))"))
-        want = [x for (x,) in duck.con.execute(f"SELECT cl_{name}(a, b) FROM t2 ORDER BY i").fetchall()]
+        want = [x for (x,) in duck.con.execute(f"SELECT cl_{name}_cut(a, b, {EXACT[FUNCTIONS[name][0]]}) FROM t2 ORDER BY i").fetchall()]
         assert [(a, b) for (a, b), g, w in zip(given, got, want, strict=True) if g != w] == [], name
-
-
-def test_the_one_byte_hash_is_as_recorded(duck):
-    values = ["東京都千代田区丸の内1-1-1", "ｱｲｳ", "サトウ", None, "𠮷野家", "abc", "東京都千代田区丸の内1-1-1"]
-    got = [r[0] for r in duck.con.execute("SELECT one_byte_hash(x) FROM (SELECT unnest(?) AS x)", [values]).fetchall()]
-    assert got == EXPECTED["one_byte_hash"]
-    assert got[0] == got[-1] and all(c.isascii() for c in got[0])
 
 
 def test_the_portable_hash_and_nfkc(duck):
@@ -102,8 +97,8 @@ def test_a_name_s_jaro_winkler_never_passes_the_most_its_letters_allow(tmp_path,
     pd.concat([named, typo]).to_parquet(tmp_path / "in.parquet", index=False)
     engine = DuckDB()
     nayose.records(engine, [tmp_path / "in.parquet"])
-    got = engine.rows("""SELECT COUNT(*), COUNT(CASE WHEN name_jw_most(x, y) < cl_jaro_winkler(x.person_name__kana_fold, y.person_name__kana_fold)
-                                                     - CAST(0.000001 AS FLOAT64) THEN 1 END),
+    got = engine.rows("""SELECT COUNT(*), COUNT(CASE WHEN name_jw_most(x, y) < cl_jaro_winkler_cut(x.person_name__kana_fold, y.person_name__kana_fold,
+                                                     CAST(0 AS FLOAT64)) - CAST(0.000001 AS FLOAT64) THEN 1 END),
                                 COUNT(CASE WHEN name_jw_most(x, y) < CAST(0.75 AS FLOAT64) THEN 1 END)
                          FROM records AS x JOIN records AS y ON x.id < y.id
                          WHERE x.person_name__kana_fold IS NOT NULL AND y.person_name__kana_fold IS NOT NULL""")
