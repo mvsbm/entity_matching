@@ -30,6 +30,8 @@ jobs:
           enable-cache: true
           cache-dependency-glob: requirements.txt
       - run: uv pip install --system -r requirements.txt
+      - name: Dataform's own compiler, for tests/test_dataform.py, in the version workflow_settings.yaml names
+        run: npm install --global --ignore-scripts "@dataform/cli@$(sed -n 's/^dataformCoreVersion: \([^ ]*\).*/\1/p' workflow_settings.yaml)"
       - run: ruff check .  # the rules in pyproject.toml [tool.ruff.lint]
       - run: mypy  # the prod code's types, pyproject.toml [tool.mypy]
       - run: python -m pytest -n auto  # -n auto: a test a core
