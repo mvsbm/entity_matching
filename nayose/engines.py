@@ -90,7 +90,6 @@ def as_bigquery(node: exp.Expression) -> exp.Expression:
     """Return the node so that DuckDB answers it as BigQuery does, where sqlglot's translation would answer otherwise:
 
     - CLUSTER BY: BigQuery's storage order, what a filter on its columns prunes by; DuckDB keeps none, so it goes;
-    - BYTE_LENGTH of a string: DuckDB's strlen (sqlglot writes octet_length, which takes no string);
     - a function's ANY TYPE parameter (a record's row, say): untyped, as a DuckDB macro's (sqlglot types it VARIANT);
     - array[OFFSET(i)] where i isn't a number: DuckDB's array[i + 1] (sqlglot moves a number's base only);
     - UNNEST ... WITH OFFSET: counted from 0, as BigQuery counts (sqlglot writes DuckDB's WITH ORDINALITY, from 1);
@@ -99,8 +98,6 @@ def as_bigquery(node: exp.Expression) -> exp.Expression:
       (regexp_as_bigquery)."""
     if isinstance(node, exp.ClusterProperty):
         return None
-    if isinstance(node, exp.ByteLength):
-        return exp.Anonymous(this="strlen", expressions=[node.this])
     kind = node.args.get("kind") if isinstance(node, exp.ColumnDef) else None
     if kind is not None and kind.this == exp.DataType.Type.VARIANT:
         node.set("kind", None)

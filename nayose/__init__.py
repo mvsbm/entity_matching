@@ -56,7 +56,7 @@ ON_STATEMENT = None  # the CLI's progress line, if any (__main__.Progress): told
 # run_file drops each there, as DuckDB holds it in memory, or spills it to disk, until the job ends. The tables of 1M
 # rows or more at 1.27M records (made_keys: 34.5M). A lookup's are kept: it reads made_keys (score_in_scratch).
 SPENT = {"records.sql": ("standardized", "sided"), "fit.sql": ("u_values", "fit_sample"),
-         "score.sql": ("written", "made_rule_keys", "made_keys", "gate_pairs", "involved")}
+         "score.sql": ("made_rule_keys", "made_keys", "gate_pairs")}
 METHOD = "CREATE OR REPLACE TABLE method AS SELECT @fingerprint AS fingerprint"  # a build's last statement
 CHANGED = ("the method, its values or the mapping changed since the run was built: "
            "this code would read its tables, and score its batches, otherwise")
@@ -100,7 +100,6 @@ WRITE = re.compile(rf"^{LEAD}(?P<verb>" r"""
 # read: score.sql's CREATE TEMP TABLE IF NOT EXISTS block_size, which a lookup has made already (copy_for_lookup)
 READ_OR_TEMP = re.compile(
     rf"^{LEAD}(SELECT|WITH|CREATE\s+(?:OR\s+REPLACE\s+)?TEMP(?:ORARY)?\s+(?:FUNCTION|TABLE))\b", re.I | re.S)
-SETS = re.compile(rf"^{LEAD}SET\s+@(?P<name>\w+)\s*=\s*(?P<query>\(.*\))\s*;?\s*$", re.I | re.S)  # SET @name = (query)
 TEMP_FUNCTION = re.compile(  # a statement that makes a temporary function: its leading comments and the function's name
     rf"^{LEAD}CREATE\s+(?:OR\s+REPLACE\s+)?TEMP(?:ORARY)?\s+FUNCTION\s+(?P<name>\w+)", re.I | re.S)
 
@@ -333,8 +332,7 @@ def values_of(name: str, refit: bool = True, lookup: bool = False, given: bool =
         s = c["score"]
         return dict(generators=list(s["generators"]), rules=list(s["rules"]),
                     keep_from=-math.inf if lookup else float(s["keep_from"]), search_floor=float(s["search_floor"]),
-                    oversized=int(s["oversized"]), largest_listed=int(s["largest_listed"]), lookup=lookup, outside=0,
-                    batch_keys="", batch_rule_keys="")  # the index whole, but where score.sql SETs them
+                    oversized=int(s["oversized"]), largest_listed=int(s["largest_listed"]), lookup=lookup, outside=0)
     if name == "report":
         floor, likely = float(c["lookup"]["at_least"]), float(c["lookup"]["likely_from"])
         return dict(looks=json.dumps(c["report"]["looks"], ensure_ascii=False),
@@ -767,10 +765,6 @@ def run_statement(engine: Engine, sql: str, values: dict, temp: set | None, file
         return
     runnable = sql if temp is None else for_lookup(sql, temp)
     if runnable is None:  # a table the lookup holds already: for_lookup skips it
-        return
-    if m := SETS.match(sql):  # a variable of the deployed procedure; here, a value the statements after it are given
-        if engine.name != "duckdb":  # which skips no block for it, so its values stay values_of's
-            values[m["name"]] = engine.value(f"SELECT {m['query']}", {k: values[k] for k in parameters - {m["name"]}})
         return
     label = f"{file}: {table_made(sql) or '(no table)'}"
     if ON_STATEMENT:
