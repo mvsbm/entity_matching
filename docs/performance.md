@@ -127,30 +127,14 @@ a job's cost hardly depends on its size: it is the fixed cost of each statement.
 - **`scripts/estimate_cost.py` is calibrated:** for that build it estimates 1,198 MB billed for records, fit, score
   and decide, and BigQuery billed 1,150 MB for them (report.sql's 168 MB aside): within 4%, above.
 - **The index holds only the keys planned:** the build plans before it indexes, costing each generator from the keys it made (`key_costs`), and indexes, blocks and gates only the kept generators' keys (`planned_keys`); every later job makes only those. A generator left out costs an update nothing, where it was read by every update's scan of the index before.
-- **An update reads records as few times as it can:** BigQuery bills each column of a table a statement names once,
-  whole, whatever a join or a subquery keeps of it. So records.sql keeps the rows it writes (`written`), from which
-  score.sql makes their keys, and score.sql reads the compared columns of the batch's blocks once (`involved`), for the
-  three statements that score pairs. An update of 10,000 records onto 1.26M bills 2,171 MB, against 2,549 MB when each
-  of these read records itself (`scripts/estimate_cost.py`'s method). What is left is mostly the key index, below.
-- **A small update reads a small part of the key index:** key_blocks reads every_key, and rule_blocks rule_keys, to
-  count the blocks of the batch's keys. Both are clustered by key, and BigQuery skips a storage block for a value it
-  knows before the query runs, never for a join or a subquery. So the procedure puts the batch's keys in a variable
-  (`batch_keys`), and the two statements filter by it. Run on the sandbox on an index of 60M rows (2,281 MB): 45 MB
-  for 3 keys, 434 MB for 30, 2,005 MB for 300. That is what keys falling at random in blocks of about 16 MB read, and
-  on an index of 6.8M rows a block was about 14 MB. A bigger index has more blocks, so a batch's share of it shrinks.
-  At 1B records the index is about 0.8 TB (1.0 GB at 1.27M), and if blocks keep that size an update would read:
-
-  | Records in the batch | Of the index, at 1B | On demand |
-  |---|---|---|
-  | 1 | 0.3 GB | under $0.01 |
-  | 100 | 27 GB | $0.15 |
-  | 1,000 | 229 GB | $1.30 |
-  | 3,000 or more | all of it, about 790 GB | $4.50 |
-
-  A variable holds 1 MiB, the keys of about 2,900 records; a bigger batch reads the index whole, as it would nearly
-  do anyway. Partitioning the index by a hash of its key was tried and left out: it skips less (at most 4,000
-  partitions a job may write, against about 50,000 blocks at 1B), bills a column more, and writing 4,000 partitions
-  took 5,229 slot-seconds, against 506 for the same 60M rows clustered alone.
+- **An update reads the whole key index:** key_blocks reads every_key, and rule_blocks rule_keys, to count the
+  blocks of the batch's keys. At 1M records that is about 1.7 GB billed, about $0.01; it grows with the run, not the
+  batch, so at 1B records about 1.7 TB, about $10 an update. BigQuery skips a partition only for a constant: on an
+  index of 4M rows partitioned by a hash bucket of its key, the buckets of 200 keys read 9.9 MB as a query parameter
+  or a script variable, and the whole 200 MB as a join, a subquery, an array subquery or EXISTS. (Unpartitioned and
+  clustered by key, at 200 MB, no form skipped a block: too few blocks to skip.) Reading only the batch's part would
+  take a bucket column and partitioning on both indexes, and the batch's buckets in a variable the deploy sets: left
+  for the scale rehearsal, where it pays ([roadmap](roadmap.md)).
 
 A sandbox stores 10 GiB in its life, so a build of a million records (about 8 GB written) is left to staging,
 where the scale rehearsal measures what grows with N ([roadmap](roadmap.md)).
