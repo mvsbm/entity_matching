@@ -20,7 +20,7 @@ from test_sql import reserved
 
 DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
 CODE = nayose.NOT_CODE  # comments and strings: what isn't code
-FILE_BUDGET = 85  # the most tracked files the repository holds: CONTRIBUTING.md, rule 10
+FILE_BUDGET = 86  # the most tracked files the repository holds: CONTRIBUTING.md, rule 10
 
 
 def test_the_repository_holds_no_more_files_than_its_budget():
@@ -37,6 +37,12 @@ def script(name: str):  # deploy/<name>.py as a module
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def test_every_function_s_body_is_within_bigquery_s_limit():  # past it the deploy stops: "Definition body too long"
+    bodies = {re.search(r"`\.(\w+)\(", s)[1]: body for s in functions("p.run") for _, body in re.findall(r"AS r(\'{3}|\"{3})([\s\S]*)\1", s)}
+    assert {"fit_model", "plan_keys", "entities_of"} < set(bodies)
+    assert {name: size for name, body in bodies.items() if (size := len(body.encode())) > 32_768} == {}
 
 
 def test_each_job_is_a_procedure_of_its_stages_with_every_value_it_reads_declared_and_every_function_named():

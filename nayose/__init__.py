@@ -854,7 +854,7 @@ def fingerprint(root: Path = HERE, mapping_file: Path | None = None) -> str:
 
     It covers every stage file, the values (config.toml) and the input's mapping, each by name and content, every
     function the deploy makes outside the SQL files (procedures.functions: the comparisons, the hash, nfkc and the
-    Python UDFs, em.py's and entities.py's whole source), and every value the stages read as the Python makes it from
+    Python UDFs, each its module whole), and every value the stages read as the Python makes it from
     config.toml (values_of: the regexes, the kana maps). Any byte counts, a comment's too: a run built before an edit
     is built again. DuckDB's twins of the comparisons are held to them by tests/test_functions.py. A build stores the
     hash in the table method; every other job (update, decide, match, lookup) refuses a run whose hash differs. `root`

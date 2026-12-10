@@ -15,7 +15,7 @@ import pytest
 import sqlglot
 
 import nayose
-from nayose import em
+from nayose import plan
 from nayose.engines import DuckDB
 
 
@@ -234,7 +234,7 @@ def made_again(tmp_path_factory, population) -> tuple:
 def test_an_update_leaves_the_key_index_a_build_of_the_same_records_makes(made_again, monkeypatch):
     updated, tmp, two = made_again
     planned = {g for (g,) in updated.rows("SELECT g FROM planned_keys")}  # the half's build kept these: the index's
-    monkeypatch.setattr(em, "plan", lambda given: json.dumps(dict(
+    monkeypatch.setattr(plan, "plan", lambda given: json.dumps(dict(
         kept=[k for k in json.loads(given)["generators"] if k["g"] in planned])))  # so the whole's build keeps them too
     built = DuckDB()
     nayose.build(built, [tmp / "all.parquet"])

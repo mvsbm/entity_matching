@@ -461,7 +461,7 @@ CREATE OR REPLACE TEMP FUNCTION could_reach(bound ANY TYPE, floor ANY TYPE) AS (
 );
 
 
--- 4. The keys this job lists pairs with. key_plan (plan_keys: em.py's plan) finds the patterns of levels, one of each
+-- 4. The keys this job lists pairs with. key_plan (plan_keys: plan.py's plan) finds the patterns of levels, one of each
 --    comparison, whose points reach @keep_from at the run's size, and keeps, for each, the cheapest generator whose
 --    keys surely list its pairs (key_atoms and level_atoms say what they share), else the cheapest that likely does.
 --    A comparison whose agreeing levels weigh nothing (m = u) lends no key its atoms: on a file whose IDs are one a

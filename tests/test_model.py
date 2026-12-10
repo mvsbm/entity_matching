@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 import nayose
-from nayose import em
+from nayose import em, plan as plan_module
 from nayose.engines import DuckDB
 
 EXPECTED = Path(__file__).parent / "fixtures" / "expected.json"
@@ -43,7 +43,7 @@ def test_the_model_is_as_recorded(tmp_path, population, monkeypatch, sizes):
 
 
 def test_the_planned_keys_score_every_pair_at_the_floor_that_every_key_scores(tmp_path, population, monkeypatch):
-    # em.plan leaves a generator out only where a cheaper key surely lists its pairs (score.sql's key_atoms and
+    # plan.py leaves a generator out only where a cheaper key surely lists its pairs (score.sql's key_atoms and
     # level_atoms): a wrong atom there loses pairs, which listing with every generator finds. A floor of 4 points leaves
     # some out on the tests' population.
     population.df.to_parquet(tmp_path / "in.parquet", index=False)
@@ -53,8 +53,8 @@ def test_the_planned_keys_score_every_pair_at_the_floor_that_every_key_scores(tm
     at_floor = "SELECT id_l, id_r, points FROM scored WHERE points >= 4 OR rule IS NOT NULL ORDER BY id_l, id_r"
     planned = DuckDB()
     nayose.build(planned, [tmp_path / "in.parquet"])
-    left_out, plan = json.loads(planned.value("SELECT plan FROM key_plan"))["left_out"], em.plan
-    monkeypatch.setattr(em, "plan", lambda given: json.dumps(dict(kept=json.loads(given)["generators"])))
+    left_out, plan = json.loads(planned.value("SELECT plan FROM key_plan"))["left_out"], plan_module.plan
+    monkeypatch.setattr(plan_module, "plan", lambda given: json.dumps(dict(kept=json.loads(given)["generators"])))
     every = DuckDB()
     nayose.build(every, [tmp_path / "in.parquet"])
     assert left_out and len(json.loads(every.value("SELECT plan FROM key_plan"))["kept"]) == len(c["score"]["generators"])
@@ -111,7 +111,7 @@ def test_a_key_on_a_field_whose_agreement_weighs_nothing_lists_nothing(cif_bits,
     # listed 102M pairs by chance. Where the CIF is evidence, the key covers the patterns only it can.
     model = [dict(comparison="name", gamma=g, label=f"n{g}", bits=b) for g, b in [(0, -5.0), (1, 2.0), (2, 10.0)]] + [
         dict(comparison="cif", gamma=g, label=f"c{g}", bits=b) for g, b in [(0, 0.0), (1, cif_bits), (2, cif_bits)]]
-    said = json.loads(em.plan(json.dumps(dict(
+    said = json.loads(plan_module.plan(json.dumps(dict(
         model=model, prior_bits=-5.0, floor=-7.0,
         generators=[dict(g=0, name="person_name", cost=100), dict(g=1, name="customer_id_deletions", cost=1)],
         keys=[dict(name="person_name", alt=0, atoms=["name_fold"]),
@@ -122,7 +122,7 @@ def test_a_key_on_a_field_whose_agreement_weighs_nothing_lists_nothing(cif_bits,
     assert said["left_out"] == left_out and said["kept"][0]["name"] == "person_name"
 
 
-@pytest.mark.parametrize("module", ["em.py", "entities.py"])
+@pytest.mark.parametrize("module", ["em.py", "plan.py", "entities.py"])
 def test_each_python_udf_is_a_python_3_11_module_of_the_standard_library_alone(module):  # BigQuery's: 3.11, no packages
     import ast
     import sys
