@@ -126,7 +126,7 @@ flowchart TB
   values[/"config.toml: each stage's values"/]
   records["records.sql: set aside, standardize, a name in one field,<br/>read placeholders as missing, make the copies<br/>O(Δ·L) + O(N)"]
   fit["fit.sql + fit_model (em.py): sample, λ, EM, u on the sample and the file;<br/>an update doesn't run it: it scores with the build's model<br/>O(n + P·K) + O(N + max_pairs·K)"]
-  score["score.sql: rules, the generators' candidates, the gate on big blocks,<br/>the bound, the scores of the pairs touching the batch<br/>O(Δ·b + C·K·L²) + O(N·L)"]
+  score["score.sql: rules, the generators' candidates, the gate on big blocks,<br/>the scores of the pairs touching the batch<br/>O(Δ·b + C·K·L²) + O(N·L)"]
   decide["decide.sql + entities_of (entities.py): decisions stored,<br/>entities by connected components<br/>O(D + N)"]
   report["report.sql: the run's numbers, no record's value<br/>O(N·F + C)"]
   match["match.sql (the match job): the pairs at a threshold,<br/>less those people said differ or joined<br/>O(C + P·F)"]
@@ -185,7 +185,7 @@ field and the company field is kept once: in the company field if it holds a wri
 fields. The file's person-or-company flag is not read. A value held by
 too many records and customers to be evidence is a placeholder, and the record reads it as missing. Placeholders are
 counted over the run's records and the batch's together, which is the `O(N)` term. Finally the copies that the keys
-and comparisons read are made, among them `one_byte_hash`, which bounds an edit distance cheaply.
+and comparisons read are made.
 
 **fit.sql · `O(n + P·K)` on the sample, `O(N + max_pairs·K)` on the file.** The model is Fellegi–Sunter, fitted
 without labels, as Splink 5.0 fits it, with m smoothed by one match. The sample is whole postal areas (else names) by
@@ -204,11 +204,10 @@ all of the run's.
 2. The 30 generators' keys list the pairs worth comparing (`every_key`). Some match a value exactly, some a value with
    one character deleted, and some a name's reading; every_phone's, each number of a phone list, its first and its
    other. A build's report.txt tries 6 keys more on the run (TRIAL KEYS, reporting.py's TRIALS).
-3. The model's bits (`level_bits`), and an exact upper bound on each pair's points from its equalities and lengths
-   alone (`bound_of`). The costly fuzzy comparisons run only on the pairs that could reach `keep_from`. A pair of the
-   same name weighs by how many of the run's records hold it (`name_counts`): a name n records hold shares by chance
-   (n − 1)/(named − 1) of the time, so the rarer, the more bits; weighed over the records, these u average to the
-   level's. The bound, the gate and the key plan take a name two records hold, the most the level gives.
+3. The model's bits (`level_bits`). A pair of the same name weighs by how many of the run's records hold it
+   (`name_counts`): a name n records hold shares by chance (n − 1)/(named − 1) of the time, so the rarer, the more
+   bits; weighed over the records, these u average to the level's. The key plan takes a name two records hold, the most
+   the level gives.
 4. The key plan (`key_plan`, `nayose/plan.py`, a Python UDF as `fit_model` is). Each pattern of levels, one of each
    comparison, whose points reach `keep_from` at the run's size says what its pairs share for sure: `level_atoms`
    says what each level guarantees (an equal name is equal folded and read, one digit off is one deletion apart), and
@@ -365,7 +364,7 @@ forms would translate into another result, and `avoided` refuses each one by nam
 |---|---|---|
 | `COUNTIF` | DuckDB's gives NULL where every test is NULL, BigQuery's 0 | `COUNT(CASE WHEN … THEN 1 END)` |
 | `GROUP BY ALL` | it comes back as a column named ALL | the columns named |
-| `EDIT_DISTANCE` | DuckDB's Levenshtein counts bytes | `cl_levenshtein` |
+| `EDIT_DISTANCE` | DuckDB's Levenshtein counts bytes | `cl_levenshtein_cut` |
 | `NORMALIZE` | DuckDB has no NFKC | `nfkc(x)` |
 | `CONCAT_WS` | its NULLs translate otherwise | `ARRAY_TO_STRING([…], sep)` |
 | `UNPIVOT` | translated, it loses rows | one `SELECT` per column, `UNION ALL` |
@@ -380,13 +379,12 @@ sqlglot's transform goes into no node it replaced.
 
 | Function | BigQuery (the deploy's, `functions`) | DuckDB (`DuckDB.__init__`) |
 |---|---|---|
-| `cl_levenshtein` and its `_cut` | SQL UDFs over `EDIT_DISTANCE`, in characters (`BUILT_IN`; the staging smoke test checks it) | DuckDB's own where both strings are a byte a character, else rapidfuzz |
-| `cl_jaro_winkler`, `cl_damerau_levenshtein`, `cl_hamming`, and each `_cut` | JavaScript UDFs (`strings.js`) | DuckDB's own where both strings are a byte a character, else rapidfuzz; Jaro–Winkler as float32 |
+| `cl_levenshtein_cut` | SQL UDF over `EDIT_DISTANCE`, in characters (`BUILT_IN`; the staging smoke test checks it) | DuckDB's own where both strings are a byte a character, else rapidfuzz |
+| `cl_jaro_winkler_cut`, `cl_damerau_levenshtein_cut`, `cl_hamming_cut` | JavaScript UDFs (`strings.js`) | DuckDB's own where both strings are a byte a character, else rapidfuzz; Jaro–Winkler as float32 |
 | `er_hash` (every draw and order by hash) | SQL UDF: MD5's first 15 hex digits as INT64 | a macro, the same |
 | `first_item` (the mapping's list columns) | SQL UDF: the first item that isn't NULL, by `UNNEST … WITH OFFSET` | a macro over `list_any_value`, vectorized: a subquery a row, as BigQuery's, would make DuckDB hold every row's columns once for each list |
 | `row_hash` (`set_aside`'s rows identical in every column) | SQL UDF: `FARM_FINGERPRINT` of the row's JSON | a macro over `hash` of the row: no JSON string a row. It is one for a NULL list, `[]` and `[NULL]`, as a BigQuery table holds no NULL array and the mapping reads all three as missing. Each engine's own hash, compared within a run only |
 | `nfkc` | `NORMALIZE(x, NFKC)` | Arrow's `utf8_normalize` |
-| `one_byte_hash` | SQL UDF over code points | numpy |
 | `fit_model` | Python UDF, `em.py` | `em.fit` |
 | `plan_keys` | Python UDF, `plan.py` | `plan.plan` |
 | `entities_of` | Python UDF, `entities.py` | `entities.of` |

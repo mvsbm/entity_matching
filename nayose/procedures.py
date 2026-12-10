@@ -44,35 +44,26 @@ def stubs(dataset: str) -> list[str]:
 def functions(dataset: str) -> list[str]:
     """Return the statements that make the method's non-SQL functions in `dataset` (project.dataset), run once a deploy.
 
-    They are: each comparison of FUNCTIONS, as cl_<name>, in JavaScript or over BigQuery's own function (BUILT_IN),
-    and cl_<name>_cut over it (a JavaScript one's the same score, the threshold unread: its library is deployed once);
-    the portable hash er_hash; first_item and row_hash, for the mapping; nfkc; one_byte_hash; and the Python UDFs,
-    EM's fit_model (nayose/em.py), score's plan_keys (nayose/plan.py) and decide's entities_of (nayose/entities.py),
-    each its module's whole source.
+    They are: each comparison of FUNCTIONS, as cl_<name>_cut, over BigQuery's own function (BUILT_IN) or in JavaScript
+    (its whole score, the threshold unread); the portable hash er_hash; first_item and row_hash, for the mapping; nfkc;
+    and the Python UDFs, EM's fit_model (nayose/em.py), score's plan_keys (nayose/plan.py) and decide's entities_of
+    (nayose/entities.py), each its module's whole source.
     """
     library = STRINGS.read_text(encoding="utf-8")
     out = []
     for name in FUNCTIONS:
-        made = f"CREATE OR REPLACE FUNCTION `{dataset}`.cl_{name}"
-        if name in BUILT_IN:  # BigQuery's own, counting characters as the twin does: no JavaScript
-            own = BUILT_IN[name]
-            out.append(f"{made}(a STRING, b STRING) AS (CAST({own}(a, b) AS FLOAT64))")
-            # past the threshold, threshold + 1, as the cut twin gives
-            out.append(f"{made}_cut(a STRING, b STRING, threshold FLOAT64) AS "
-                       f"(CAST(LEAST({own}(a, b), FLOOR(threshold) + 1) AS FLOAT64))")
+        made = f"CREATE OR REPLACE FUNCTION `{dataset}`.cl_{name}_cut(a STRING, b STRING, threshold FLOAT64)"
+        if name in BUILT_IN:  # BigQuery's own, counting characters; past the threshold, threshold + 1, as the twin
+            out.append(f"{made} AS (CAST(LEAST({BUILT_IN[name]}(a, b), FLOOR(threshold) + 1) AS FLOAT64))")
             continue
         body = f"{library}\nreturn a === null || b === null ? null : {name}(a, b);"
-        out.append(f"{made}(a STRING, b STRING) RETURNS FLOAT64 LANGUAGE js AS r\"\"\"{body}\"\"\"")
-        out.append(f"{made}_cut(a STRING, b STRING, threshold FLOAT64) AS (`{dataset}`.cl_{name}(a, b))")
+        out.append(f"{made} RETURNS FLOAT64 LANGUAGE js AS r\"\"\"{body}\"\"\"")
     out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.er_hash(x ANY TYPE) AS "
                "(CAST(CONCAT('0x', SUBSTR(TO_HEX(MD5(COALESCE(CAST(x AS STRING), ''))), 1, 15)) AS INT64))")
     out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.first_item(a ANY TYPE) AS ((SELECT CAST(x AS STRING) "
                "FROM UNNEST(a) AS x WITH OFFSET AS i WHERE x IS NOT NULL ORDER BY i LIMIT 1))")
     out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.row_hash(r ANY TYPE) AS (FARM_FINGERPRINT(TO_JSON_STRING(r)))")
     out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.nfkc(x STRING) AS (NORMALIZE(x, NFKC))")
-    out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.one_byte_hash(x STRING) AS "
-               "(CODE_POINTS_TO_STRING(ARRAY(SELECT 33 + MOD(c, 94) "
-               "FROM UNNEST(TO_CODE_POINTS(x)) AS c WITH OFFSET AS i ORDER BY i)))")
     python_udfs = ((em, "fit_model", "counts STRING, settings STRING, given_fit STRING", "fit"),
                    (plan, "plan_keys", "given STRING", "plan"), (entities, "entities_of", "pairs STRING", "of"))
     for module, name, args, entry in python_udfs:

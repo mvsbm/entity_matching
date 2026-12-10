@@ -31,9 +31,8 @@ def measured(engine: DuckDB) -> list[dict]:
     """Wraps the engine: each statement's bytes billed, rows produced and comparison calls, appended as it runs."""
     out, calls = [], [0]
     for name in (x for x in FUNCTIONS if x not in BUILT_IN):  # every call counted: BigQuery's JavaScript, called for each (its own EDIT_DISTANCE aside)
-        for cut, kinds in (("", ["VARCHAR", "VARCHAR"]), ("_cut", ["VARCHAR", "VARCHAR", "DOUBLE"])):
-            engine.con.execute(f"DROP MACRO IF EXISTS cl_{name}{cut}")
-            engine.con.create_function(f"cl_{name}{cut}", counting(compare(name, cut=bool(cut)), bool(cut), calls), kinds, "DOUBLE", type="arrow")
+        engine.con.execute(f"DROP MACRO IF EXISTS cl_{name}_cut")
+        engine.con.create_function(f"cl_{name}_cut", counting(compare(name), calls), ["VARCHAR", "VARCHAR", "DOUBLE"], "DOUBLE", type="arrow")
     run, rows = engine.run, engine.rows
 
     def traced(do):
@@ -51,12 +50,11 @@ def measured(engine: DuckDB) -> list[dict]:
     return out
 
 
-def counting(f, cut: bool, calls: list[int]):  # a twin that counts the rows it is called on (DuckDB counts its parameters)
-    def bump(a):
+def counting(f, calls: list[int]):  # a twin that counts the rows it is called on
+    def counted(a, b, t):
         calls[0] += len(a)
-    if cut:
-        return lambda a, b, t: (bump(a), f(a, b, t))[1]
-    return lambda a, b: (bump(a), f(a, b))[1]
+        return f(a, b, t)
+    return counted
 
 
 def cost(engine: DuckDB, sql: str, plan: dict, calls: int) -> dict:

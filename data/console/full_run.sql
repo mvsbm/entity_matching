@@ -1,8 +1,8 @@
 -- nayose's full run on BigQuery: every CONT_ID of the CIF_DM tables, matched from end to end. Run
 -- smoke_run.sql first: this is the same run, for every record.
 -- scripts/console_files.py writes this file from smoke_run.sql: change that one.
--- Before it: deploy.sql (nayose installed in cif_dm_masked_data), and bigquery_model.sql from the PC's run folder
--- (the PC's model, which the build keeps; without it, the build learns a model of its own). docs/console.md says more.
+-- Before it: deploy.sql (nayose installed in cif_dm_masked_data). The build learns its model here, unless the dataset
+-- holds a PC's model (given_model, which a PC's bigquery_model.sql makes). docs/console.md says more.
 -- In the BigQuery console: replace every YOUR_PROJECT with your project ID (Replace all), paste it all, click Run.
 -- Each statement's result is under Results: click View results on it.
 -- It bills about 10 GB for the build and match of 1.27 million records (docs/performance.md, on generated
@@ -96,15 +96,15 @@ LEFT JOIN addresses AS a USING (CONT_ID)
 LEFT JOIN phones AS p USING (CONT_ID)
 LEFT JOIN identifiers AS i USING (CONT_ID);
 
--- 3. The build: nayose's matching job, a new run from input_records. It cleans and compares the records, makes their
---    keys, scores the pairs and makes the entities. Where the dataset holds given_model (bigquery_model.sql), it
---    keeps that model.
+-- 3. The build: nayose's matching job, a new run from input_records. It cleans and compares the records, learns the
+--    model, makes the records' keys, scores the pairs and makes the entities. Where the dataset holds given_model, it
+--    keeps that model and learns none.
 CALL `YOUR_PROJECT.cif_dm_masked_data`.build(TRUE);
 
 -- 4. The run's counts: records, pairs, entities.
 SELECT * FROM report_counts;
 
--- 5. The model the build scored with: fit_records is the PC's sample (125,000) where it kept the PC's model.
+-- 5. The model the build scored with, and how many records it was learned on (fit_records).
 SELECT records, fit_records,
        IF(EXISTS (SELECT 1 FROM `YOUR_PROJECT.cif_dm_masked_data`.INFORMATION_SCHEMA.TABLES
                   WHERE table_name = 'given_model'),

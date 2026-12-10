@@ -49,7 +49,7 @@ def test_each_job_is_a_procedure_of_its_stages_with_every_value_it_reads_declare
     out = procedures("p.run")
     made = {re.search(r"FUNCTION `p\.run`\.(\w+)\(", s)[1]: s for s in out if "CREATE OR REPLACE FUNCTION" in s}
     jobs = {re.search(r"PROCEDURE `p\.run`\.(\w+)\(", s)[1]: s for s in out if "CREATE OR REPLACE PROCEDURE" in s}
-    assert set(jobs) == {"build", "decide", "match"} and {"read_value", "name_level", "points_of", "bound_of", "household"} <= set(made)
+    assert set(jobs) == {"build", "decide", "match"} and {"read_value", "name_level", "points_of", "household"} <= set(made)
     for job, sql in jobs.items():
         body = sql.split("BEGIN\n", 1)[1].rsplit(";\nEND", 1)[0]
         code = CODE.sub("", body)
@@ -61,9 +61,9 @@ def test_each_job_is_a_procedure_of_its_stages_with_every_value_it_reads_declare
     for sql in out:  # a call of any of the method's functions names the run's dataset, where the deploy made it
         code = CODE.sub("", sql)
         assert not [n for n in made if re.search(rf"(?<![\w.`]){n}\s*\(", code)], sql[:80]
-    assert "`p.run`.fit_model(" in jobs["build"] and "`p.run`.entities_of(" in jobs["decide"] and "`p.run`.cl_jaro_winkler_cut(" in made["jaro_winkler_of"]
+    assert "`p.run`.fit_model(" in jobs["build"] and "`p.run`.entities_of(" in jobs["decide"] and "`p.run`.cl_jaro_winkler_cut(" in made["name_score"]
     levenshtein = [s for s in functions("p.run") if ".cl_levenshtein" in s]  # BigQuery's own EDIT_DISTANCE: no JavaScript
-    assert len(levenshtein) == 2 and all("EDIT_DISTANCE(a, b" in s and "LANGUAGE js" not in s for s in levenshtein)
+    assert len(levenshtein) == 1 and "EDIT_DISTANCE(a, b" in levenshtein[0] and "LANGUAGE js" not in levenshtein[0]
     dropped = set(re.findall(r"DROP TABLE IF EXISTS `p\.run`\.(\w+)", jobs["build"]))  # a build starts without the tables it writes, but people's decisions
     assert {"records", "placeholders", "fit", "model", "scored", "gold", "set_aside"} <= dropped and "decisions" not in dropped
     views = re.findall(r"CREATE OR REPLACE VIEW [^;]*", jobs["build"])  # a view's tables named with their dataset: BigQuery reads no default there
@@ -562,8 +562,8 @@ def test_python_s_statements_on_bigquery_call_the_deploy_s_functions_and_make_no
     client = Recorded()
     engine = BigQuery("p.run", client=client, bigquery=MODULE)
     nayose.stage(engine, "functions")
-    engine.run("SELECT gamma_company(x, y), cl_jaro_winkler(a, b) FROM t")
-    assert not [s for s in client.sent if "TEMP FUNCTION" in s] and "`p.run`.gamma_company(x, y), `p.run`.cl_jaro_winkler(a, b)" in client.sent[-1]
+    engine.run("SELECT gamma_company(x, y), cl_jaro_winkler_cut(a, b, t) FROM t")
+    assert not [s for s in client.sent if "TEMP FUNCTION" in s] and "`p.run`.gamma_company(x, y), `p.run`.cl_jaro_winkler_cut(a, b, t)" in client.sent[-1]
 
 
 def test_every_function_python_calls_on_bigquery_is_one_the_deploy_makes():  # else a lookup would call one never made

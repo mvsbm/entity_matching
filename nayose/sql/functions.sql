@@ -18,14 +18,14 @@
 -- 2. The model's comparisons, which the fit (stage 2) and the scores call. Each compares two records on its fields,
 --    and takes both records whole, as rows (x and y). Each returns a gamma, the level the pair lands in. The level is
 --    -1 if either side is missing. The other levels count down from the highest to 0, the else level.
---    The cl_* functions compare by character (engines.py). In BigQuery they run as JavaScript, or as BigQuery's own
---    EDIT_DISTANCE for Levenshtein. In DuckDB they run as DuckDB's own functions if both strings take one byte a
+--    The cl_*_cut functions compare by character (engines.py). In BigQuery they run as JavaScript, or as BigQuery's
+--    own EDIT_DISTANCE for Levenshtein. In DuckDB they run as DuckDB's own functions if both strings take one byte a
 --    character, and as rapidfuzz otherwise. A similarity passes at its threshold or above, and a distance passes at
---    its threshold or below. A cl_*_cut function returns the same score if the score passes its threshold. If the
---    score fails, it may return another failing score, so that it can stop early.
---    An edit distance is never less than the difference of the two lengths. Nor is it less than the distance between
---    the strings' one_byte_hash copies (records.sql). So the functions test those first, and skip the call if it
---    can't pass. The levels come out the same. A fuzzy level costs O(L²) a pair, for strings of L characters.
+--    its threshold or below. A score that passes its threshold is exact. If the score fails, another failing score
+--    may come back, so that the function can stop early.
+--    An edit distance is never less than the difference of the two lengths. So the functions test the lengths first,
+--    and skip the call if it can't pass. The levels come out the same. A fuzzy level costs O(L²) a pair, for strings
+--    of L characters.
 --
 -- 3. The rules' fuzzy tests, which score.sql calls. Each says whether two names, companies, addresses or phones are
 --    close enough.
@@ -122,16 +122,6 @@ CREATE OR REPLACE TEMP FUNCTION read_value(v STRING, numeric BOOL, null_regex ST
 -- bound tested against it keeps every score that passes t, as rapidfuzz's scores are float32.
 CREATE OR REPLACE TEMP FUNCTION cut_from(t FLOAT64) AS (t - CAST(0.000001 AS FLOAT64));
 
--- jaro_winkler_of returns the Jaro–Winkler score of a and b, exact at the threshold or above: below it, the score may
--- be returned as 0 instead. It scores their one-byte copies (records.sql) if both have one. The score is the same,
--- because Jaro–Winkler tests characters only for equality, and a copy keeps different characters different. On the
--- copies, DuckDB computes the score with its own function.
-CREATE OR REPLACE TEMP FUNCTION jaro_winkler_of(a STRING, b STRING, one_byte_a STRING, one_byte_b STRING,
-                                                threshold FLOAT64) RETURNS FLOAT64 AS (
-  IF(one_byte_a IS NOT NULL AND one_byte_b IS NOT NULL, cl_jaro_winkler_cut(one_byte_a, one_byte_b, threshold),
-     cl_jaro_winkler_cut(a, b, threshold))
-);
-
 -- The next five functions bound a Jaro–Winkler score from above: if a bound is below a threshold, so is the score.
 -- winkler's parameters are ANY TYPE, as read_value's steps' are, because its arguments nest.
 -- common_start returns the number of leading characters that two strings share, up to 4.
@@ -189,8 +179,7 @@ CREATE OR REPLACE TEMP FUNCTION name_score(x ANY TYPE, y ANY TYPE) AS (
       OR x.person_name__kana_fold = y.person_name__kana_fold
       OR x.person_name__kana_fold_long_vowel = y.person_name__kana_fold_long_vowel THEN NULL
     WHEN name_jw_most(x, y) < cut_from(CAST(0.75 AS FLOAT64)) THEN CAST(0 AS FLOAT64)  -- the bound rules out 0.75
-    ELSE jaro_winkler_of(x.person_name__kana_fold, y.person_name__kana_fold, x.person_name__kana_fold_one_byte,
-                         y.person_name__kana_fold_one_byte, CAST(0.75 AS FLOAT64))
+    ELSE cl_jaro_winkler_cut(x.person_name__kana_fold, y.person_name__kana_fold, CAST(0.75 AS FLOAT64))
   END
 );
 
@@ -215,11 +204,9 @@ CREATE OR REPLACE TEMP FUNCTION gamma_company(x ANY TYPE, y ANY TYPE) AS (
       OR y.company_name__nfkc_strip_legal_form_kana_fold IS NULL THEN -1  -- missing
     WHEN x.company_name__nfkc_strip_legal_form_kana_fold = y.company_name__nfkc_strip_legal_form_kana_fold
       THEN 2  -- exact
-    WHEN jaro_winkler_of(x.company_name__nfkc_strip_legal_form_kana_fold,
-                         y.company_name__nfkc_strip_legal_form_kana_fold,
-                         x.company_name__nfkc_strip_legal_form_kana_fold_one_byte,
-                         y.company_name__nfkc_strip_legal_form_kana_fold_one_byte,
-                         CAST(0.8 AS FLOAT64)) >= CAST(0.8 AS FLOAT64) THEN 1  -- JW low
+    WHEN cl_jaro_winkler_cut(x.company_name__nfkc_strip_legal_form_kana_fold,
+                             y.company_name__nfkc_strip_legal_form_kana_fold,
+                             CAST(0.8 AS FLOAT64)) >= CAST(0.8 AS FLOAT64) THEN 1  -- JW low
     ELSE 0
   END
 );
@@ -229,9 +216,6 @@ CREATE OR REPLACE TEMP FUNCTION address_close(x ANY TYPE, y ANY TYPE) AS (
   CASE
     WHEN x.address__address IS NULL OR y.address__address IS NULL
       OR ABS(LENGTH(x.address__address) - LENGTH(y.address__address)) > 2 THEN FALSE
-    WHEN x.address__address_one_byte_hash IS NULL OR y.address__address_one_byte_hash IS NULL
-      THEN cl_levenshtein_cut(x.address__address, y.address__address, 2) <= 2
-    WHEN cl_levenshtein_cut(x.address__address_one_byte_hash, y.address__address_one_byte_hash, 2) > 2 THEN FALSE
     ELSE cl_levenshtein_cut(x.address__address, y.address__address, 2) <= 2
   END
 );
@@ -306,9 +290,9 @@ CREATE OR REPLACE TEMP FUNCTION gamma_birth(x ANY TYPE, y ANY TYPE) AS (
 -- near_name is TRUE if two persons' folded names are at most two edits apart (Damerau–Levenshtein). near_company is
 -- TRUE if two companies' names are at most one edit apart (Levenshtein). near_address is TRUE if two addresses score
 -- 0.9 or more by Jaro–Winkler, and near_phone if two phones are one digit off (Hamming). Each tests equality first,
--- then the lengths (near_address skips them), and calls the distance last. near_name and near_company compare the
--- one-byte copies if both values have one. Each test has its own CASE branch, so the distance is computed only if the
--- cheaper tests don't settle the answer.
+-- then the lengths (near_address skips them), and calls the distance last. near_name compares the one-byte copies if
+-- both names have one. Each test has its own CASE branch, so the distance is computed only if the cheaper tests don't
+-- settle the answer.
 CREATE OR REPLACE TEMP FUNCTION near_name(x ANY TYPE, y ANY TYPE) AS (
   CASE
     WHEN x.person_name__kana_fold IS NULL OR y.person_name__kana_fold IS NULL THEN FALSE
@@ -327,12 +311,8 @@ CREATE OR REPLACE TEMP FUNCTION near_company(x ANY TYPE, y ANY TYPE) AS (
     WHEN x.company_name__nfkc_strip_legal_form_kana_fold = y.company_name__nfkc_strip_legal_form_kana_fold THEN TRUE
     WHEN ABS(LENGTH(x.company_name__nfkc_strip_legal_form_kana_fold)
              - LENGTH(y.company_name__nfkc_strip_legal_form_kana_fold)) > 1 THEN FALSE
-    ELSE IF(x.company_name__nfkc_strip_legal_form_kana_fold_one_byte IS NOT NULL
-              AND y.company_name__nfkc_strip_legal_form_kana_fold_one_byte IS NOT NULL,
-            cl_levenshtein_cut(x.company_name__nfkc_strip_legal_form_kana_fold_one_byte,
-                               y.company_name__nfkc_strip_legal_form_kana_fold_one_byte, 1),
-            cl_levenshtein_cut(x.company_name__nfkc_strip_legal_form_kana_fold,
-                               y.company_name__nfkc_strip_legal_form_kana_fold, 1)) <= 1
+    ELSE cl_levenshtein_cut(x.company_name__nfkc_strip_legal_form_kana_fold,
+                            y.company_name__nfkc_strip_legal_form_kana_fold, 1) <= 1
   END
 );
 

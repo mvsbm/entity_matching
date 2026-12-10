@@ -262,7 +262,7 @@ DuckDB, the database engine a run uses on a laptop or in CI, has built-in simila
 
 ### Solution: character-level versions of every function
 
-The SQL calls character-level versions of each function by name: `cl_jaro_winkler`, `cl_levenshtein`, `cl_damerau_levenshtein` and `cl_hamming`, each also as a `_cut` form that stops once its threshold can't be reached. Every rule and every model level uses them. On BigQuery they are JavaScript functions (`nayose/strings.js`), which the deploy makes, but for `cl_levenshtein`: BigQuery's own `EDIT_DISTANCE`, in characters. On DuckDB, `nayose/engines.py` registers twins built on the `rapidfuzz` library, and calls DuckDB's own function only where both strings are one byte a character (the one-byte copies of katakana names that `records.sql` makes). The translation for DuckDB refuses `EDIT_DISTANCE`, which DuckDB would answer in bytes, and the tests hold the JavaScript, the twins and DuckDB's own functions to the same scores.
+The SQL calls character-level versions of each function by name: `cl_jaro_winkler_cut`, `cl_levenshtein_cut`, `cl_damerau_levenshtein_cut` and `cl_hamming_cut`, each given the threshold it is tested against, so that it can stop once the threshold can't be reached. Every rule and every model level uses them. On BigQuery they are JavaScript functions (`nayose/strings.js`), which the deploy makes, but for `cl_levenshtein_cut`: BigQuery's own `EDIT_DISTANCE`, in characters. On DuckDB, `nayose/engines.py` registers twins built on the `rapidfuzz` library, and calls DuckDB's own function only where both strings are one byte a character (the one-byte copies of katakana names that `records.sql` makes). The translation for DuckDB refuses `EDIT_DISTANCE`, which DuckDB would answer in bytes, and the tests hold the JavaScript, the twins and DuckDB's own functions to the same scores.
 
 ### Why it matters
 
@@ -273,7 +273,7 @@ The gap is not cosmetic. Our model treats Jaro–Winkler at or above 0.95 as "fo
 ## In the code
 
 - `nayose/mapping.sql`: each field from its source columns, every column read through `read_value` (`functions.sql`, 1. The intake: damaged values, lists, null tokens and blanks read as missing)
-- `nayose/sql/records.sql`: 2. Each field standardized (NFKC, katakana, a birth date's one-digit parts padded, spaces and separators gone); 6. The copies the keys and comparisons read (`person_name__kana_fold`, `address__address`, `company_name__nfkc_strip_legal_form_kana_fold`, the reading `person_name__kana_fold_long_vowel`, the one-byte copies)
+- `nayose/sql/records.sql`: 2. Each field standardized (NFKC, katakana, a birth date's one-digit parts padded, spaces and separators gone); 6. The copies the keys and comparisons read (`person_name__kana_fold`, `address__address`, `company_name__nfkc_strip_legal_form_kana_fold`, the reading `person_name__kana_fold_long_vowel`, the one-byte copy of a katakana name)
 - `nayose/config.toml` `[records]`: `kana_fold_from` and `kana_fold_to` (the folding table), `legal_forms`, `legal_front`, `legal_end`, `prefectures`; `nayose/__init__.py`: `legal_regex`, the legal forms where banks write them
 - `nayose/sql/functions.sql`: 2. The comparisons (`name_level(x, y, name_score(x, y))`, the name's level, `gamma_company`, `gamma_address`, `gamma_phone`, `gamma_cif`, `gamma_birth`); 3. The rules' fuzzy tests (`near_name`, `near_company`, `near_address`, `near_phone`)
 - the `cl_*` functions: `nayose/strings.js` (BigQuery), `nayose/engines.py` (DuckDB: `FUNCTIONS`, `compare`, `native`; `avoided`, the forms refused)

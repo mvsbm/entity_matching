@@ -563,8 +563,7 @@ def report_trials(engine: DuckDB, c: dict, sample: int, points: float) -> list[s
                gamma_address(x, y) AS gamma_address, gamma_phone(x, y) AS gamma_phone, gamma_cif(x, y) AS gamma_cif,
                gamma_birth(x, y) AS gamma_birth
         FROM (SELECT DISTINCT l, r FROM p) AS q JOIN compared AS x ON x.id = q.l JOIN compared AS y ON y.id = q.r
-        LEFT JOIN name_counts AS nc ON nc.person_name = x.person_name
-        CROSS JOIN level_bits AS w WHERE could_reach(bound_of(x, y, w), @keep_from)),
+        LEFT JOIN name_counts AS nc ON nc.person_name = x.person_name),
       weighed AS (
         SELECT l, r, gamma_name >= 0 OR gamma_company >= 0 AS named,
                points_of(gamma_name, name_held, gamma_company, gamma_address, gamma_phone, gamma_cif, gamma_birth,
@@ -573,7 +572,7 @@ def report_trials(engine: DuckDB, c: dict, sample: int, points: float) -> list[s
       SELECT p.trial, p.l, p.r, w.points, w.named,
              s.id_l IS NOT NULL AS kept
       FROM p LEFT JOIN weighed AS w USING (l, r) LEFT JOIN scored AS s ON s.id_l = p.l AND s.id_r = p.r""",
-               {"sample": sample, "oversized": oversized, "keep_from": keep_from})
+               {"sample": sample, "oversized": oversized})
     table = engine.con.execute("""
       WITH blocks AS (SELECT trial, SUM(n) AS index_rows, MAX(n) AS largest, COUNT(CASE WHEN n >= ? THEN 1 END) AS gated
                       FROM (SELECT trial, COUNT(*) AS n FROM trial_keys GROUP BY trial, key) GROUP BY trial),
@@ -638,8 +637,7 @@ def report_missed(engine: DuckDB, sample: int, points: float) -> list[str]:
                gamma_address(x, y) AS gamma_address, gamma_phone(x, y) AS gamma_phone, gamma_cif(x, y) AS gamma_cif,
                gamma_birth(x, y) AS gamma_birth
         FROM p JOIN compared AS x ON x.id = p.l JOIN compared AS y ON y.id = p.r
-        LEFT JOIN name_counts AS nc ON nc.person_name = x.person_name CROSS JOIN level_bits AS w
-        WHERE could_reach(bound_of(x, y, w), @points)),
+        LEFT JOIN name_counts AS nc ON nc.person_name = x.person_name),
       weighed AS (
         SELECT lv.*,
                points_of(gamma_name, name_held, gamma_company, gamma_address, gamma_phone, gamma_cif, gamma_birth,

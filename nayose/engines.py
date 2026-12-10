@@ -1,14 +1,14 @@
 """Where nayose's SQL runs. The SQL is BigQuery's (nayose/sql/), and the two engines differ only here:
 
     BigQuery   runs it as written, in a session of the job's own. A run's tables are in its dataset, and so are the
-               functions it calls by name (cl_*, er_hash, first_item, row_hash, nfkc, one_byte_hash, and the Python
-               UDFs fit_model, plan_keys and entities_of), which the deploy makes there (nayose.procedures).
+               functions it calls by name (cl_*_cut, er_hash, first_item, row_hash, nfkc, and the Python UDFs
+               fit_model, plan_keys and entities_of), which the deploy makes there (nayose.procedures).
     DuckDB     translates it first (sqlglot, BigQuery → DuckDB), refusing a form whose translation changes what it
-               gives (AVOID, avoided()). It calls twins of the same functions: for cl_*, DuckDB's own where both
-               strings are one byte a character (native), else rapidfuzz; Arrow's utf8_normalize for nfkc; numpy for
-               one_byte_hash; macros for er_hash, and for first_item (DuckDB's vectorized list_any_value: a subquery
-               a row, as BigQuery's, would make DuckDB hold every row's columns once for each list) and row_hash
-               (DuckDB's hash of the row: no JSON string a row, as BigQuery's builds).
+               gives (AVOID, avoided()). It calls twins of the same functions: for cl_*_cut, DuckDB's own where both
+               strings are one byte a character (native), else rapidfuzz; Arrow's utf8_normalize for nfkc; macros for
+               er_hash, and for first_item (DuckDB's vectorized list_any_value: a subquery a row, as BigQuery's, would
+               make DuckDB hold every row's columns once for each list) and row_hash (DuckDB's hash of the row: no
+               JSON string a row, as BigQuery's builds).
 
 Both answer the same verbs (nayose.Engine): run (a statement, nothing back), rows, value, frame (small results only:
 a step's tables stay in the engine); put (a small frame as a table, such as the model EM learns); read_parquet (input
@@ -17,7 +17,6 @@ files as a table).
 import contextlib
 import functools
 import importlib
-import itertools
 import re
 import shutil
 import tempfile
@@ -43,7 +42,7 @@ from nayose import TEMP_FUNCTION, em, entities, plan
 
 STRINGS = Path(__file__).parent / "strings.js"  # the comparison functions in JavaScript, as BigQuery runs them
 
-# each character-level comparison the SQL calls as cl_<name>(a, b) and cl_<name>_cut(a, b, threshold)
+# each character-level comparison the SQL calls, as cl_<name>_cut(a, b, threshold)
 FUNCTIONS: dict[str, tuple[bool, Callable]] = {
     "jaro_winkler": (True, JaroWinkler.similarity),  # True: a similarity, passing at the threshold or above
     "levenshtein": (False, Levenshtein.distance),  # False: a distance, passing at the threshold or below
@@ -59,7 +58,7 @@ AVOID = {  # a form whose DuckDB translation gives another result than BigQuery'
     r"\bCOUNTIF\s*\(": "COUNTIF: DuckDB's COUNT_IF gives NULL where every test is NULL, BigQuery 0; "
                        "write COUNT(CASE WHEN … THEN 1 END)",
     r"\bGROUP\s+BY\s+ALL\b": "GROUP BY ALL: it comes back as a column named ALL; name the columns",
-    r"\bEDIT_DISTANCE\s*\(": "EDIT_DISTANCE: DuckDB's LEVENSHTEIN counts bytes, not characters; write cl_levenshtein",
+    r"\bEDIT_DISTANCE\s*\(": "EDIT_DISTANCE: DuckDB's LEVENSHTEIN counts bytes; write cl_levenshtein_cut",
     r"\bNORMALIZE\s*\(": "NORMALIZE: DuckDB has no NFKC; write nfkc(x)",
     r"\bCONCAT_WS\s*\(": "CONCAT_WS: its NULLs translate otherwise; write ARRAY_TO_STRING([…], separator)",
     r"\bUNPIVOT\b": "UNPIVOT: translated, it loses rows; write one SELECT per column, joined by UNION ALL",
@@ -180,64 +179,48 @@ def groups(regex: str) -> int:
     return re.compile(re.sub(r"\\[pP](?:\{[^}]*\}|[A-Za-z])", r"\\w", python)).groups
 
 
-def compare(name: str, cut: bool = False) -> Callable[..., pa.Array]:
-    """Return cl_<name>(a, b) for DuckDB, as rapidfuzz scores it: by character, and NULL where either side is NULL.
+def compare(name: str) -> Callable[[pa.Array, pa.Array, pa.Array], pa.Array]:
+    """Return cl_<name>_cut(a, b, threshold) for DuckDB, as rapidfuzz scores it: by character, NULL if a side is.
 
-    With `cut`, return cl_<name>_cut(a, b, threshold): the same score wherever it passes the threshold, and a failing
-    score elsewhere, found without finishing the work. A similarity's cut is a hair below its threshold, as
-    rapidfuzz's scores are float32.
+    The score is exact wherever it passes the threshold, and a failing score elsewhere, found without finishing the
+    work. A similarity's cut is a hair below its threshold, as rapidfuzz's scores are float32.
     """
     similarity, scorer = FUNCTIONS[name]
 
-    def f(a: pa.Array, b: pa.Array, threshold: pa.Array | None) -> pa.Array:
+    def f(a: pa.Array, b: pa.Array, threshold: pa.Array) -> pa.Array:
         null = pc.or_(a.is_null(), b.is_null())
         x, y = pc.fill_null(a, "").to_pylist(), pc.fill_null(b, "").to_pylist()
-        t = None if threshold is None or not len(threshold) else threshold[0].as_py()
-        early = None if t is None else min(max(t - 1e-6, 0.0), 1.0) if similarity else max(int(t), 0)
+        t = threshold[0].as_py() if len(threshold) else 0  # a chunk of no rows has none
+        early = min(max(t - 1e-6, 0.0), 1.0) if similarity else max(int(t), 0)
         scores = process.cpdist(x, y, scorer=scorer, score_cutoff=early)
         return pa.array(np.asarray(scores, dtype=float), mask=null.to_numpy(zero_copy_only=False))
 
-    return f if cut else lambda a, b: f(a, b, None)  # two signatures: DuckDB counts a function's parameters
+    return f
 
 
 NATIVE = {"jaro_winkler": "jaro_winkler_similarity(a, b)", "levenshtein": "levenshtein(a, b)",
           "damerau_levenshtein": "damerau_levenshtein(a, b)", "hamming": "hamming(a, b)"}
 
 
-def native(name: str, cut: bool) -> str:
-    """Return cl_<name> on DuckDB as SQL over a and b: DuckDB's own comparison where it gives what the twin gives.
+def native(name: str) -> str:
+    """Return cl_<name>_cut on DuckDB as SQL over a, b and t: DuckDB's own comparison where it answers as the twin.
 
     DuckDB's own comparisons count bytes, and a Python function is called a chunk at a time under one lock. So where
     both strings are filled and one byte a character (ASCII, or records.sql's one-byte copies), DuckDB's own answers,
-    giving what the twin gives: a similarity as float32, and a cut's failing score (cl_<name>_cut, `cut`) as
-    rapidfuzz's, 0 for a similarity and the threshold + 1 for a distance. The twin answers everywhere else. DuckDB's
-    hamming takes strings of one length only, where rapidfuzz pads the shorter.
+    giving what the twin gives: a similarity as float32, and a failing score as rapidfuzz's, 0 for a similarity and
+    the threshold + 1 for a distance. The twin answers everywhere else. DuckDB's hamming takes strings of one length
+    only, where rapidfuzz pads the shorter.
     """
-    score, twin = NATIVE[name], f"twin_{name}_cut(a, b, t)" if cut else f"twin_{name}(a, b)"
+    score = NATIVE[name]
     if FUNCTIONS[name][0]:
-        value = f"CAST(CAST({score} AS FLOAT) AS DOUBLE)"
-        out = f"CASE WHEN {score} >= least(greatest(t - 1e-6, 0), 1) THEN {value} ELSE 0 END" if cut else value
+        out = f"CASE WHEN {score} >= least(greatest(t - 1e-6, 0), 1) THEN CAST({score} AS FLOAT) ELSE 0 END"
     else:
         cap = "greatest(floor(t), 0)"
-        out = f"CASE WHEN {score} <= {cap} THEN {score} ELSE {cap} + 1 END" if cut else score
+        out = f"CASE WHEN {score} <= {cap} THEN {score} ELSE {cap} + 1 END"
     same = " AND length(a) = length(b)" if name == "hamming" else ""
     one_byte = f"a <> '' AND b <> '' AND strlen(a) = length(a) AND strlen(b) = length(b){same}"
-    return f"CASE WHEN a IS NULL OR b IS NULL THEN NULL WHEN {one_byte} THEN CAST({out} AS DOUBLE) ELSE {twin} END"
-
-
-def one_byte_hash(a: pa.Array) -> pa.Array:
-    """Return each string with each character as one ASCII byte, 33 + its code point mod 94, as BigQuery's gives it.
-
-    Two characters may share a byte, so an edit distance between the copies is never more than between the strings
-    (records.sql).
-    """
-    values = a.to_pylist()
-    filled = [v for v in values if v is not None]
-    points = np.frombuffer("".join(filled).encode("utf-32-le"), dtype=np.uint32)
-    text = (33 + points % 94).astype(np.uint8).tobytes().decode("ascii")
-    ends = np.cumsum([len(v) for v in filled], dtype=np.int64)
-    parts = (text[s:e] for s, e in itertools.pairwise([0, *ends.tolist()]))
-    return pa.array([None if v is None else next(parts) for v in values], pa.string())
+    return (f"CASE WHEN a IS NULL OR b IS NULL THEN NULL WHEN {one_byte} THEN CAST({out} AS DOUBLE) "
+            f"ELSE twin_{name}_cut(a, b, t) END")
 
 
 def nfkc(a: pa.Array) -> pa.Array:
@@ -290,14 +273,11 @@ class DuckDB:
         # hash(r) is one for a NULL list, [] and [NULL], as a BigQuery table holds no NULL array and the mapping
         # reads all three as missing; hash(to_json(r)) tells them apart, three times slower on 194 columns
         self.con.execute("CREATE OR REPLACE TEMP MACRO row_hash(r) AS hash(r)")
-        for name in FUNCTIONS:  # cl_*: DuckDB's own function where it answers as the twin does (native), else the twin
-            self.con.create_function(f"twin_{name}", compare(name), ["VARCHAR", "VARCHAR"], "DOUBLE", type=ARROW)
-            self.con.create_function(f"twin_{name}_cut", compare(name, cut=True), ["VARCHAR", "VARCHAR", "DOUBLE"],
-                                     "DOUBLE", type=ARROW)
-            self.con.execute(f"CREATE OR REPLACE TEMP MACRO cl_{name}(a, b) AS {native(name, cut=False)}")
-            self.con.execute(f"CREATE OR REPLACE TEMP MACRO cl_{name}_cut(a, b, t) AS {native(name, cut=True)}")
+        for name in FUNCTIONS:  # DuckDB's own function where it answers as the twin does (native), else the twin
+            self.con.create_function(f"twin_{name}_cut", compare(name), ["VARCHAR", "VARCHAR", "DOUBLE"], "DOUBLE",
+                                     type=ARROW)
+            self.con.execute(f"CREATE OR REPLACE TEMP MACRO cl_{name}_cut(a, b, t) AS {native(name)}")
         self.con.create_function("nfkc", nfkc, ["VARCHAR"], "VARCHAR", type=ARROW)
-        self.con.create_function("one_byte_hash", one_byte_hash, ["VARCHAR"], "VARCHAR", type=ARROW)
         # EM and decide's components: the same Python as BigQuery's Python UDFs
         self.con.create_function("fit_model", em.fit, ["VARCHAR", "VARCHAR", "VARCHAR"], "VARCHAR",
                                  null_handling=SPECIAL)
@@ -389,8 +369,8 @@ def calls_of(names: Iterable[str], flags: int = 0) -> re.Pattern:
 
 
 # a call of the method's JavaScript, Python and portable functions, which functions() makes
-CALLS = calls_of([*(f"cl_{n}(?:_cut)?" for n in FUNCTIONS), "er_hash", "first_item", "row_hash", "nfkc",
-                  "one_byte_hash", "fit_model", "plan_keys", "entities_of"], re.I)
+CALLS = calls_of([*(f"cl_{n}_cut" for n in FUNCTIONS), "er_hash", "first_item", "row_hash", "nfkc", "fit_model",
+                  "plan_keys", "entities_of"], re.I)
 OWN = calls_of(method_functions())  # a call of the method's SQL functions: the deploy made each in the dataset
 
 
