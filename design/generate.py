@@ -652,7 +652,8 @@ def split_by_entity(truth: pd.DataFrame, split: Split) -> pd.Series:
     cuts = np.round(np.cumsum(list(split.shares.values())) * len(units)).astype(int)[:-1]
     of = {e: name for name, part in zip(split.shares, np.split(units, cuts), strict=True) for e in part}
     out = household.map(of).rename("split")
-    assert out.notna().all() and truth.assign(split=out).groupby("ENTITY_ID")["split"].nunique().max() == 1
+    assert out.notna().all()
+    assert truth.assign(split=out).groupby("ENTITY_ID")["split"].nunique().max() == 1
     for name, share in split.shares.items():
         assert abs(truth.loc[out == name, "ENTITY_ID"].nunique() / truth["ENTITY_ID"].nunique() - share) <= 0.01, name
     return out

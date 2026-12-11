@@ -1,0 +1,362 @@
+"""The code's own shape, which nothing else would notice drifting: how many files the repository holds, which module
+imports which, how deep the calls go, and how the SQL is written (CONTRIBUTING.md, "The rules"). Nothing is run: the
+files are read. The linters of pyproject.toml hold each file to the rest."""
+
+import ast
+import graphlib
+import re
+import subprocess
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+import sqlglot
+from sqlglot import exp
+from sqlglot.optimizer.scope import Scope, build_scope, traverse_scope
+
+from nayose import method
+from nayose.engines import duckdb_sql
+from nayose.procedures import JOBS
+from scripts import dataflow
+from tests.helpers import reserved_names
+
+ROOT = Path(__file__).resolve().parents[2]
+FILE_BUDGET = 101  # the most tracked files the repository holds
+DEEPEST = 10  # the most functions one inside another, from a command to the last one it reaches
+
+# ---------- the files ----------
+
+
+def test_the_repository_holds_no_more_files_than_its_budget() -> None:
+    tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=False)
+    if tracked.returncode:
+        pytest.skip("not a git checkout: no tracked files to count")
+
+    count = len(tracked.stdout.splitlines())
+
+    assert count <= FILE_BUDGET, (
+        f"{count} tracked files, over the budget of {FILE_BUDGET}: remove one, "
+        "or raise FILE_BUDGET in this file and say why in the pull request"
+    )
+
+
+# ---------- the Python ----------
+
+CHECKS = ("deploy.smoke", "deploy.bigquery_check")  # they run the commands whole, so a chain is counted from there
+
+
+def code_of_each_module(*folders: str) -> dict[str, ast.Module]:
+    """Return each module's code by its name: nayose (its __init__.py), nayose.method, deploy.run, ..."""
+    return {
+        ".".join(path.relative_to(ROOT).with_suffix("").parts).removesuffix(".__init__"): ast.parse(
+            path.read_text(encoding="utf-8")
+        )
+        for folder in folders
+        for path in sorted((ROOT / folder).rglob("*.py"))
+    }
+
+
+MODULES = code_of_each_module("nayose", "deploy", "design", "scripts")
+
+
+def test_no_module_imports_one_that_imports_it() -> None:
+    imports = {name: {module_of(target) for target in imported(tree).values()} for name, tree in MODULES.items()}
+
+    try:
+        graphlib.TopologicalSorter({name: found - {None, name} for name, found in imports.items()}).prepare()
+    except graphlib.CycleError as e:
+        pytest.fail(f"modules that import each other in a circle: {' → '.join(reversed(e.args[1]))}")
+
+
+def test_no_test_imports_another() -> None:
+    """What two of them need is in conftest.py or helpers.py, so each test file reads alone."""
+    for name, tree in code_of_each_module("tests").items():
+        assert [target for target in imported(tree).values() if ".test_" in target] == [], name
+
+
+def test_no_chain_of_calls_is_deeper_than_the_limit() -> None:
+    calls = calls_of_each_function()
+
+    def deepest_from(function: str, above: tuple[str, ...] = ()) -> tuple[str, ...]:
+        chain = (*above, function)
+        return max([chain, *(deepest_from(x, chain) for x in calls[function] if x not in chain)], key=len)
+
+    deepest = max(map(deepest_from, calls), key=len)
+    assert len(deepest) <= DEEPEST, f"{len(deepest)} functions deep, over {DEEPEST}: {' → '.join(deepest)}"
+
+
+@pytest.mark.parametrize("module", ["em.py", "plan.py", "entities.py"])
+def test_a_module_bigquery_runs_is_python_3_11_of_the_standard_library_alone(module: str) -> None:
+    """The deploy sends each as a function's body, and BigQuery runs it without a package."""
+    tree = ast.parse((method.HERE / module).read_text(encoding="utf-8"), feature_version=(3, 11))
+
+    packages = {target.split(".")[0] for target in imported(tree).values()}
+
+    assert packages <= sys.stdlib_module_names
+
+
+def imported(tree: ast.Module) -> dict[str, str]:
+    """Return each name a module imports, anywhere in it, with what it names in full."""
+    names: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names |= {a.asname or a.name: a.name for a in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            names |= {a.asname or a.name: f"{node.module}.{a.name}" for a in node.names}
+    return names
+
+
+def module_of(name: str) -> str | None:
+    """Return the module of this repository a full name is in (or is), or None."""
+    return max((m for m in MODULES if f"{name}.".startswith(f"{m}.")), key=len, default=None)
+
+
+def calls_of_each_function() -> dict[str, set[str]]:
+    """Return each function of nayose/ and deploy/, by its full name, with those of them it calls, or hands to a call.
+
+    A method is found where it is called on self, and a class's __init__ where the class is called. A call on any other
+    object (engine.run) isn't followed: what it reaches is behind that object's own few names.
+    """
+    functions: dict[str, tuple[str, ast.FunctionDef]] = {}  # each with the module, or the class, it is in
+    for module, tree in MODULES.items():
+        if module.startswith(("nayose", "deploy")) and module not in CHECKS:
+            functions |= {f"{module}.{f.name}": (module, f) for f in tree.body if isinstance(f, ast.FunctionDef)}
+            for c in (c for c in tree.body if isinstance(c, ast.ClassDef)):
+                name = f"{module}.{c.name}"
+                functions |= {f"{name}.{f.name}": (name, f) for f in c.body if isinstance(f, ast.FunctionDef)}
+    return {name: called_by(code, owner) & functions.keys() - {name} for name, (owner, code) in functions.items()}
+
+
+def called_by(code: ast.FunctionDef, owner: str) -> set[str]:
+    """Return the full names a function of the module or class `owner` calls, or hands to a call."""
+    module = module_of(owner) or owner
+    names = imported(MODULES[module]) | {"self": owner}
+    own = {x.arg for x in ast.walk(code) if isinstance(x, ast.arg)} - {"self"}  # its own names aren't functions
+    own |= {x.id for x in ast.walk(code) if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store)}
+    called = set()
+    for call in (x for x in ast.walk(code) if isinstance(x, ast.Call)):
+        registers = ast.unparse(call.func).endswith("create_function")  # for the SQL to call
+        handed = [] if registers else [*call.args, *(k.value for k in call.keywords)]
+        for part in [call.func, *handed]:
+            first, _, rest = ast.unparse(part).partition(".")
+            if first not in own:
+                named = f"{names.get(first, f'{module}.{first}')}.{rest}".rstrip(".")
+                called |= {named, f"{named}.__init__"}
+    return called
+
+
+# ---------- the SQL ----------
+
+# the stage files in the order the jobs run them, and the mapping: one before it makes each table a file reads
+RUN = ("functions", "records", "fit", "score", "decide", "report", "match", "lookup")
+STAGES = [method.SQL / f"{name}.sql" for name in RUN]
+STAGES.insert(1, method.HERE / "mapping.sql")
+by_file = pytest.mark.parametrize("path", STAGES, ids=lambda path: path.name)
+
+
+def parsed(path: Path) -> Iterator[tuple[str, exp.Expr]]:
+    """Give each statement of a stage file, as written and as BigQuery's parser reads it."""
+    for sql in method.statements(path.read_text(encoding="utf-8")):
+        tree = sqlglot.parse_one(sql, read="bigquery")
+        yield sql, tree.expressions[0] if isinstance(tree, exp.Block) else tree  # a comment after its ;
+
+
+def table_made(tree: exp.Expr) -> str | None:
+    """Return the table or view a statement makes, or None where it makes neither."""
+    if not (isinstance(tree, exp.Create) and tree.kind in ("TABLE", "VIEW")):
+        return None
+    return str((tree.this.this if isinstance(tree.this, exp.Schema) else tree.this).name)
+
+
+def made_in(path: Path) -> dict[str, list[exp.Expr]]:
+    """Return each table a stage file makes, with the statements that make it."""
+    made: dict[str, list[exp.Expr]] = {}
+    for _, tree in parsed(path):
+        if table := table_made(tree):
+            made.setdefault(table, []).append(tree)
+    return made
+
+
+def strings(tree: exp.Expr) -> set[str]:
+    """Return the strings a statement holds."""
+    return {literal.this for literal in tree.find_all(exp.Literal) if literal.is_string}
+
+
+def test_every_stage_file_is_checked_here() -> None:
+    assert set(method.SQL.glob("*.sql")) < set(STAGES)
+
+
+@by_file
+def test_every_statement_translates_for_duckdb(path: Path) -> None:
+    """duckdb_sql refuses a form that DuckDB would answer otherwise than BigQuery."""
+    for sql, _ in parsed(path):
+        duckdb_sql(sql)
+
+
+@by_file
+def test_no_line_is_over_120_characters_its_strings_aside(path: Path) -> None:
+    """A regex in a string can't be split. A comment is measured whole."""
+    string = re.compile(r"r?'(?:[^'\\]|\\.)*'")
+    lines = path.read_text(encoding="utf-8").splitlines()
+
+    measured = [line if line.lstrip().startswith("--") else string.sub("''", line) for line in lines]
+
+    assert [n for n, line in enumerate(measured, 1) if len(line) > 120] == []
+
+
+@by_file
+def test_no_name_is_a_keyword_bigquery_reserves(path: Path) -> None:
+    for sql, _ in parsed(path):
+        assert reserved_names(sql) == set()
+
+
+def test_a_table_made_under_either_of_two_conditions_has_the_same_columns() -> None:
+    """A statement under `-- when: X` may have a twin under `-- when: NOT X`, which makes the table empty."""
+    made: dict[str, list[list[str]]] = {}
+    for path in STAGES:
+        for sql, tree in parsed(path):
+            if method.when(sql) and (table := table_made(tree)):
+                made.setdefault(table, []).append([e.alias_or_name for e in tree.expression.selects])
+    twins = {table: columns for table, columns in made.items() if len(columns) > 1}
+
+    assert twins
+    for table, (first, *others) in twins.items():
+        assert [columns for columns in others if columns not in (first, ["*"])] == [], table
+
+
+@by_file
+def test_no_function_is_handed_a_whole_row_of_records(path: Path) -> None:
+    """BigQuery may bill a row passed whole as every column of its table, and records is the widest."""
+    for sql, tree in parsed(path):
+        if method.TEMP_FUNCTION.match(sql):
+            continue
+        rows_of_records = {t.alias for t in tree.find_all(exp.Table) if t.alias and t.name == "records"}
+        handed = {
+            argument.name
+            for function in tree.find_all(exp.Func)
+            for argument in function.iter_expressions()
+            if isinstance(argument, exp.Column) and not argument.table
+        }
+        assert rows_of_records & handed == set(), sql[:80]
+
+
+def test_no_column_is_read_bare_where_a_table_has_its_name() -> None:
+    """BigQuery reads the table's whole row there, and DuckDB the column. A row read on purpose is no clash: no source
+    in scope has a column of its name (x and y, handed to a comparison)."""
+    columns = {  # of each table so far, those Python makes first
+        "input": set(method.config()["input"]["columns"]),
+        "given": {"id_l", "id_r", "decision", "why"},
+        "method": {"fingerprint"},
+    }
+    for path in STAGES:
+        for sql, tree in parsed(path):
+            assert {table.name for table in tables_read(tree)} <= columns.keys(), f"{path.name}: {sql[:80]}"
+            assert read_as_rows(tree, columns) == [], f"{path.name}: {sql[:80]}"
+            if table := table_made(tree):
+                listed = isinstance(tree.this, exp.Schema)  # CREATE TABLE t (a INT64, ...), not AS a query
+                columns[table.lower()] = (
+                    {column.name for column in tree.this.expressions}
+                    if listed
+                    else selected(build_scope(tree.expression), columns)
+                )
+
+
+def tables_read(tree: exp.Expr) -> list[exp.Table]:
+    """Return the tables a statement's queries read, its own WITHs and subqueries aside."""
+    return [
+        source for scope in traverse_scope(tree) for source in scope.sources.values() if isinstance(source, exp.Table)
+    ]
+
+
+def read_as_rows(tree: exp.Expr, columns: dict[str, set[str]]) -> list[str]:
+    """Return the columns a statement reads bare where a FROM item in scope has their name. An UNNEST's name is its
+    element on both engines."""
+    found = []
+    for scope in traverse_scope(tree):
+        items = {name for name, source in scope.sources.items() if not is_unnest(source)}
+        given = {name for source in scope.sources.values() for name in columns_of(source, columns)}
+        found += [column.name for column in scope.columns if not column.table and column.name in items & given]
+    return found
+
+
+def is_unnest(source: exp.Expr | Scope) -> bool:
+    """Return whether a FROM item is an UNNEST."""
+    return isinstance(source, Scope) and isinstance(source.expression, exp.Unnest)
+
+
+def columns_of(source: exp.Expr | Scope, columns: dict[str, set[str]]) -> set[str]:
+    """Return the columns a FROM item gives: a WITH's, a subquery's or an UNNEST's, or a table's (`columns`)."""
+    return selected(source, columns) if isinstance(source, Scope) else columns.get(source.name.lower(), set())
+
+
+def selected(scope: Scope | None, columns: dict[str, set[str]]) -> set[str]:
+    """Return the names a query gives its reader, a * read as its sources' columns."""
+    assert scope is not None, "a statement without a query"
+    query = scope.expression
+    if isinstance(query, exp.SetOperation):
+        return selected(scope.set_operation_scopes[0], columns)
+    if isinstance(query, exp.Unnest):  # its alias's names, or its STRUCTs' fields
+        alias = query.args.get("alias")
+        named = alias.columns if alias and alias.columns else next(query.find_all(exp.Struct)).expressions
+        return {column.alias_or_name for column in named}
+    assert isinstance(query, exp.Query)
+    return {
+        name for e in query.selects for name in (behind_a_star(e, scope, columns) if e.is_star else [e.alias_or_name])
+    }
+
+
+def behind_a_star(e: exp.Expr, scope: Scope, columns: dict[str, set[str]]) -> set[str]:
+    """Return the columns a query's * stands for, or its t.*."""
+    star = e.this if isinstance(e, exp.Column) else e
+    read = [scope.sources[e.table]] if isinstance(e, exp.Column) else scope.sources.values()
+    left_out = {column.name for column in star.args.get("except_") or []}
+    return {name for source in read for name in columns_of(source, columns)} - left_out
+
+
+def test_records_sql_lists_a_record_s_fields_alike_each_time() -> None:
+    """A UNION ALL pairs sided's columns and redone's by their position."""
+    made = made_in(method.SQL / "records.sql")
+    ((records,), (sided,), (redone,)) = (made[table] for table in ("records", "sided", "redone"))
+
+    every = [column.name for column in records.this.expressions]
+    fields = [*every[: every.index("company_name") + 1], "customer", "batch"]  # without the copies the keys read
+
+    assert [e.alias_or_name for e in sided.expression.selects] == fields
+    assert [e.alias_or_name for e in redone.expression.selects] == fields
+
+
+def test_score_sql_names_only_the_rules_and_generators_it_lists() -> None:
+    """A misspelt name would make no key, or skip a rule's test, without a word."""
+    made = made_in(method.SQL / "score.sql")
+    ((rules,), (rule_keys,), (generators,), (keys,), (pairs,)) = (
+        made[table] for table in ("rules", "made_rule_keys", "generators", "made_keys", "batch_pairs")
+    )
+
+    listed = {min(strings(struct.expressions[1])) for struct in generators.find_all(exp.Struct)}
+
+    assert listed
+    assert listed <= strings(keys)
+    assert strings(rules) <= strings(rule_keys)
+    assert set() < strings(pairs) <= strings(rules)
+
+
+# ---------- the docs drawn from the code ----------
+
+
+def test_docs_dataflow_md_is_drawn_from_the_sql_as_it_is() -> None:
+    page = (ROOT / "docs" / "dataflow.md").read_text(encoding="utf-8")
+
+    assert page == dataflow.page(), "docs/dataflow.md is stale: python scripts/dataflow.py"
+
+
+def test_docs_dataflow_md_names_tables_and_columns_there_are() -> None:
+    columns = {table: {column for column, _ in named} for table, named in dataflow.schema().items()}
+    drawn = {end for job in JOBS for source, target, _ in dataflow.edges(job) for end in (source, target)}
+
+    assert drawn <= dataflow.TABLES.keys(), "every table drawn is explained"
+    for table, (_, explained) in dataflow.TABLES.items():
+        assert set(explained) <= columns.get(table, set()), table
+    for table, column, other in dataflow.LINKS:
+        assert column in columns[table]
+        assert other in columns

@@ -30,7 +30,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: requirements.txt
       - run: uv pip install --system -r requirements.txt
-      - run: |  # Dataform's own compiler, for tests/test_dataform.py, in the version workflow_settings.yaml names
+      - run: |  # Dataform's own compiler, for tests/functional/test_console.py, in the version workflow_settings.yaml names
           npm install --global --ignore-scripts \
             "@dataform/cli@$(sed -n 's/^dataformCoreVersion: \([^ ]*\).*/\1/p' workflow_settings.yaml)"
       - run: ruff format --check .  # one layout for every Python file: `ruff format .` writes it

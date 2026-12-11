@@ -100,7 +100,7 @@ def functions(dataset: str) -> list[str]:
 #   ARGUMENTS, KEPT          below: the values the procedure takes when called, and the tables a build keeps
 #   the local job and CLI    nayose/__init__.py, nayose/__main__.py
 #   deploy/run.py            call_procedure: the files it loads, the arguments it passes
-#   tests/test_deploy.py
+#   tests/functional/test_deploy.py
 JOBS: dict[str, list[tuple[str, dict[str, bool]]]] = {
     "build": [
         ("functions", {}),
@@ -136,7 +136,7 @@ def fingerprint(mapping_file: Path | None = None) -> str:
     values, every function the deploy makes outside the SQL files (functions: the comparisons, the hash, nfkc and the
     Python UDFs, each its module whole, comments too), and every value the stages read as the Python makes it from
     config.toml (values_of: the regexes, the kana maps). DuckDB's twins of the comparisons are held to them by
-    tests/test_functions.py. A build stores the hash in the table method; every other job (update, decide, match,
+    tests/unit/test_functions.py. A build stores the hash in the table method; every other job (update, decide, match,
     lookup) refuses a run whose hash differs. `mapping_file` is the deployment's mapping, where the deploy has one.
     """
     digest = hashlib.sha256()

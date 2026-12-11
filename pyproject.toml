@@ -15,7 +15,7 @@ include = ["nayose*", "design*"]  # design: the generator and the evaluation, lo
 "nayose" = ["*.js", "*.toml", "*.sql", "sql/*.sql"]  # the method (sql/), its values and mapping, the comparison functions in JavaScript
 
 [tool.ruff]
-src = [".", "tests", "deploy"]  # this repository's own modules, for the order of imports
+src = ["."]  # this repository's own modules, for the order of imports
 line-length = 120  # CONTRIBUTING.md rule 9
 
 [tool.ruff.per-file-target-version]  # BigQuery's Python UDFs run Python 3.11 (nayose.procedures.functions)
@@ -26,9 +26,10 @@ line-length = 120  # CONTRIBUTING.md rule 9
 [tool.ruff.lint]
 # The standard sets: pycodestyle and pyflakes (E, W, F), import order (I), newer Python's forms (UP), likely bugs (B, PLE,
 # PLW), annotations (ANN), a function's paths (C90), comprehensions (C4), times without a zone (DTZ), slow loops (PERF),
-# pathlib (PTH), needless code (PIE, RET, SIM), ruff's own (RUF), and the calls banned below (TID251)
-select = ["E", "W", "F", "I", "UP", "B", "PLE", "PLW", "ANN", "C90", "C4", "DTZ", "PERF", "PTH", "PIE", "RET", "SIM",
-          "RUF", "TID251"]
+# pathlib (PTH), needless code (PIE, RET, SIM), pytest's forms, one fact an assert
+# among them (PT), ruff's own (RUF), and the calls banned below (TID251). The tests keep them all too
+select = ["E", "W", "F", "I", "UP", "B", "PLE", "PLW", "ANN", "C90", "C4", "DTZ", "PERF", "PTH", "PIE", "PT", "RET",
+          "SIM", "RUF", "TID251"]
 ignore = [
     "ANN401",  # typing.Any: a query's cell, and BigQuery's client or a test's stand-in for it
     "C408",  # dict(name=value): how this code writes a row, its names unquoted
@@ -44,16 +45,14 @@ max-complexity = 10  # CONTRIBUTING.md rule 9
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "pandas.read_parquet".msg = "use pyarrow.parquet.read_table(...).to_pandas(): Arrow opens the file, so a job can't hang at exit"
 
-[tool.ruff.lint.per-file-ignores]
-"tests/*" = ["TID251", "E501", "C901", "ANN", "E731"]  # a test's own process, which exits by itself; not prod code
-
 [tool.mypy]  # the types, held by CI
-files = ["nayose", "deploy", "design", "scripts"]
+files = ["nayose", "deploy", "design", "scripts", "tests"]
 strict = true
+explicit_package_bases = true  # tests/ and scripts/ are packages without an __init__.py
 ignore_missing_imports = true  # pandas, pyarrow and BigQuery's client come without types: read as Any
 
 [tool.complexipy]  # how hard each function is to follow (cognitive complexity), held by CI: CONTRIBUTING.md rule 9
-paths = ["nayose", "deploy", "design", "scripts"]
+paths = ["nayose", "deploy", "design", "scripts", "tests"]
 max-complexity-allowed = 10
 
 [tool.sqlfluff.core]

@@ -12,36 +12,64 @@ checks it: a test, the pipeline, or the review that every pull request gets. Whe
 
 | # | Rule | Why | Checked by |
 |---|---|---|---|
-| 1 | **Errors are values.** Code that a job runs raises `InputError` (what is wrong, and the fix) or returns a value. Only the entry points (`nayose/__main__.py`, `deploy/*.py`, `scripts/*.py`) write to the terminal or exit | whatever calls a job decides what to say and when to stop | `tests/test_jobs.py`: each job's JSON and exit code; review |
+| 1 | **Errors are values.** Code that a job runs raises `InputError` (what is wrong, and the fix) or returns a value. Only the entry points (`nayose/__main__.py`, `deploy/*.py`, `scripts/*.py`) write to the terminal or exit | whatever calls a job decides what to say and when to stop | `tests/functional/test_jobs.py`: each job's JSON and exit code; review |
 | 2 | **No process-wide state.** Nothing in `nayose/` redirects or replaces stdout or stderr, or changes the working folder, the environment or `sys.path` | a process is shared by the code a job calls and by whatever calls the job (a test, the benchmark) | review |
 | 3 | **A store that grows says what bounds it.** A module-level dict, list or set that code adds to says, on the line that makes it, what bounds it (`bounded: …`) or which limit it lacks (`shortcut: …`) | a long-lived process keeps what it never drops | review |
 | 4 | **Every limit names itself.** A number that caps work or output carries `shortcut: <the limit>, <when to raise it>`, or is a value in `nayose/config.toml` | a silent cap shows only at the real size | review |
-| 5 | **Declared once, read by everything.** The method lives in `nayose/sql/`, its values in `nayose/config.toml`, the input's columns in `mapping.sql`, the jobs' words in `nayose/__main__.py`, and the pins in `requirements.txt` (with `deploy/requirements.txt` for the BigQuery client). Things are looked up by name, never by position | a second copy drifts from the first | `tests/test_deploy.py`: every value a procedure reads, declared from `config.toml`; review |
+| 5 | **Declared once, read by everything.** The method lives in `nayose/sql/`, its values in `nayose/config.toml`, the input's columns in `mapping.sql`, the jobs' words in `nayose/__main__.py`, and the pins in `requirements.txt` (with `deploy/requirements.txt` for the BigQuery client). Things are looked up by name, never by position | a second copy drifts from the first | `tests/unit/test_procedures.py`: every value a procedure reads, declared from `config.toml`; review |
 | 6 | **One owner per thing.** The run's folder and the terminal belong to `nayose/__main__.py`. Each table belongs to the stage file whose header lists it under `Writes` | two writers of one thing disagree | review |
-| 7 | **The unhappy paths are tested:** two writers at once, an input given twice, decisions that name nothing or are given twice. A check done by hand becomes a test | a careful walk that waits after every step never meets a race | `tests/test_jobs.py`; review |
+| 7 | **The unhappy paths are tested:** two writers at once, an input given twice, decisions that name nothing or are given twice. A check done by hand becomes a test | a careful walk that waits after every step never meets a race | `tests/functional/test_jobs.py`; review |
 | 8 | **Every pull request is reviewed before it merges**, with its checklist ticked | an author's own walk follows only the paths the author thought of | `.github/workflows/checklist.yml` fails while a box of `.github/pull_request_template.md` is unticked |
-| 9 | **Readable at first sight.** Lines keep to 120 characters (the SQL's string literals and the tests aside). A function has at most 10 paths through it and a cognitive complexity of 10, and each argument and result names its type, a `dict`'s and a `list`'s contents included. A statement in SQL says what it means: each alias with `AS`, each join with `ON`. A docstring says, in sentences, what a function does or returns (PEP 257), and one name means one thing | the code is read far more often than it is written, mostly by someone who didn't write it | `ruff format --check`, `ruff check`, `mypy` (strict), `complexipy` and `sqlfluff`, each with its rules in `pyproject.toml`; `tests/test_sql.py` for the SQL's lines; review |
-| 10 | **No new file without one going.** The repository holds at most `FILE_BUDGET` tracked files (`tests/test_repository.py`). A pull request that needs one more raises the number and says why; one that removes files lowers it | a few deep files are quicker to learn than many shallow ones (Ousterhout, *A Philosophy of Software Design*) | `tests/test_repository.py`; review |
-| 11 | **One thing calls many; a call never goes far.** A module imports only those below it (`nayose/__init__.py` lists them), so none imports another in a circle. From a command to the last function it reaches, at most 10 functions stand one inside another. A step is a function where its name says more than its lines; a helper used once, of a line or two, is written in place | a reader holds one caller and its steps in mind, not a chain of small functions | `tests/test_repository.py`; review |
+| 9 | **Readable at first sight.** Lines keep to 120 characters (the SQL's string literals aside). A function has at most 10 paths through it and a cognitive complexity of 10, and each argument and result names its type, a `dict`'s and a `list`'s contents included. A statement in SQL says what it means: each alias with `AS`, each join with `ON`. A docstring says, in sentences, what a function does or returns (PEP 257), and one name means one thing | the code is read far more often than it is written, mostly by someone who didn't write it | `ruff format --check`, `ruff check`, `mypy` (strict), `complexipy` and `sqlfluff`, each with its rules in `pyproject.toml`; `tests/standards/test_code.py` for the SQL's lines; review |
+| 10 | **No new file without one going.** The repository holds at most `FILE_BUDGET` tracked files (`tests/standards/test_code.py`). A pull request that needs one more raises the number and says why; one that removes files lowers it | a few deep files are quicker to learn than many shallow ones (Ousterhout, *A Philosophy of Software Design*) | `tests/standards/test_code.py`; review |
+| 11 | **One thing calls many; a call never goes far.** A module imports only those below it (`nayose/__init__.py` lists them), so none imports another in a circle. From a command to the last function it reaches, at most 10 functions stand one inside another. A step is a function where its name says more than its lines; a helper used once, of a line or two, is written in place | a reader holds one caller and its steps in mind, not a chain of small functions | `tests/standards/test_code.py`; review |
 
-Other checks hold the SQL and the results. `tests/test_sql.py` checks that every stage file parses as BigQuery SQL and
-translates for DuckDB. It refuses by name each form whose translation answers otherwise (`AVOID` in
-`nayose/engines.py`). `tests/test_parity.py` holds every job's tables to their recorded digests
-(`tests/fixtures/parity.json`). A change that moves a digest changes the results, so its pull request says so and
-writes the digests again.
+The tests keep the same layout, lint, type and complexity rules as the code.
+
+## The tests
+
+Each kind of test has a folder, and CI runs them all on every pull request:
+
+| Folder | What its tests hold |
+|---|---|
+| `tests/standards/` | the code's own shape: how many files, which module imports which, how deep the calls go, how the SQL is written. Nothing is run |
+| `tests/unit/` | one function, or one statement |
+| `tests/functional/` | a stage, a job or the deploy from end to end, on DuckDB or on a stand-in for BigQuery (`tests/fake_bigquery.py`) |
+| `tests/performance/` | what a build and an update cost BigQuery: the bytes they read and the comparisons they call |
+
+Some checks need a real BigQuery, or minutes, so people run them:
+
+| Check | What it holds |
+|---|---|
+| `data/console/checks.sql` | a finished run on BigQuery is sound. Dataform runs each check as an assertion of its name |
+| `deploy/smoke.py` | one file gives the same scores and entities on a deployed dataset as on DuckDB |
+| `deploy/bigquery_check.py` | every job leaves the same tables on a free BigQuery sandbox as on DuckDB |
+| `scripts/benchmark.py` | how many true pairs are found, how many found are true, and how long it takes |
+| `scripts/estimate_cost.py` | what each statement costs BigQuery, on a file of any size |
+
+How a test is written, so that a failure says what broke before anyone opens the file:
+
+- **One situation a test.** Its name is a sentence that says what holds: `test_a_batch_given_twice_leaves_the_run_as_it_is`.
+- **Three parts, a blank line between them:** what is set up, the one act, and the checks.
+- **One fact an `assert`.** Several cases of one rule are one test, its cases listed by `parametrize`.
+- **The reason, if it needs one, is in the docstring:** why it matters on BigQuery, or which real run showed it.
+- **A test file reads alone.** It imports no other test. `tests/conftest.py` holds the fixtures that several share,
+  among them 500 generated customers, and `tests/helpers.py` the functions.
+- **No expected number is made up.** A result too long to write out is held to `tests/recorded.json`. A change that
+  moves one changes the results, or their cost: its pull request says so and records them anew.
+
+`tests/standards/test_code.py` also checks that every stage file parses as BigQuery SQL and translates for DuckDB. Each
+form whose translation would answer otherwise is refused by name (`AVOID` in `nayose/engines.py`).
 
 ## Running the tests
-
-Each area has its own file in `tests/`, and what they share is in `tests/conftest.py`: a generated population, made
-once.
 
 ```bash
 .venv/bin/ruff format . && .venv/bin/ruff check .     # the layout written, then the rules
 .venv/bin/mypy && .venv/bin/complexipy
 .venv/bin/sqlfluff lint nayose data/console/smoke_run.sql data/console/checks.sql
 .venv/bin/python -m pytest -n auto                    # every test, on every core, as CI runs them
-.venv/bin/python -m pytest -n auto tests/test_sql.py  # one file
-NAYOSE_PARITY_WRITE=1 .venv/bin/python -m pytest tests/test_parity.py tests/test_model.py tests/test_records.py   # a change of results: the digests written again
+.venv/bin/python -m pytest -n auto tests/unit         # one kind, or one file
+NAYOSE_RECORD=1 .venv/bin/python -m pytest tests      # a change of results: recorded.json written again
 ```
 
 The tests run this checkout's code, a git worktree's too: the processes they start get its root on `PYTHONPATH`.
@@ -52,8 +80,8 @@ A pull request that changes the method (anything deploy.sql holds: the SQL, conf
 functions) writes data/console/deploy.sql again (`scripts/console_files.py --sql-only`), which a
 test holds to the code. One that changes which tables a statement reads or writes draws docs/dataflow.md again
 (`scripts/dataflow.py`), which a test holds to the SQL.
-A check added to data/console/checks.sql comes with the fault it finds (`BROKEN` in `tests/test_dataform.py`), and
-Dataform runs it as an assertion of its name. The tests that compile the repository with Dataform are skipped on a machine
+A check added to data/console/checks.sql comes with the fault it finds (`FAULTS` in `tests/functional/test_console.py`).
+The tests that compile the repository with Dataform are skipped on a machine
 without it (`npm install --global @dataform/cli@VERSION`, the version `workflow_settings.yaml` names), never in CI.
 
 ## Docs

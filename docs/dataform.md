@@ -74,7 +74,7 @@ what is wrong.
 
 ## How it is tested
 
-`tests/test_dataform.py` runs on every pull request. Dataform itself compiles the repository there, and the tests hold
+`tests/functional/test_console.py` runs on every pull request. Dataform itself compiles the repository there, and the tests hold
 every action's SQL to `data/console`'s, byte for byte, with no statement left out and the order above. For each check,
 they break a finished run on purpose and require that check to find it. To compile it on your machine, with no Google
 account:

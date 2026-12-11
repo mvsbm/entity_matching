@@ -7,7 +7,7 @@ scipy==1.18.1  # bounds on false rates (design.evaluate)
 rapidfuzz==3.14.6  # the comparisons' DuckDB twins (nayose.engines): characters where DuckDB's own read bytes
 pytest==9.2.0  # tests/: engine self-checks
 pytest-xdist==3.8.0  # tests/: on every core at once (-n auto)
-mini-racer==0.14.1  # tests/test_functions.py: the comparison functions' JavaScript run in V8, against rapidfuzz
+mini-racer==0.14.1  # tests/unit/test_functions.py: the comparison functions' JavaScript run in V8, against rapidfuzz
 ruff==0.17.0  # CI: the rules in pyproject.toml [tool.ruff]
 mypy==2.4.1  # CI: the types, pyproject.toml [tool.mypy]
 complexipy==9.0.0  # CI: how hard a function is to follow, pyproject.toml [tool.complexipy]

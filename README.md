@@ -102,7 +102,7 @@ characters confused, and how often people found each band of points a match ([pe
 | `data/console/` | the SQL run on BigQuery by hand or by Dataform: the deploy, the run, its checks (`scripts/console_files.py`) |
 | `definitions/`, `workflow_settings.yaml` | the repository as a BigQuery Dataform project |
 | `reports/` | what the benchmark measured on synthetic data |
-| `tests/` | the tests |
+| `tests/` | the tests, by kind: standards, unit, functional and performance ([CONTRIBUTING.md](CONTRIBUTING.md)) |
 
 ## Read next
 

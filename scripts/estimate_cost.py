@@ -31,6 +31,7 @@ from nayose import method
 from nayose.engines import BUILT_IN, FUNCTIONS, DuckDB, Row, compare, sql_text
 
 MB, TIB = 1e6, 2**40
+LEAST = 10 * MB  # what BigQuery bills a table a statement reads, however small
 PRICE_PER_TIB = 6.25  # on-demand list price, US multi-region (cloud.google.com/bigquery/pricing): check the region's
 # the SQL that sums a column's BigQuery bytes, by its DuckDB type; else 8 a value (strlen: bytes; a list: its items')
 SIZE = {
@@ -107,7 +108,7 @@ def cost(engine: DuckDB, sql: str, plan: dict[str, Any], calls: int) -> Cost:
             if column in named or table == updated
         ]
         ((size,),) = engine.con.execute(f'SELECT {" + ".join(sizes) or "0 * COUNT(*)"} FROM "{table}"').fetchall()
-        billed += max(10 * MB, float(size or 0))
+        billed += max(LEAST, float(size or 0))
     return Cost(label[:70], billed, plan.get("query", {}).get("total_intermediate_rows", 0), calls)
 
 

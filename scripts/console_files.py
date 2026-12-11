@@ -10,7 +10,7 @@ optional test:
 - synthetic_first.parquet: a generated population's records, for a build, every column the mapping reads among them
   (a column the generator doesn't fill is empty), as text, or as a list of text for [input] lists;
 - synthetic_batch.parquet: the 5% held back from it, for an update.
-With --sql-only, deploy.sql and full_run.sql alone: what data/console/'s must equal (tests/test_deploy.py).
+With --sql-only, deploy.sql and full_run.sql alone: what data/console/'s must equal (tests/functional/test_console.py).
 """
 
 import argparse
