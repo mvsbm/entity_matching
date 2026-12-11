@@ -237,10 +237,12 @@ def in_procedure(sql: str, dataset: str, temp: set[str], known: dict[str, bool])
 
     Each @name becomes v_name, in the code and in its -- comments, where a `-- when:` condition is read from, but never
     in a string, a quoted name or a /* */ comment, which nayose.run_statement leaves as written too. Each of the run's
-    tables is named with its dataset (in_dataset); the job's temporary tables (`temp`) aren't. A statement with a `--
-    when:` condition is wrapped in IF ... END IF, its condition first given each value the procedure declares as TRUE or
-    FALSE (`known`, v_name: value), as folded() does: a condition then always true needs no IF, and a statement whose
-    condition is always false is left out. BigQuery runs each other condition as a query of its own, about a second.
+    tables is named with its dataset (in_dataset); the job's temporary tables (`temp`) aren't.
+
+    A statement with a `-- when:` condition is wrapped in IF ... END IF, its condition first given each value the
+    procedure declares as TRUE or FALSE (`known`, v_name: value), as folded() does: a condition then always true needs
+    no IF, and a statement whose condition is always false is left out. BigQuery runs each other condition as a query
+    of its own, about a second.
     """
     sql = in_dataset(VALUE_OR_NOT_CODE.sub(as_variable, sql), dataset, temp)
     # the condition is a -- comment, which in_dataset leaves: its tables get the dataset further down

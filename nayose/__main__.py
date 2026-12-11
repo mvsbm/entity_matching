@@ -49,8 +49,6 @@ from nayose.procedures import CONSOLE_DATASET, GIVEN_MODEL
 
 RUN = "run.duckdb"
 BIGQUERY_MODEL = "bigquery_model.sql"  # a build's model, as BigQuery's build keeps it (docs/console.md)
-
-
 Result = dict[str, typing.Any]  # what a job prints, as JSON
 
 
@@ -120,12 +118,11 @@ def estimate(
         return min((behind + now * max(percent, 0.0) / 100) / total, 1.0), None, False
     pace = (elapsed - running_for) / behind
     expected = pace * now  # the running statement's seconds
-    if percent >= 5:
+    share, now_left = min(running_for / expected, 0.95) if expected else 0.0, max(expected - running_for, 0.0)
+    if percent > 0:  # DuckDB's own
         share = percent / 100
+    if percent >= 5:  # enough of it to tell the statement's pace
         now_left = running_for * (1 - share) / share
-    else:
-        share = min(running_for / expected, 0.95) if expected else 0.0
-        now_left = max(expected - running_for, 0.0)
     left = pace * max(total - behind - now, 0.0) + now_left
     over = percent < 5 and running_for > expected + 3
     return min((behind + now * share) / total, 1.0), left, over
