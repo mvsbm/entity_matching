@@ -37,7 +37,7 @@ pipeline {
           ruff check .
           mypy
           complexipy
-          sqlfluff lint nayose data/console/smoke_run.sql data/console/checks.sql
+          sqlfluff lint nayose data/console/run.sql data/console/checks.sql
           python -m pytest -n auto -q
         '''
       }

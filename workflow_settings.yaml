@@ -5,4 +5,4 @@ defaultLocation: asia-northeast1  # where the dataset is
 defaultDataset: cif_dm_masked_data  # the one dataset: the ext_tbl_ tables, nayose and its run
 dataformCoreVersion: 3.2.1  # the version the tests compile with (.github/workflows/tests.yml reads it from here)
 vars:
-  run: full  # the file of data/console it runs: full (full_run.sql, every CONT_ID) or smoke (the first 100,000)
+  run: full  # what data/console/run.sql takes: full (every CONT_ID) or smoke (the first 100,000)

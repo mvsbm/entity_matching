@@ -11,12 +11,16 @@ so every job refuses ("deploy again") rather than run with half of a version.
 
 --mapping: the deployment's own column mapping (its secret, nayose-mapping); without it, NAYOSE_MAPPING's, else
 nayose/mapping.sql's.
---sql DIR: send nothing; write the deploy to DIR as deploy.sql, to run in the BigQuery console (docs/console.md). No
-Google account is needed to make it.
+--sql DIR: send nothing; write the deploy to DIR as deploy.sql, to run in the BigQuery console (docs/console.md). Its
+build reads the table input_records, which data/console/run.sql makes, in place of input, which deploy/run.py loads. No
+Google account is needed to make it. data/console/deploy.sql is written so:
+
+    python deploy/deploy.py YOUR_PROJECT.cif_dm_masked_data --sql data/console
 Runs as nayose-deployer (deploy/Jenkinsfile).
 """
 
 import argparse
+import re
 import sys
 import types
 import typing
@@ -41,7 +45,8 @@ def main(argv: list[str] | None = None, client: typing.Any = None, bigquery: typ
     made = [*stubs(a.dataset), *functions(a.dataset), *procedures(a.dataset, a.mapping)]
     if a.sql:
         a.sql.mkdir(parents=True, exist_ok=True)
-        (a.sql / "deploy.sql").write_text(";\n\n".join(made) + ";\n", encoding="utf-8", newline="\n")
+        sql = re.sub(rf"(`{re.escape(a.dataset)}`)\.input\b", r"\1.input_records", ";\n\n".join(made) + ";\n")
+        (a.sql / "deploy.sql").write_text(sql, encoding="utf-8", newline="\n")
         return 0
     engine = BigQuery(a.dataset, client=client, bigquery=bigquery)
     try:

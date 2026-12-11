@@ -1,12 +1,11 @@
--- nayose's full run on BigQuery: every CONT_ID of the CIF_DM tables, matched from end to end. Run
--- smoke_run.sql first: this is the same run, for every record.
--- scripts/console_files.py writes this file from smoke_run.sql: change that one.
+-- nayose's run on BigQuery: the CONT_IDs of the CIF_DM tables, matched from end to end. As it is, it is a smoke run,
+-- of the first 100,000. For every CONT_ID, delete the line of statement 2 that says so.
 -- Before it: deploy.sql (nayose installed in cif_dm_masked_data). The build learns its model here, unless the dataset
 -- holds a PC's model (given_model, which a PC's bigquery_model.sql makes). docs/console.md says more.
 -- In the BigQuery console: replace every YOUR_PROJECT with your project ID (Replace all), paste it all, click Run.
 -- Each statement's result is under Results: click View results on it.
--- It bills about 10 GB for the build and match of 1.27 million records (docs/performance.md, on generated
--- records shaped as yours), plus statement 2's read of the columns it names of the whole external tables.
+-- It bills about 1.5 GB for the build and match of 100,000 records, and about 10 GB for 1.27 million (docs/performance.md,
+-- on generated records shaped as yours), plus statement 2's read of the columns it names of the whole external tables.
 
 -- 1. Every column this file reads is in the table it reads it from. Else it stops here, naming each column missing
 --    and the ext_tbl_ tables that hold it.
@@ -43,12 +42,13 @@ SELECT IF(COUNT(*) = 0, 'every column is where this file reads it',
           ERROR(CONCAT('not found: ', STRING_AGG(what, '; ')))) AS columns
 FROM missing;
 
--- 2. input_records, the table nayose reads: one row a CONT_ID, every one. CONTACTSTD's names, birth date
---    and PERSON_ORG_CODE as they are (it holds one row a CONT_ID), the other tables' as lists (column_TABLE), each in
+-- 2. input_records, the table nayose reads: one row a CONT_ID. CONTACTSTD's names, birth date and
+--    PERSON_ORG_CODE as they are (it holds one row a CONT_ID), the other tables' as lists (column_TABLE), each in
 --    order of its rows' IDs, as the PC's file holds them.
 CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data.input_records` AS
 WITH ids AS (
   SELECT DISTINCT CONT_ID FROM `YOUR_PROJECT.cif_dm_masked_data.ext_tbl_contact`
+  ORDER BY CONT_ID LIMIT 100000  -- the smoke run: delete this line for every CONT_ID
 ),
 addresses AS (
   SELECT CONT_ID,
@@ -112,9 +112,11 @@ SELECT records, fit_records,
           'the PC model, from given_model', 'learned here') AS model
 FROM `YOUR_PROJECT.cif_dm_masked_data`.fit;
 
--- 6. Every pair the run kept, from -7 points up (config.toml's keep_from): both records' values side by
---    side, their CIF IDs (customer_id_l, customer_id_r) among them. They stay in the table matched. To list fewer,
---    give match a higher number: it lists the pairs from that many points up.
+-- 6. Every pair the run kept, from -7 points up (config.toml's keep_from), in the table matched: both records' values
+--    side by side, their CIF IDs (customer_id_l, customer_id_r) among them. To list fewer, give match a higher number:
+--    it lists the pairs from that many points up.
+--    shortcut: the 100,000 pairs with the most points are shown here; the table matched holds every one.
 CALL `YOUR_PROJECT.cif_dm_masked_data`.match(-7.0);
--- The pairs are too many to show here: open the table matched in the Explorer, its Preview tab (free).
-SELECT COUNT(*) AS pairs, MAX(points) AS most_points FROM `YOUR_PROJECT.cif_dm_masked_data`.matched;
+SELECT * FROM `YOUR_PROJECT.cif_dm_masked_data`.matched
+ORDER BY points DESC, id_l, id_r
+LIMIT 100000;

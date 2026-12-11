@@ -4,7 +4,8 @@
 
 This repository is a Dataform project as it is: `workflow_settings.yaml` names the dataset, and `definitions/nayose.js`
 lists the steps. Nothing is converted. Each step sends the same SQL of [data/console](../data/console) that
-[the console run](console.md) pastes by hand, with your project and dataset in place of `YOUR_PROJECT.cif_dm_masked_data`.
+[the console run](console.md) pastes by hand, with your project and dataset in place of `YOUR_PROJECT.cif_dm_masked_data`,
+and for a full run without the one line that makes it a smoke run.
 
 ```mermaid
 flowchart LR
@@ -14,7 +15,7 @@ flowchart LR
 
 | Step | Does | Its SQL |
 |---|---|---|
-| `check_columns` | checks that every column the run reads is in its table | `full_run.sql`, statement 1 |
+| `check_columns` | checks that every column the run reads is in its table | `run.sql`, statement 1 |
 | `input_records` | makes the table nayose reads, one row a `CONT_ID` | statement 2 |
 | `deploy` | installs nayose's functions and jobs, so the run is always this version's | `deploy.sql` |
 | `build` | cleans, learns the model, scores the pairs, makes the entities | statements 3 to 5 |

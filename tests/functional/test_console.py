@@ -12,16 +12,16 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-import pyarrow.parquet as pq
 import pytest
 import sqlglot
 from sqlglot import exp
 
 import nayose
+from deploy import deploy
 from nayose import method
 from nayose.engines import DuckDB
 from nayose.procedures import CONSOLE_DATASET
-from scripts import console_files, generate
+from scripts import generate
 
 ROOT = Path(__file__).resolve().parents[2]
 CONSOLE = ROOT / "data" / "console"
@@ -34,6 +34,12 @@ def text_of(name: str) -> str:
     return (CONSOLE / name).read_text(encoding="utf-8")
 
 
+def full_run() -> str:
+    """Return run.sql for every CONT_ID, as it is run by hand: without the line that says it is the smoke run's."""
+    (smoke_line,) = re.findall(r"^.*-- the smoke run: delete this line for every CONT_ID\n", text_of("run.sql"), re.M)
+    return text_of("run.sql").replace(smoke_line, "")
+
+
 CHECKS = {  # each check of a finished run by its name, its tables named as DuckDB names them
     re.findall(r"^-- (check_\w+): ", sql, re.M)[0]: sql.replace(f"`{CONSOLE_DATASET}`.", "")
     for sql in method.statements(text_of("checks.sql"))
@@ -43,35 +49,32 @@ CHECKS = {  # each check of a finished run by its name, its tables named as Duck
 # ---------- the files ----------
 
 
-def test_deploy_sql_and_full_run_sql_are_what_the_code_writes_now(tmp_path: Path) -> None:
-    console_files.main([str(tmp_path), "--sql-only"])
+def test_deploy_sql_is_what_the_code_writes_now(tmp_path: Path) -> None:
+    deploy.main([CONSOLE_DATASET, "--sql", str(tmp_path)])
 
-    for name in ("deploy.sql", "full_run.sql"):
-        assert (tmp_path / name).read_bytes() == (CONSOLE / name).read_bytes(), (
-            f"data/console/{name} is stale: python scripts/console_files.py --sql-only"
-        )
+    assert (tmp_path / "deploy.sql").read_bytes() == (CONSOLE / "deploy.sql").read_bytes(), (
+        f"data/console/deploy.sql is stale: python deploy/deploy.py {CONSOLE_DATASET} --sql data/console"
+    )
 
 
 def test_the_files_name_one_dataset_and_no_real_project() -> None:
     """The repository is public. People put their own project's name in (docs/console.md)."""
-    for name in ("deploy.sql", "smoke_run.sql", "full_run.sql", "checks.sql"):
+    for name in ("deploy.sql", "run.sql", "checks.sql"):
         assert set(re.findall(r"`([\w-]+\.cif_dm\w*)", text_of(name))) == {"YOUR_PROJECT.cif_dm_masked_data"}, name
 
     assert CONSOLE_DATASET == "YOUR_PROJECT.cif_dm_masked_data"
 
 
-def test_the_deploy_reads_the_table_the_smoke_run_makes() -> None:
-    (made,) = [
-        tree for tree in sqlglot.parse(text_of("smoke_run.sql"), read="bigquery") if isinstance(tree, exp.Create)
-    ]
+def test_the_deploy_reads_the_table_the_run_makes() -> None:
+    (made,) = [tree for tree in sqlglot.parse(text_of("run.sql"), read="bigquery") if isinstance(tree, exp.Create)]
 
     assert made.this.sql(dialect="bigquery") == f"`{CONSOLE_DATASET}.input_records`"
-    assert f"`{CONSOLE_DATASET}.input_records`" in text_of("deploy.sql")
+    assert f"`{CONSOLE_DATASET}`.input_records" in text_of("deploy.sql")
     assert not re.search(rf"`{CONSOLE_DATASET}`\.input\b", text_of("deploy.sql"))
 
 
-def test_the_smoke_run_makes_every_column_the_mapping_reads_and_checks_each_one_it_reads_first() -> None:
-    check, made, *_ = [tree for tree in sqlglot.parse(text_of("smoke_run.sql"), read="bigquery") if tree]
+def test_the_run_makes_every_column_the_mapping_reads_and_checks_each_one_it_reads_first() -> None:
+    check, made, *_ = [tree for tree in sqlglot.parse(text_of("run.sql"), read="bigquery") if tree]
 
     checked = {literal.this for literal in check.find_all(exp.Literal) if literal.is_string}
     read = {column.name for column in made.find_all(exp.Column)} - {"*", *INPUT["lists"]}
@@ -79,25 +82,15 @@ def test_the_smoke_run_makes_every_column_the_mapping_reads_and_checks_each_one_
     assert read <= checked
 
 
-def test_the_smoke_run_matches_from_the_lowest_points_a_run_keeps() -> None:
-    assert re.findall(r"\.match\((.*?)\)", text_of("smoke_run.sql")) == [str(KEEP_FROM)]
+def test_the_run_matches_from_the_lowest_points_a_run_keeps() -> None:
+    assert re.findall(r"\.match\((.*?)\)", text_of("run.sql")) == [str(KEEP_FROM)]
 
 
 def test_the_full_run_takes_every_record_and_shows_no_table_of_millions() -> None:
-    full = text_of("full_run.sql")
+    _, made, *_, shown = [tree for tree in sqlglot.parse(full_run(), read="bigquery") if tree]
 
-    assert "LIMIT" not in full
-    assert f"match({KEEP_FROM})" in full
-    assert f"SELECT * FROM `{CONSOLE_DATASET}`.matched" not in full
-
-
-@pytest.mark.parametrize("name", ["synthetic_first.parquet", "synthetic_batch.parquet"])
-def test_the_generated_records_have_the_columns_the_mapping_reads(name: str) -> None:
-    schema = pq.read_schema(CONSOLE / name)
-
-    kinds = {field.name: str(field.type.value_type if field.name in INPUT["lists"] else field.type) for field in schema}
-    assert schema.names == INPUT["columns"]
-    assert set(kinds.values()) <= {"string", "large_string"}
+    assert made.find(exp.Limit) is None
+    assert shown.find(exp.Limit) is not None
 
 
 # ---------- the Dataform project ----------
@@ -159,12 +152,16 @@ def test_dataform_sends_each_statement_of_data_console_once_as_it_is_and_in_orde
         "matched": {"build"},
         **{check: {"matched"} for check in CHECKS},
     }
-    for file, actions in {
-        "deploy.sql": ["deploy"],
-        f"{run}_run.sql": ["check_columns", "input_records", "build", "matched"],
-        "checks.sql": list(CHECKS),
-    }.items():
-        left = text_of(file).replace(CONSOLE_DATASET, dataset)
+    for file, text, actions in (
+        ("deploy.sql", text_of("deploy.sql"), ["deploy"]),
+        (
+            "run.sql",
+            full_run() if run == "full" else text_of("run.sql"),
+            ["check_columns", "input_records", "build", "matched"],
+        ),
+        ("checks.sql", text_of("checks.sql"), list(CHECKS)),
+    ):
+        left = text.replace(CONSOLE_DATASET, dataset)
         for name in actions:
             sql = (sent[name].get("query") or "".join(sent[name].get("queries", []))).strip()
             assert left.count(sql) == 1, f"{name} isn't {file}'s, byte for byte"
@@ -177,7 +174,7 @@ def test_dataform_sends_each_statement_of_data_console_once_as_it_is_and_in_orde
 
 @pytest.fixture(scope="module")
 def finished(tmp_path_factory: pytest.TempPathFactory) -> DuckDB:
-    """Return a finished run: built, matched, some pairs decided each way, and input_records as the smoke run makes it.
+    """Return a finished run: built, matched, some pairs decided each way, and input_records as run.sql makes it.
 
     Its 2,500 records are enough for the model to learn every field; the other tests' 500 aren't.
     """

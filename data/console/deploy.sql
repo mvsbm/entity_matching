@@ -1458,7 +1458,7 @@ WITH firsts AS (
     `YOUR_PROJECT.cif_dm_masked_data`.first_item(CIF_ID_IDENTIFIER) AS CIF_ID_IDENTIFIER
   ),
   `YOUR_PROJECT.cif_dm_masked_data`.first_item(ARRAY_REVERSE(PHONE_NUM_PHONE)) AS PHONE_NUM_PHONE_LAST
-  FROM `YOUR_PROJECT.cif_dm_masked_data.input_records`
+  FROM `YOUR_PROJECT.cif_dm_masked_data`.input_records
 ),
 source AS (
   SELECT
@@ -1602,13 +1602,13 @@ IF v_condition_1 THEN
 -- and nothing for a table made WHERE FALSE.
 CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.set_aside AS
 SELECT given_row.*, flagged.reason
-FROM `YOUR_PROJECT.cif_dm_masked_data.input_records` AS given_row JOIN flagged ON COALESCE(`YOUR_PROJECT.cif_dm_masked_data`.read_value(given_row.`CONT_ID`, TRUE, v_nulls), CHR(31)) = flagged.id
+FROM `YOUR_PROJECT.cif_dm_masked_data`.input_records AS given_row JOIN flagged ON COALESCE(`YOUR_PROJECT.cif_dm_masked_data`.read_value(given_row.`CONT_ID`, TRUE, v_nulls), CHR(31)) = flagged.id
 WHERE TRUE QUALIFY ROW_NUMBER() OVER (PARTITION BY `YOUR_PROJECT.cif_dm_masked_data`.row_hash(given_row)) = 1;
 END IF;
 IF NOT v_condition_1 THEN
 
 CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.set_aside AS
-SELECT given_row.*, CAST(NULL AS STRING) AS reason FROM `YOUR_PROJECT.cif_dm_masked_data.input_records` AS given_row WHERE FALSE;
+SELECT given_row.*, CAST(NULL AS STRING) AS reason FROM `YOUR_PROJECT.cif_dm_masked_data`.input_records AS given_row WHERE FALSE;
 END IF;
 
 

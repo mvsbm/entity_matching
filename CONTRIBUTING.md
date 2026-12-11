@@ -66,7 +66,7 @@ form whose translation would answer otherwise is refused by name (`AVOID` in `na
 ```bash
 .venv/bin/ruff format . && .venv/bin/ruff check .     # the layout written, then the rules
 .venv/bin/mypy && .venv/bin/complexipy
-.venv/bin/sqlfluff lint nayose data/console/smoke_run.sql data/console/checks.sql
+.venv/bin/sqlfluff lint nayose data/console/run.sql data/console/checks.sql
 .venv/bin/python -m pytest -n auto                    # every test, on every core, as CI runs them
 .venv/bin/python -m pytest -n auto tests/unit         # one kind, or one file
 NAYOSE_RECORD=1 .venv/bin/python -m pytest tests      # a change of results: recorded.json written again
@@ -77,8 +77,8 @@ The tests run this checkout's code, a git worktree's too: the processes they sta
 A pull request that changes SQL quotes BigQuery's cost before and after, as measured by
 `scripts/estimate_cost.py FILE [FILE ...]` (bytes billed and work, statement by statement, on DuckDB).
 A pull request that changes the method (anything deploy.sql holds: the SQL, config.toml, the mapping, the Python
-functions) writes data/console/deploy.sql again (`scripts/console_files.py --sql-only`), which a
-test holds to the code.
+functions) writes data/console/deploy.sql again
+(`python deploy/deploy.py YOUR_PROJECT.cif_dm_masked_data --sql data/console`), which a test holds to the code.
 A check added to data/console/checks.sql comes with the fault it finds (`FAULTS` in `tests/functional/test_console.py`).
 The tests that compile the repository with Dataform are skipped on a machine without it
 (`npm install --global @dataform/cli@VERSION`, the version `workflow_settings.yaml` names), never in CI.

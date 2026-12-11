@@ -1,6 +1,6 @@
 -- The checks of a finished run. Each lists what is wrong, so a good run answers every one with no rows. They read the
 -- run and change nothing. In the BigQuery console: replace every YOUR_PROJECT with your project ID, paste it all, click
--- Run, after smoke_run.sql or full_run.sql. In Dataform (docs/dataform.md) each is an assertion of its name.
+-- Run, after run.sql. In Dataform (docs/dataform.md) each is an assertion of its name.
 -- A check starts with its name, a colon and what must hold, and ends at its first semicolon.
 
 -- check_run_holds_pairs: the run has records, and pairs it kept. An empty run would pass every other check.

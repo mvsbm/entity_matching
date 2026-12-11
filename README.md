@@ -99,7 +99,7 @@ characters confused, and how often people found each band of points a match ([pe
 | `deploy/` | the deploy to BigQuery, the Jenkinsfile, the Terraform |
 | `scripts/` | design time: generate (synthetic records), benchmark, estimate_cost |
 | `data/reference/` | public names, companies and addresses the generator reads |
-| `data/console/` | the SQL run on BigQuery by hand or by Dataform: the deploy, the run, its checks (`scripts/console_files.py`) |
+| `data/console/` | the SQL run on BigQuery by hand or by Dataform: the deploy (written by `deploy/deploy.py --sql`), the run, its checks |
 | `definitions/`, `workflow_settings.yaml` | the repository as a BigQuery Dataform project |
 | `reports/` | what the benchmark measured on synthetic data |
 | `tests/` | the tests, by kind: standards, unit, functional and performance ([CONTRIBUTING.md](CONTRIBUTING.md)) |
