@@ -20,11 +20,11 @@ import nayose
 from deploy import deploy
 from nayose import method
 from nayose.engines import DuckDB
-from nayose.procedures import CONSOLE_DATASET
 from scripts import generate
 
 ROOT = Path(__file__).resolve().parents[2]
 CONSOLE = ROOT / "data" / "console"
+CONSOLE_DATASET = "YOUR_PROJECT.cif_dm_masked_data"  # what its files name: people put their own project's name in
 INPUT = method.config()["input"]
 KEEP_FROM = float(method.config()["score"]["keep_from"])
 
@@ -58,11 +58,9 @@ def test_deploy_sql_is_what_the_code_writes_now(tmp_path: Path) -> None:
 
 
 def test_the_files_name_one_dataset_and_no_real_project() -> None:
-    """The repository is public. People put their own project's name in (docs/console.md)."""
+    """The repository is public."""
     for name in ("deploy.sql", "run.sql", "checks.sql"):
-        assert set(re.findall(r"`([\w-]+\.cif_dm\w*)", text_of(name))) == {"YOUR_PROJECT.cif_dm_masked_data"}, name
-
-    assert CONSOLE_DATASET == "YOUR_PROJECT.cif_dm_masked_data"
+        assert set(re.findall(r"`([\w-]+\.cif_dm\w*)", text_of(name))) == {CONSOLE_DATASET}, name
 
 
 def test_the_deploy_reads_the_table_the_run_makes() -> None:

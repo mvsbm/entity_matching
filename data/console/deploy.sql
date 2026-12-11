@@ -308,7 +308,7 @@ def given(model: Model, levels: list[Level]) -> Model:
     if theirs != ours:
         raise ValueError(
             f"the model given has other levels than this nayose compares ({sorted(theirs ^ ours)}): "
-            "learn it with this version, as its build's bigquery_model.sql holds it"
+            "learn it with this version"
         )
     return model
 
@@ -1410,11 +1410,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '282608ef54980f253f105c1df3567dd446a2449b2c0ac04db6f14e5d06c65c70', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
-END IF;
-IF v_new_run AND EXISTS (SELECT 1 FROM `YOUR_PROJECT.cif_dm_masked_data`.INFORMATION_SCHEMA.TABLES WHERE table_name = 'given_model') THEN
-SET v_refit = FALSE;
-CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.fit AS SELECT CAST(NULL AS FLOAT64) AS probability, CAST(NULL AS INT64) AS fit_records, CAST(NULL AS INT64) AS records, CAST(NULL AS FLOAT64) AS prior_bits, CAST(NULL AS STRING) AS notes, (SELECT fitted FROM `YOUR_PROJECT.cif_dm_masked_data`.given_model) AS fitted;
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '9ce67e40fa61466ca387b70558a19289daaef40aa2843a1b254db0cb9f943fae', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 -- This file maps the input's columns to the fields that records.sql reads. It reads two inputs, each column a file
 -- lacks read as missing:
@@ -2958,14 +2954,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.cif_dm_masked_data`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT '282608ef54980f253f105c1df3567dd446a2449b2c0ac04db6f14e5d06c65c70' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT '9ce67e40fa61466ca387b70558a19289daaef40aa2843a1b254db0cb9f943fae' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '282608ef54980f253f105c1df3567dd446a2449b2c0ac04db6f14e5d06c65c70', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '9ce67e40fa61466ca387b70558a19289daaef40aa2843a1b254db0cb9f943fae', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -3062,7 +3058,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '282608ef54980f253f105c1df3567dd446a2449b2c0ac04db6f14e5d06c65c70', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '9ce67e40fa61466ca387b70558a19289daaef40aa2843a1b254db0cb9f943fae', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

@@ -79,7 +79,7 @@ def given(model: Model, levels: list[Level]) -> Model:
     if theirs != ours:
         raise ValueError(
             f"the model given has other levels than this nayose compares ({sorted(theirs ^ ours)}): "
-            "learn it with this version, as its build's bigquery_model.sql holds it"
+            "learn it with this version"
         )
     return model
 

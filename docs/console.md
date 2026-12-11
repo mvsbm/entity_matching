@@ -35,8 +35,7 @@ The whole run is on BigQuery: it learns its model there, and needs no PC.
       tables' as lists, as the PC's file holds them;
    3. runs the build (`CALL build(TRUE)`): it cleans and compares the records, learns the model, makes the records'
       keys, scores the pairs and makes the entities;
-   4. shows the run's counts, and the model it scored with: `learned here`. `the PC model, from given_model` means that
-      the dataset holds a PC's model (below);
+   4. shows the run's counts, and how many records its model was learned on;
    5. lists every pair the run kept, from −7 points up (config.toml's `keep_from`), in the table `matched` of
       `cif_dm_masked_data`, both records side by side (their CIF IDs in `customer_id_l` and `customer_id_r`), and shows
       the 100,000 with the most points. To list fewer, raise the number in `match(-7.0)`: it lists the pairs from that
@@ -61,28 +60,11 @@ million pairs: look at them in the Explorer, the table `matched` of `cif_dm_mask
 nothing. The run bills about 10 GB for 1.27 million records, plus its read of the external tables; a first cap, as
 below, ten times that: 100 GB (`107374182400`).
 
-## A model from a PC instead (optional)
-
-A build on a PC writes `bigquery_model.sql` in its run folder (`runs\prod`), beside `report.txt`. Run between the two
-files, it makes the table `given_model` in `cif_dm_masked_data`: the model the PC learned (rates and counts, no record's
-value). Each build on BigQuery then keeps that model and learns none, until the table goes:
-
-```sql
-DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.given_model;
-```
-
-Run that once if you ran a `bigquery_model.sql` before and now want BigQuery to learn its own model. To keep the PC's,
-the PC and `deploy.sql` must be of the same version of the repository: after downloading a new one, build on the PC
-again and run `bigquery_model.sql` again.
-
 ## When something goes wrong
 
 - **"not found: ext_tbl_contact.FULL_NAME_KANA (in ext_tbl_contactstd)"**, at statement 1 of `run.sql`: a
   column isn't in the table the file reads it from; the brackets name the tables that hold it. Send the message to
   your technical contact.
-- **"the model given has other levels than this nayose compares"**: the dataset holds a PC's model (`given_model`) of
-  another version. Drop it, as above, or build on the PC with the version `deploy.sql` came from and run
-  `bigquery_model.sql` again.
 - **"the method, its values or the mapping changed since the run was built"**: a new `deploy.sql` was installed.
   Run `run.sql` again.
 - **"deploy: the last deploy did not finish"**: `deploy.sql` stopped partway. Run it again.
@@ -124,10 +106,8 @@ open *More* → *Query settings* → *Advanced options*, and set *Maximum bytes 
 - **The cap is one budget for the whole tab's run.** A `CALL` runs a few hundred statements, and the cap counts them
   all together: the statement that would pass it is refused, unbilled, and the run stops there. What ran before it is
   billed and stays. So set the cap well above what the job needs: as a guard against surprises, not as a tight fit.
-- **What the jobs bill:** for 100,000 prod-shaped records, a build about 1.4 GB, given the PC's model or not (most of
-  the model's cost there is measuring its u on these records, which a build given the model still does), and
-  `match(-7.0)` about 0.05 GB; as measured before #274, a build of a million records about 11 GB and an update of a
-  million about 3.3 GB.
+- **What the jobs bill:** for 100,000 prod-shaped records, a build about 1.4 GB and `match(-7.0)` about 0.05 GB;
+  as measured before #274, a build of a million records about 11 GB and an update of a million about 3.3 GB.
 - **A first cap:** ten times what the job bills, 15 GB (`16106127360`) for the smoke run without its read of the
   external tables. After a job, its *Job information* shows *Bytes billed*; from then on, cap it at about twice that.
 - **For the whole project**, an administrator can set BigQuery's *Query usage per day* quota (*IAM & Admin* →

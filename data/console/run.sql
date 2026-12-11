@@ -1,7 +1,6 @@
 -- nayose's run on BigQuery: the CONT_IDs of the CIF_DM tables, matched from end to end. As it is, it is a smoke run,
 -- of the first 100,000. For every CONT_ID, delete the line of statement 2 that says so.
--- Before it: deploy.sql (nayose installed in cif_dm_masked_data). The build learns its model here, unless the dataset
--- holds a PC's model (given_model, which a PC's bigquery_model.sql makes). docs/console.md says more.
+-- Before it: deploy.sql (nayose installed in cif_dm_masked_data). docs/console.md says more.
 -- In the BigQuery console: replace every YOUR_PROJECT with your project ID (Replace all), paste it all, click Run.
 -- Each statement's result is under Results: click View results on it.
 -- It bills about 1.5 GB for the build and match of 100,000 records, and about 10 GB for 1.27 million (docs/performance.md,
@@ -98,19 +97,14 @@ LEFT JOIN phones AS p USING (CONT_ID)
 LEFT JOIN identifiers AS i USING (CONT_ID);
 
 -- 3. The build: nayose's matching job, a new run from input_records. It cleans and compares the records, learns the
---    model, makes the records' keys, scores the pairs and makes the entities. Where the dataset holds given_model, it
---    keeps that model and learns none.
+--    model, makes the records' keys, scores the pairs and makes the entities.
 CALL `YOUR_PROJECT.cif_dm_masked_data`.build(TRUE);
 
 -- 4. The run's counts: records, pairs, entities.
 SELECT * FROM report_counts;
 
--- 5. The model the build scored with, and how many records it was learned on (fit_records).
-SELECT records, fit_records,
-       IF(EXISTS (SELECT 1 FROM `YOUR_PROJECT.cif_dm_masked_data`.INFORMATION_SCHEMA.TABLES
-                  WHERE table_name = 'given_model'),
-          'the PC model, from given_model', 'learned here') AS model
-FROM `YOUR_PROJECT.cif_dm_masked_data`.fit;
+-- 5. How many records the build's model was learned on (fit_records), of how many.
+SELECT records, fit_records FROM `YOUR_PROJECT.cif_dm_masked_data`.fit;
 
 -- 6. Every pair the run kept, from -7 points up (config.toml's keep_from), in the table matched: both records' values
 --    side by side, their CIF IDs (customer_id_l, customer_id_r) among them. To list fewer, give match a higher number:
