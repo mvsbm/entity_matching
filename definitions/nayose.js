@@ -1,5 +1,6 @@
 // nayose as a Dataform workflow (docs/dataform.md). Nothing is converted or copied: each step sends SQL of data/console
-// as it is there, its dataset's name alone replaced by the one Dataform is set to. To change a step, change that SQL.
+// as it is there, its dataset's name replaced by the one Dataform is set to, and the smoke run's line left out of a full
+// run. To change a step, change that SQL.
 //
 //   check_columns → input_records ┐
 //                          deploy ┴→ build → matched → every check of checks.sql, as an assertion
@@ -10,9 +11,13 @@ const file = (name) => require(`data/console/${name}.sql`).query;
 const sent = (sql) => (ctx) =>
   sql.split("YOUR_PROJECT.cif_dm_masked_data").join(`${ctx.database()}.${ctx.schema()}`);
 
+const run = { smoke: file("run"), full: file("run").replace(/^.*-- the smoke run: .*\n/m, "") }[
+  dataform.projectConfig.vars.run
+];
+if (!run) throw new Error("workflow_settings.yaml: run is full or smoke");
+
 // the run's statements, each from its numbered heading (-- 1. …) to the next
-const [, columns, records, build, counts, model, match] =
-  file(`${dataform.projectConfig.vars.run}_run`).split(/^(?=-- \d\. )/m);
+const [, columns, records, build, counts, model, match] = run.split(/^(?=-- \d\. )/m);
 
 operate("deploy", sent(file("deploy")));
 operate("check_columns", sent(columns));

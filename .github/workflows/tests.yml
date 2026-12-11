@@ -37,7 +37,7 @@ jobs:
       - run: ruff check .  # these four: the rules in pyproject.toml
       - run: mypy
       - run: complexipy
-      - run: sqlfluff lint nayose data/console/smoke_run.sql data/console/checks.sql  # deploy.sql is made from nayose/
+      - run: sqlfluff lint nayose data/console/run.sql data/console/checks.sql  # deploy.sql is made from nayose/
       - run: python -m pytest -n auto  # -n auto: a test a core
   windows:  # the tests on Windows, set up as a person sets it up there (setup_venv.ps1)
     name: windows

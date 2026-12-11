@@ -76,7 +76,8 @@ def test_the_deploy_as_a_file_holds_every_statement_and_sends_none(tmp_path: Pat
 
     sql = (tmp_path / "new" / "deploy.sql").read_text(encoding="utf-8")
     assert code == 0
-    assert sql == ";\n\n".join([*stubs("p.run"), *functions("p.run"), *procedures("p.run")]) + ";\n"
+    made = ";\n\n".join([*stubs("p.run"), *functions("p.run"), *procedures("p.run")]) + ";\n"
+    assert sql == made.replace("`p.run`.input", "`p.run`.input_records"), "a console loads no table input"
     assert len(sql.encode()) < 1024**2, "BigQuery's console takes a query of 1 MB at most"
 
 
