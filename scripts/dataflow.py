@@ -1,7 +1,7 @@
 """Write docs/dataflow.md: the SQL files and tables explained, the tables' columns (an ERD), the jobs, and each job's
 data flow, read from the code as it is, as diagrams GitHub draws (Mermaid).
 
-    .venv/bin/python scripts/dataflow.py        # docs/dataflow.md; tests/test_sql.py holds it to the SQL
+    .venv/bin/python scripts/dataflow.py        # docs/dataflow.md; tests/standards/test_code.py holds it to the SQL
 
 A job is its stages in order (nayose.procedures.JOBS), each statement as its procedure holds it: one whose
 `-- when:` condition the job's values make false is left out, as the deploy leaves it out (in_procedure). Each

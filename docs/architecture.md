@@ -105,7 +105,7 @@ flowchart TB
 nayose/method.py and run them on an engine, and report.txt's code in nayose/reporting.py, which reads report.sql's
 tables; the DuckDB engine registers the Python UDFs' twins. deploy/ makes the BigQuery functions and procedures from
 the same statements and values (nayose/procedures.py), embedding the Python UDFs and the JavaScript comparisons. No
-module imports one that imports it, and no call goes more than 10 deep: `tests/test_repository.py` holds both.*
+module imports one that imports it, and no call goes more than 10 deep: `tests/standards/test_code.py` holds both.*
 
 | File | Holds |
 |---|---|
@@ -345,7 +345,7 @@ number, as BigQuery takes no variable there. Calls to the deploy's functions are
 the dataset (`engines.CALLS`), and so are the method's own SQL functions, which the deploy made in the dataset
 (`engines.OWN`): a statement that would make one again, Python's (a lookup's, the report's), isn't sent.
 BigQuery reads a bare name as a `FROM` item before a column, so no column is read bare where an item of its name is
-in scope (it would be the item's whole row), and no name is one of its reserved keywords; `tests/test_sql.py` holds
+in scope (it would be the item's whole row), and no name is one of its reserved keywords; `tests/standards/test_code.py` holds
 both.
 
 **A statement that may not need to run** says when it does, in a comment: `-- when: <condition>`, a SQL condition
@@ -391,8 +391,8 @@ sqlglot's transform goes into no node it replaced.
 | `plan_keys` | Python UDF, `plan.py` | `plan.plan` |
 | `entities_of` | Python UDF, `entities.py` | `entities.of` |
 
-`tests/test_functions.py` runs the JavaScript in V8 against the DuckDB twins, score for score.
-`tests/test_sql.py` checks that every stage file parses as BigQuery SQL and translates.
+`tests/unit/test_functions.py` runs the JavaScript in V8 against the DuckDB twins, score for score.
+`tests/standards/test_code.py` checks that every stage file parses as BigQuery SQL and translates.
 
 ## 9 · The jobs here
 
@@ -461,7 +461,7 @@ In prod, the run is one dataset in each project, Terraform's `dataset` (`nayose`
 A lookup has no procedure: `nayose/lookup.py` sends its statements, each step in a session of its own, writing only
 temporary tables ([7](#7--lookups)). `deploy/run.py`'s `lookup` writes the answer to the run's table `looked_up`.
 
-The results are proven on DuckDB: `tests/test_parity.py` holds every job's tables to their recorded digests. The
-deploy's statements are checked offline: `tests/test_deploy.py` runs them against a client that records what it is
+The results are proven on DuckDB: `tests/functional/test_results.py` holds every job's tables to their recorded digests. The
+deploy's statements are checked offline: `tests/functional/test_deploy.py` runs them against a client that records what it is
 sent. On BigQuery itself, `deploy/bigquery_check.py` runs every job on a sandbox and finds each table the same as
 DuckDB's; DML as BigQuery runs it is left to staging's smoke test, as a sandbox refuses DML.

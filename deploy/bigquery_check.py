@@ -5,7 +5,7 @@
 It deploys nayose (deploy/deploy.py) in the dataset PROJECT.nayose_check, made anew, then runs the jobs through
 deploy/run.py on the tests' generated records: a build, an update, a match, people's decisions, a match again, four
 lookups, and a decide that fails and is undone. DuckDB runs the same jobs on the same files. Every table each job
-leaves (tests/test_parity.py's, floats to 9 places) and each lookup's answer must be the same on both.
+leaves (tests/helpers.py's TABLES, floats to 9 places) and each lookup's answer must be the same on both.
 Each procedure's statements are listed with what BigQuery measured (slot time, bytes processed and billed), the
 costliest printed; --plans writes every statement's, with its query plan's stages, to a JSON file. The run's tables'
 size is printed last: a sandbox stores 10 GiB in its lifetime, and deleting a table gives none of it back.
@@ -37,6 +37,7 @@ from deploy import deploy as installer, run
 from nayose import method
 from nayose.engines import FUNCTIONS, BigQuery, DuckDB
 from nayose.procedures import TEMP_TABLE as TEMP
+from tests.helpers import TABLES
 
 ROOT = Path(__file__).resolve().parents[1]
 SCOPE = ["https://www.googleapis.com/auth/bigquery"]
@@ -156,9 +157,10 @@ class Both:
 
 
 def files(folder: Path, entities: int) -> tuple[dict[str, Path], str]:
-    """Write the jobs' files from the tests' generated population (tests/conftest.py's), as tests/test_parity.py
-    makes its runs: the first half, with two crowds of 70 (one block the gate skips, one it lists); the rest, with 70
-    records of one phone number, a placeholder the update finds, so records are made again.
+    """Write the jobs' files from the tests' generated population (tests/conftest.py's), as
+    tests/functional/test_results.py makes its runs: the first half, with two crowds of 70 (one
+    block the gate skips, one it lists); the rest, with 70 records of one phone number, a placeholder the update finds,
+    so records are made again.
 
     Return them, and a name of the first file's, for a typed lookup.
     """
@@ -220,13 +222,10 @@ def say(check: str, ok: bool, detail: str = "") -> bool:
 
 
 def same_tables(both: Both, step: str) -> None:
-    """Compare each of test_parity's tables on both engines after a step.
+    """Compare each of TABLES (tests/helpers.py) on both engines after a step.
 
     A table that is temporary on BigQuery (gated) ends with its job's session, so it is named and left out.
     """
-    sys.path.insert(0, str(ROOT / "tests"))
-    from test_parity import TABLES
-
     kept = {t.table_id for t in both.bq.client.list_tables(both.bq.dataset)}
     for name, sql in TABLES.items():
         if name in kept:
