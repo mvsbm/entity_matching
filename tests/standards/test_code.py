@@ -20,7 +20,7 @@ from nayose.engines import duckdb_sql
 from tests.helpers import reserved_names
 
 ROOT = Path(__file__).resolve().parents[2]
-FILE_BUDGET = 92  # the most tracked files the repository holds
+FILE_BUDGET = 87  # the most tracked files the repository holds
 DEEPEST = 10  # the most functions one inside another, from a command to the last one it reaches
 
 # ---------- the files ----------

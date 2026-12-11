@@ -55,10 +55,10 @@ Once the smoke run went through, delete one line of `run.sql`, in statement 2, a
   ORDER BY CONT_ID LIMIT 100000  -- the smoke run: delete this line for every CONT_ID
 ```
 
-It then takes every `CONT_ID`, and replaces the smoke run's tables. On 1.27 million records the PC scored about 22
-million pairs: look at them in the Explorer, the table `matched` of `cif_dm_masked_data`, its *Preview* tab, which bills
-nothing. The run bills about 10 GB for 1.27 million records, plus its read of the external tables; a first cap, as
-below, ten times that: 100 GB (`107374182400`).
+It then takes every `CONT_ID`, and replaces the smoke run's tables. It may keep millions of pairs: look at them in the
+Explorer, the table `matched` of `cif_dm_masked_data`, its *Preview* tab, which bills nothing. The run bills about 11 GB
+for 1.27 million records, plus its read of the external tables. A first cap, as below, is ten times that: 120 GB
+(`128849018880`).
 
 ## When something goes wrong
 
@@ -103,11 +103,12 @@ One person runs one job at a time: nothing here stops two, and two at once can l
 On-demand billing charges for the bytes a query reads. A cap stops a job before it bills more: on the query tab,
 open *More* → *Query settings* → *Advanced options*, and set *Maximum bytes billed* (in bytes).
 
-- **The cap is one budget for the whole tab's run.** A `CALL` runs a few hundred statements, and the cap counts them
-  all together: the statement that would pass it is refused, unbilled, and the run stops there. What ran before it is
-  billed and stays. So set the cap well above what the job needs: as a guard against surprises, not as a tight fit.
-- **What the jobs bill:** for 100,000 prod-shaped records, a build about 1.4 GB and `match(-7.0)` about 0.05 GB;
-  as measured before #274, a build of a million records about 11 GB and an update of a million about 3.3 GB.
+- **The cap is one budget for the whole tab's run.** A `CALL` of `build` runs about 200 statements, and the cap counts
+  them all together: the statement that would pass it is refused, unbilled, and the run stops there. What ran before it
+  is billed and stays. So set the cap well above what the job needs: as a guard against surprises, not as a tight fit.
+- **What the jobs bill:** for 100,000 records, a build about 1.5 GB and `match(-7.0)` about 0.05 GB. For 1.27 million, a
+  build about 11 GB, `match(-7.0)` about 0.3 GB and an update of 10,000 new records about 3.2 GB
+  ([performance](performance.md)).
 - **A first cap:** ten times what the job bills, 15 GB (`16106127360`) for the smoke run without its read of the
   external tables. After a job, its *Job information* shows *Bytes billed*; from then on, cap it at about twice that.
 - **For the whole project**, an administrator can set BigQuery's *Query usage per day* quota (*IAM & Admin* →
