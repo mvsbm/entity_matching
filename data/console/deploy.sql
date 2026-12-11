@@ -77,8 +77,6 @@ function hamming(a, b) {  // rapidfuzz pads the shorter at its end: each missing
   return dist;
 }
 
-if (typeof module !== "undefined") module.exports = {jaro, jaro_winkler, damerau_levenshtein, hamming};
-
 return a === null || b === null ? null : jaro_winkler(a, b);""";
 
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.cl_levenshtein_cut(a STRING, b STRING, threshold FLOAT64) AS (CAST(LEAST(EDIT_DISTANCE(a, b), FLOOR(threshold) + 1) AS FLOAT64));
@@ -147,8 +145,6 @@ function hamming(a, b) {  // rapidfuzz pads the shorter at its end: each missing
   return dist;
 }
 
-if (typeof module !== "undefined") module.exports = {jaro, jaro_winkler, damerau_levenshtein, hamming};
-
 return a === null || b === null ? null : damerau_levenshtein(a, b);""";
 
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.cl_hamming_cut(a STRING, b STRING, threshold FLOAT64) RETURNS FLOAT64 LANGUAGE js AS r"""// The character-level comparison functions as DuckDB's twins score them (nayose/engines.py: rapidfuzz 3), for
@@ -214,8 +210,6 @@ function hamming(a, b) {  // rapidfuzz pads the shorter at its end: each missing
   for (let i = 0; i < n; i++) if (i >= x.length || i >= y.length || x[i] !== y[i]) dist++;
   return dist;
 }
-
-if (typeof module !== "undefined") module.exports = {jaro, jaro_winkler, damerau_levenshtein, hamming};
 
 return a === null || b === null ? null : hamming(a, b);""";
 
@@ -787,7 +781,7 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.plan_keys(given STR
 
 plan() is a pure function, JSON in and JSON out, using the standard library only. score.sql calls it as plan_keys, on
 BigQuery as a Python UDF (nayose.procedures.functions) and on DuckDB alike. It is a module of its own, apart from
-em.py, as BigQuery takes a function's body of 32,768 bytes at most and the deploy sends a module whole.
+fit_model.py, as BigQuery takes a function's body of 32,768 bytes at most and the deploy sends a module whole.
 """
 
 import itertools
@@ -1410,7 +1404,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '9ce67e40fa61466ca387b70558a19289daaef40aa2843a1b254db0cb9f943fae', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'b9a6e38dea2cf1566a85e477efd5f47ab54893c4bf2b5ea8f4972c394ac5cc04', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 -- This file maps the input's columns to the fields that records.sql reads. It reads two inputs, each column a file
 -- lacks read as missing:
@@ -1878,9 +1872,9 @@ IF v_new_run THEN
 -- Stage 2 (fit) learns the model that weighs a pair, Fellegi–Sunter as Splink 5.0 fits it. It learns from counts made
 -- on a sample of a fixed size, so its cost doesn't grow with the file. λ comes from the pairs the near-certain rules
 -- find, m from EM's pairs, and u from pairs counted exactly or sampled. u is counted again on the file to be scored,
--- because the scores use the file's u. The sample and the file are the two scopes. `YOUR_PROJECT.cif_dm_masked_data`.fit_model(nayose/em.py, a Python
--- function on both engines) learns the model from the counts. Every count is an exact integer. The comparisons are
--- functions.sql's. O(n + P_prior + P_em·K) on the sample of n records, and O(N + max_pairs·K) for u on each scope.
+-- because the scores use the file's u. The sample and the file are the two scopes. `YOUR_PROJECT.cif_dm_masked_data`.fit_model(nayose/fit_model.py,
+-- a Python function on both engines) learns the model from the counts. Every count is an exact integer. The comparisons
+-- are functions.sql's. O(n + P_prior + P_em·K) on the sample of n records, and O(N + max_pairs·K) for u on each scope.
 --
 -- A build runs this stage; an update doesn't, and scores with the model the build left. A build given a model
 -- (v_refit false: scripts/benchmark.py's, fitted on another file) draws no sample and runs no EM, and measures that
@@ -2078,7 +2072,7 @@ LEFT JOIN longer AS lg USING (scope, comparison);
 --     each scope, whether phone, cif and birth are sampled. The other comparisons have fuzzy levels, so they are
 --     always sampled.
 --     A comparison that no record of a scope fills has no exact count (u_counted), so it is sampled, and its u is
---     the bound, as em.py gives a level that no pair reached. The joins are LEFT, so a scope that fills none of
+--     the bound, as fit_model.py gives a level that no pair reached. The joins are LEFT, so a scope that fills none of
 --     phone, cif and birth keeps its row, and its other comparisons' pairs are still sampled.
 CREATE OR REPLACE TEMP TABLE u_plan AS
 SELECT
@@ -2510,8 +2504,8 @@ SELECT person_name, COUNT(*) AS n FROM `YOUR_PROJECT.cif_dm_masked_data`.records
 -- OFFSET(γ + 1), so a missing side (level -1) is at OFFSET(0) and weighs 0. fit.sql's model has every level from 0 up.
 CREATE OR REPLACE TEMP TABLE level_bits AS
 WITH size AS (SELECT COUNT(*) + v_outside AS run_records, (SELECT SUM(n) FROM `YOUR_PROJECT.cif_dm_masked_data`.name_counts) AS named FROM `YOUR_PROJECT.cif_dm_masked_data`.records),
-rate AS (  -- λ is a per-pair rate, so it is rescaled to the run's size, as em.fitted rescales it, and held a hair
-           -- under 1, so that its log-odds stay finite (em.py's LAMBDA_CAP)
+rate AS (  -- λ is a per-pair rate, so it is rescaled to the run's size, as fit_model.py's fitted() does, and held a hair
+           -- under 1, so that its log-odds stay finite (fit_model.py's LAMBDA_CAP)
   SELECT LEAST(f.probability * (f.fit_records - 1) / GREATEST(size.run_records - 1, 1),
                1 - CAST(0.000000001 AS FLOAT64)) AS rate
   FROM `YOUR_PROJECT.cif_dm_masked_data`.fit AS f, size
@@ -2533,7 +2527,7 @@ SELECT
 
 
 -- ==================== 4. The key plan ====================
--- Listing the pairs of every generator would list most pairs many times. The plan (plan.py) takes each pattern of
+-- Listing the pairs of every generator would list most pairs many times. The plan (plan_keys.py) takes each pattern of
 -- levels, one a comparison, that reaches v_keep_from at the run's size, and keeps the cheapest generator whose keys
 -- surely list its pairs, else the cheapest that likely does. A generator's cost is the pairs its blocks hold with the
 -- batch. The others list nothing: whatever they would find at v_keep_from, a kept one finds.
@@ -2792,7 +2786,7 @@ INSERT INTO `YOUR_PROJECT.cif_dm_masked_data`.scored SELECT * FROM batch_scored;
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
--- (entities_of, nayose/entities.py), and each is named by its smallest ID. So a later no_match on a pair parts what
+-- (entities_of, nayose/entities_of.py), and each is named by its smallest ID. So a later no_match on a pair parts what
 -- only that pair joined. Nothing merges by itself, so a record that no decision joins is an entity alone. A build and
 -- an update run this file without v_given, to make their entities from the decisions the run holds: they skip
 -- sections 1 and 2, which read given. O(D + N) for D decisions.
@@ -2954,18 +2948,18 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.cif_dm_masked_data`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT '9ce67e40fa61466ca387b70558a19289daaef40aa2843a1b254db0cb9f943fae' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT 'b9a6e38dea2cf1566a85e477efd5f47ab54893c4bf2b5ea8f4972c394ac5cc04' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '9ce67e40fa61466ca387b70558a19289daaef40aa2843a1b254db0cb9f943fae', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'b9a6e38dea2cf1566a85e477efd5f47ab54893c4bf2b5ea8f4972c394ac5cc04', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
--- (entities_of, nayose/entities.py), and each is named by its smallest ID. So a later no_match on a pair parts what
+-- (entities_of, nayose/entities_of.py), and each is named by its smallest ID. So a later no_match on a pair parts what
 -- only that pair joined. Nothing merges by itself, so a record that no decision joins is an entity alone. A build and
 -- an update run this file without v_given, to make their entities from the decisions the run holds: they skip
 -- sections 1 and 2, which read given. O(D + N) for D decisions.
@@ -3058,7 +3052,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '9ce67e40fa61466ca387b70558a19289daaef40aa2843a1b254db0cb9f943fae', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'b9a6e38dea2cf1566a85e477efd5f47ab54893c4bf2b5ea8f4972c394ac5cc04', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

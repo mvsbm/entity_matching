@@ -186,7 +186,7 @@ def finished(tmp_path_factory: pytest.TempPathFactory) -> DuckDB:
     decided.assign(decision=["match", "no_match"] * 10).to_parquet(tmp / "decided.parquet", index=False)
     nayose.decide(engine, [tmp / "decided.parquet"])
     nayose.match(engine, KEEP_FROM)
-    engine.put("input_records", pd.DataFrame({"CONT_ID": records["CONT_ID"].astype(str)}))
+    engine.con.register("input_records", pd.DataFrame({"CONT_ID": records["CONT_ID"].astype(str)}))
     return engine
 
 

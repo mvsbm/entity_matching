@@ -20,7 +20,7 @@ from nayose.engines import duckdb_sql
 from tests.helpers import reserved_names
 
 ROOT = Path(__file__).resolve().parents[2]
-FILE_BUDGET = 101  # the most tracked files the repository holds
+FILE_BUDGET = 92  # the most tracked files the repository holds
 DEEPEST = 10  # the most functions one inside another, from a command to the last one it reaches
 
 # ---------- the files ----------
@@ -41,7 +41,8 @@ def test_the_repository_holds_no_more_files_than_its_budget() -> None:
 
 # ---------- the Python ----------
 
-CHECKS = ("deploy.smoke", "deploy.bigquery_check")  # they run the commands whole, so a chain is counted from there
+# they run the commands whole, so a chain is counted from there
+CHECKS = ("deploy.compare_engines", "deploy.bigquery_check")
 
 
 def code_of_each_module(*folders: str) -> dict[str, ast.Module]:
@@ -84,7 +85,7 @@ def test_no_chain_of_calls_is_deeper_than_the_limit() -> None:
     assert len(deepest) <= DEEPEST, f"{len(deepest)} functions deep, over {DEEPEST}: {' → '.join(deepest)}"
 
 
-@pytest.mark.parametrize("module", ["em.py", "plan.py", "entities.py"])
+@pytest.mark.parametrize("module", ["fit_model.py", "plan_keys.py", "entities_of.py"])
 def test_a_module_bigquery_runs_is_python_3_11_of_the_standard_library_alone(module: str) -> None:
     """The deploy sends each as a function's body, and BigQuery runs it without a package."""
     tree = ast.parse((method.HERE / module).read_text(encoding="utf-8"), feature_version=(3, 11))

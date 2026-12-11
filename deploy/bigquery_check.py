@@ -242,7 +242,7 @@ def same_functions(duck: DuckDB, bq: BigQuery) -> None:
     names = [n for (n,) in duck.rows("SELECT person_name FROM records WHERE person_name IS NOT NULL ORDER BY id")]
     a = [*names, "", "サトウ", "ｻﾄｳ", "佐藤", "サトー", "ab", "ヴァ"]
     b = [*names[1:], names[0], "", "サトウ", "サトウ", "佐籐", "サトウ", "ba", "バ"]
-    duck.put("pairs", pd.DataFrame({"i": range(len(a)), "a": a, "b": b}))
+    duck.con.register("pairs", pd.DataFrame({"i": range(len(a)), "a": a, "b": b}))
     calls = ", ".join(
         [
             *(

@@ -21,7 +21,6 @@ is in the build procedure, whose v_lookup is FALSE (values_of), as
 """
 
 import hashlib
-import inspect
 import json
 import re
 from collections.abc import Collection
@@ -31,8 +30,8 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.simplify import simplify
 
-from nayose import em, entities, method, plan
-from nayose.engines import BUILT_IN, FUNCTIONS, STRINGS, bigquery_literal, bigquery_type, qualified
+from nayose import method
+from nayose.engines import BUILT_IN, COMPARISONS_JS, FUNCTIONS, bigquery_literal, bigquery_type, qualified
 from nayose.method import TEMP_FUNCTION, WRITE, Values
 
 
@@ -52,10 +51,10 @@ def functions(dataset: str) -> list[str]:
 
     They are: each comparison of FUNCTIONS, as cl_<name>_cut, over BigQuery's own function (BUILT_IN) or in JavaScript
     (its whole score, the threshold unread); the portable hash er_hash; first_item and row_hash, for the mapping; nfkc;
-    and the Python UDFs, EM's fit_model (nayose/em.py), score's plan_keys (nayose/plan.py) and decide's entities_of
-    (nayose/entities.py), each its module's whole source.
+    and the Python UDFs, EM's fit_model, score's plan_keys and decide's entities_of, each the whole source of the module
+    of its name.
     """
-    library = STRINGS.read_text(encoding="utf-8")
+    library = COMPARISONS_JS.read_text(encoding="utf-8")
     out = []
     for name in FUNCTIONS:
         made = f"CREATE OR REPLACE FUNCTION `{dataset}`.cl_{name}_cut(a STRING, b STRING, threshold FLOAT64)"
@@ -74,15 +73,19 @@ def functions(dataset: str) -> list[str]:
     )
     out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.row_hash(r ANY TYPE) AS (FARM_FINGERPRINT(TO_JSON_STRING(r)))")
     out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.nfkc(x STRING) AS (NORMALIZE(x, NFKC))")
+    # each with its arguments and the module's function it runs, whose name isn't the UDF's: the deploy writes the
+    # dataset before that name wherever it is called, in the source too (engines.qualified)
     python_udfs = (
-        (em, "fit_model", "counts STRING, settings STRING, given_fit STRING", "fit"),
-        (plan, "plan_keys", "given STRING", "plan"),
-        (entities, "entities_of", "pairs STRING", "of"),
+        ("fit_model", "counts STRING, settings STRING, given_fit STRING", "fit"),
+        ("plan_keys", "given STRING", "plan"),
+        ("entities_of", "pairs STRING", "of"),
     )
-    for module, name, args, entry in python_udfs:
-        source = inspect.getsource(module)  # python-3.11 there, and the standard library only
+    for name, args, entry in python_udfs:
+        source = (method.HERE / f"{name}.py").read_text(
+            encoding="utf-8"
+        )  # python-3.11 there, the standard library only
         if "'''" in source:
-            raise ValueError(f"{module.__name__}: no triple single quotes, which end BigQuery's raw string")
+            raise ValueError(f"{name}.py: no triple single quotes, which end BigQuery's raw string")
         out.append(
             f"CREATE OR REPLACE FUNCTION `{dataset}`.{name}({args}) RETURNS STRING LANGUAGE python "
             f"OPTIONS (runtime_version = 'python-3.11', entry_point = '{entry}') AS r'''{source}'''"

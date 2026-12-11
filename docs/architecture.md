@@ -12,8 +12,8 @@ tables: a BigQuery dataset in prod, and a DuckDB database file here. Python does
 - **the engines** (`nayose/engines.py`), which run the SQL: on BigQuery as written, on DuckDB translated;
 - **the deploy's statements** (`nayose/procedures.py`): a stub of each job's procedure, the functions, and one
   procedure a job, made from the SQL;
-- **EM** (`nayose/em.py`), which learns the model from the counts the SQL leaves;
-- **connected components** (`nayose/entities.py`), which make entities from people's decisions.
+- **EM** (`nayose/fit_model.py`), which learns the model from the counts the SQL leaves;
+- **connected components** (`nayose/entities_of.py`), which make entities from people's decisions.
 
 EM and connected components are Python UDFs on both engines. On BigQuery they run as python-3.11 with the standard
 library only. Prod therefore runs the same SQL files that the tests run, and no Python outside BigQuery touches a
@@ -72,17 +72,17 @@ Design time never runs in prod: `scripts/generate.py` (synthetic records with kn
 ```mermaid
 flowchart TB
   cli["The jobs, here: nayose/__main__.py<br/>python -m nayose build, update, match, decide, lookup:<br/>a run's folder, its lock, the JSON printed, the exit code"]
-  deploy["The deploy: deploy/<br/>deploy.py: stubs, functions and procedures · run.py: a job called<br/>smoke.py: BigQuery against DuckDB · Jenkinsfile · terraform/"]
+  deploy["The deploy: deploy/<br/>deploy.py: stubs, functions and procedures · run.py: a job called<br/>compare_engines.py: BigQuery against DuckDB · Jenkinsfile · terraform/"]
   tools["Design time: scripts/<br/>synthetic data, the benchmark, the cost estimate"]
   stages["Stages and jobs: nayose/__init__.py, nayose/lookup.py<br/>records, fit, score, decide, match, build, update, lookup:<br/>each stage file run with its values"]
   reporting["report.txt: nayose/reporting.py<br/>report.sql run, then its tables on a page:<br/>no record's value in it"]
   engines["Engines: nayose/engines.py<br/>DuckDB: the SQL translated, the function twins<br/>BigQuery: the SQL as written, a session a job"]
   method["The method read: nayose/method.py<br/>stage_statements: a stage's statements, in order<br/>values_of: what each reads from config.toml"]
   procedures["Deploy: nayose/procedures.py<br/>stubs(), functions(), procedures(): the SQL as BigQuery's procedures,<br/>each condition decided or asked once"]
-  udfs["Python UDFs: nayose/em.py, nayose/plan.py, nayose/entities.py<br/>fit_model: EM · plan_keys: the key plan · entities_of: connected components<br/>standard library only, BigQuery's python-3.11"]
+  udfs["Python UDFs: nayose/fit_model.py, nayose/plan_keys.py, nayose/entities_of.py<br/>fit_model: EM · plan_keys: the key plan · entities_of: connected components<br/>standard library only, BigQuery's python-3.11"]
   sql[("The method: nayose/sql/*.sql, mapping.sql<br/>functions, records, fit, score, decide, match, lookup, report")]
   values[("The values: nayose/config.toml<br/>a section a stage")]
-  js[("The comparisons in JavaScript: nayose/strings.js")]
+  js[("The comparisons in JavaScript: nayose/comparisons.js")]
   cli -->|"calls"| stages
   cli -->|"report"| reporting
   deploy -->|"BigQuery"| engines
@@ -115,10 +115,10 @@ module imports one that imports it, and no call goes more than 10 deep: `tests/s
 | `nayose/engines.py` | `Engine` (the verbs an engine answers), and `DuckDB` and `BigQuery`, which answer them alike (`run`, `rows`, `value`, `frame`, `put`, `read_parquet`); the translation (`duckdb_sql`, `AVOID`) |
 | `nayose/procedures.py` | the deploy's statements: `stubs` (a procedure a job that refuses until the deploy ends), `functions` (the comparisons, the hash, the Python UDFs) and `procedures` (each job's stages as one procedure: `in_dataset`, `folded`, `queried_once`) |
 | `nayose/sql/*.sql` | the method. Each header says what the stage does, its cost, and the tables it reads and writes |
-| `nayose/em.py`, `nayose/plan.py`, `nayose/entities.py` | `fit_model`, `plan_keys` and `entities_of`: pure functions, JSON in and JSON out |
-| `nayose/strings.js` | the character-level comparisons as BigQuery runs them |
+| `nayose/fit_model.py`, `nayose/plan_keys.py`, `nayose/entities_of.py` | `fit_model`, `plan_keys` and `entities_of`: pure functions, JSON in and JSON out |
+| `nayose/comparisons.js` | the character-level comparisons as BigQuery runs them |
 | `nayose/config.toml`, `nayose/mapping.sql` | the values, and the input's columns ([4](#4--values-and-columns)) |
-| `deploy/` | `deploy.py`, `run.py`, `smoke.py`, the Jenkinsfile and the Terraform ([10](#10--on-bigquery)) |
+| `deploy/` | `deploy.py`, `run.py`, `compare_engines.py`, the Jenkinsfile and the Terraform ([10](#10--on-bigquery)) |
 
 ## 3 · A run
 
@@ -128,9 +128,9 @@ flowchart TB
   mapping[/"mapping.sql: the input's columns as fields"/]
   values[/"config.toml: each stage's values"/]
   records["records.sql: set aside, standardize, a name in one field,<br/>read placeholders as missing, make the copies<br/>O(Δ·L) + O(N)"]
-  fit["fit.sql + fit_model (em.py): sample, λ, EM, u on the sample and the file;<br/>an update doesn't run it: it scores with the build's model<br/>O(n + P·K) + O(N + max_pairs·K)"]
+  fit["fit.sql + fit_model (fit_model.py): sample, λ, EM, u on the sample and the file;<br/>an update doesn't run it: it scores with the build's model<br/>O(n + P·K) + O(N + max_pairs·K)"]
   score["score.sql: rules, the generators' candidates, the gate on big blocks,<br/>the scores of the pairs touching the batch<br/>O(Δ·b + C·K·L²) + O(N·L)"]
-  decide["decide.sql + entities_of (entities.py): decisions stored,<br/>entities by connected components<br/>O(D + N)"]
+  decide["decide.sql + entities_of (entities_of.py): decisions stored,<br/>entities by connected components<br/>O(D + N)"]
   report["report.sql: the run's numbers, no record's value<br/>O(N·F + C)"]
   match["match.sql (the match job): the pairs at a threshold,<br/>less those people said differ or joined<br/>O(C + P·F)"]
   t_records[("records · set_aside · placeholders")]
@@ -210,7 +210,7 @@ all of the run's.
    (`name_counts`): a name n records hold shares by chance (n − 1)/(named − 1) of the time, so the rarer, the more
    bits; weighed over the records, these u average to the level's. The key plan takes a name two records hold, the most
    the level gives.
-4. The key plan (`key_plan`, `nayose/plan.py`, a Python UDF as `fit_model` is). Each pattern of levels, one of each
+4. The key plan (`key_plan`, `nayose/plan_keys.py`, a Python UDF as `fit_model` is). Each pattern of levels, one of each
    comparison, whose points reach `keep_from` at the run's size says what its pairs share for sure: `level_atoms`
    says what each level guarantees (an equal name is equal folded and read, one digit off is one deletion apart), and
    `generators` (`shares`) what two records sharing a generator's key share. Each pattern keeps its cheapest generator whose key its pairs surely
@@ -380,14 +380,14 @@ sqlglot's transform goes into no node it replaced.
 | Function | BigQuery (the deploy's, `functions`) | DuckDB (`DuckDB.__init__`) |
 |---|---|---|
 | `cl_levenshtein_cut` | SQL UDF over `EDIT_DISTANCE`, in characters (`BUILT_IN`; the staging smoke test checks it) | DuckDB's own where both strings are a byte a character, else rapidfuzz |
-| `cl_jaro_winkler_cut`, `cl_damerau_levenshtein_cut`, `cl_hamming_cut` | JavaScript UDFs (`strings.js`) | DuckDB's own where both strings are a byte a character, else rapidfuzz; Jaro–Winkler as float32 |
+| `cl_jaro_winkler_cut`, `cl_damerau_levenshtein_cut`, `cl_hamming_cut` | JavaScript UDFs (`comparisons.js`) | DuckDB's own where both strings are a byte a character, else rapidfuzz; Jaro–Winkler as float32 |
 | `er_hash` (every draw and order by hash) | SQL UDF: MD5's first 15 hex digits as INT64 | a macro, the same |
 | `first_item` (the mapping's list columns) | SQL UDF: the first item that isn't NULL, by `UNNEST … WITH OFFSET` | a macro over `list_any_value`, vectorized: a subquery a row, as BigQuery's, would make DuckDB hold every row's columns once for each list |
 | `row_hash` (`set_aside`'s rows identical in every column) | SQL UDF: `FARM_FINGERPRINT` of the row's JSON | a macro over `hash` of the row: no JSON string a row. It is one for a NULL list, `[]` and `[NULL]`, as a BigQuery table holds no NULL array and the mapping reads all three as missing. Each engine's own hash, compared within a run only |
 | `nfkc` | `NORMALIZE(x, NFKC)` | Arrow's `utf8_normalize` |
-| `fit_model` | Python UDF, `em.py` | `em.fit` |
-| `plan_keys` | Python UDF, `plan.py` | `plan.plan` |
-| `entities_of` | Python UDF, `entities.py` | `entities.of` |
+| `fit_model` | Python UDF, `fit_model.py` | `fit_model.fit` |
+| `plan_keys` | Python UDF, `plan_keys.py` | `plan_keys.plan` |
+| `entities_of` | Python UDF, `entities_of.py` | `entities_of.of` |
 
 `tests/unit/test_functions.py` runs the JavaScript in V8 against the DuckDB twins, score for score.
 `tests/standards/test_code.py` checks that every stage file parses as BigQuery SQL and translates.
@@ -443,8 +443,8 @@ In prod, the run is one dataset in each project, Terraform's `dataset` (`nayose`
   the clones (`undo` undoes one whose process died, once its procedure has ended in BigQuery). The tables cloned are
   those the deployed procedure writes (`INFORMATION_SCHEMA.ROUTINES`) and those a file is loaded into, or every table
   where it finds no procedure or only a stub.
-- **`deploy/smoke.py`** builds one generated file on BigQuery in staging and on DuckDB on the agent, and compares
-  `scored` and `gold` row for row, and an edit distance on kanji.
+- **`deploy/compare_engines.py`** builds one generated file on BigQuery in staging and on DuckDB on the agent, and
+  compares `scored` and `gold` row for row, and an edit distance on kanji.
 - **`deploy/bigquery_check.py PROJECT`** runs every job on a BigQuery sandbox (a project without billing) and holds
   each table it keeps, each lookup's answer and each function to DuckDB's, with BigQuery's own measures of each
   statement ([operations](operations.md#checking-on-a-bigquery-sandbox)).

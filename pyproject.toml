@@ -19,9 +19,9 @@ src = ["."]  # this repository's own modules, for the order of imports
 line-length = 120  # CONTRIBUTING.md rule 9
 
 [tool.ruff.per-file-target-version]  # BigQuery's Python UDFs run Python 3.11 (nayose.procedures.functions)
-"nayose/em.py" = "py311"
-"nayose/plan.py" = "py311"
-"nayose/entities.py" = "py311"
+"nayose/fit_model.py" = "py311"
+"nayose/plan_keys.py" = "py311"
+"nayose/entities_of.py" = "py311"
 
 [tool.ruff.lint]
 # The standard sets: pycodestyle and pyflakes (E, W, F), import order (I), newer Python's forms (UP), likely bugs (B, PLE,

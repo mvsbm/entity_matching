@@ -5,9 +5,9 @@ Where to start. The method is the SQL, and each file opens with what it does, re
     mapping.sql          the input's columns, read as the fields below
     sql/functions.sql    the functions the others call: a value cleaned, two records compared
     sql/records.sql      stage 1: every record cleaned, with the copies of its fields that keys and comparisons read
-    sql/fit.sql          stage 2: how much each agreement is worth, learned without labels (the arithmetic: em.py)
-    sql/score.sql        stage 3: the pairs worth comparing, and each one's points (the keys chosen: plan.py)
-    sql/decide.sql       people's decisions, and the entities they make (entities.py)
+    sql/fit.sql          stage 2: how much each agreement is worth, learned without labels (fit_model.py)
+    sql/score.sql        stage 3: the pairs worth comparing (the keys chosen: plan_keys.py), and each one's points
+    sql/decide.sql       people's decisions, and the entities they make (entities_of.py)
     sql/report.sql       the run's numbers, as counts alone
     sql/match.sql        the pairs, best first, for people to decide
     config.toml          every number and list the SQL reads as @name
@@ -31,8 +31,8 @@ The words the code uses, with the usual name in brackets:
     m, u, λ              how often a level comes up in true matches, in other pairs; how likely a random pair matches
     bits, points         what a level adds, log2(m / u); a pair's sum, with the prior's (match weight)
     oversized, gate      a block of many records; the test of a sample that says whether to list its pairs
-    atoms                what two records surely share if they share a key, or reach a level: how plan.py tells that one
-                         generator's pairs are all another's
+    atoms                what two records surely share if they share a key, or reach a level: how plan_keys.py tells
+                         that one generator's pairs are all another's
     twins, head          oversized blocks of the same records; the one of them that lists their pairs
     mask                 the generators that listed a pair, a bit each
 """

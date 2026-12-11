@@ -22,7 +22,7 @@ import pandas as pd
 from rapidfuzz.distance import OSA, Editop, Levenshtein
 
 import nayose
-from nayose import method, plan
+from nayose import method, plan_keys
 from nayose.engines import DuckDB, Engine, quoted, sql_text
 from nayose.method import COMPARISONS, HERE, Config
 
@@ -328,7 +328,7 @@ def report_generators(generators: pd.DataFrame) -> list[str]:
 
 
 def report_coverage(engine: Engine, c: Config) -> list[str]:
-    """Return the COVERAGE section, from score.sql's key_plan (plan.py): the patterns of levels whose points reach
+    """Return the COVERAGE section, from score.sql's key_plan (plan_keys.py): the patterns of levels whose points reach
     keep_from at the run's size, the generators that listed them (each pattern by its cheapest key that surely lists
     its pairs), those left out, and the patterns that no key lists for sure (likely) or at all (holes)."""
     plan = json.loads(engine.value("SELECT plan FROM key_plan"))
@@ -717,8 +717,8 @@ def report_trials(engine: DuckDB, c: Config, sample: int, points: float) -> list
     `sample` records by hash are each paired with every record sharing one of a trial's keys in a block of fewer than
     [score] oversized records (a bigger one the gate would sample), and the pairs scored as the run scores them. For
     each trial: its pairs a record, those at keep_from or more and the matches among them (`points` or more, a name
-    compared), and how many of each the run didn't keep (new); and, from plan.py, the patterns of levels at keep_from
-    that it would surely list and no generator used surely lists.
+    compared), and how many of each the run didn't keep (new); and, from plan_keys.py, the patterns of levels at
+    keep_from that it would surely list and no generator used surely lists.
     O(K + S·B) for K trial keys and B records a block."""
     keys = " UNION ALL ".join(f"SELECT '{name}' AS trial, key, id FROM ({sql})" for name, (sql, _) in TRIALS.items())
     engine.run(f"CREATE OR REPLACE TEMP TABLE trial_keys AS SELECT * FROM ({keys}) WHERE key IS NOT NULL")
@@ -783,7 +783,7 @@ def report_trials(engine: DuckDB, c: Config, sample: int, points: float) -> list
 
 def trial_gains(engine: DuckDB, keep_from: float) -> dict[str, int]:
     """Return, for each of TRIALS, the patterns of levels at `keep_from` it would surely list and no generator used
-    surely lists (plan.py, given the run's model, prior, generators and level_atoms)."""
+    surely lists (plan_keys.py, given the run's model, prior, generators and level_atoms)."""
     rows = engine.con.execute
     given = dict(
         model=[
@@ -807,7 +807,7 @@ def trial_gains(engine: DuckDB, keep_from: float) -> dict[str, int]:
             for c, g, s, lk in rows("SELECT comparison, gamma, sure, likely FROM level_atoms").fetchall()
         ],
     )
-    gains: dict[str, int] = json.loads(plan.plan(json.dumps(given)))["trials"]
+    gains: dict[str, int] = json.loads(plan_keys.plan(json.dumps(given)))["trials"]
     return gains
 
 

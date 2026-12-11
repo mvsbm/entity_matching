@@ -1,9 +1,9 @@
 -- Stage 2 (fit) learns the model that weighs a pair, Fellegi–Sunter as Splink 5.0 fits it. It learns from counts made
 -- on a sample of a fixed size, so its cost doesn't grow with the file. λ comes from the pairs the near-certain rules
 -- find, m from EM's pairs, and u from pairs counted exactly or sampled. u is counted again on the file to be scored,
--- because the scores use the file's u. The sample and the file are the two scopes. fit_model (nayose/em.py, a Python
--- function on both engines) learns the model from the counts. Every count is an exact integer. The comparisons are
--- functions.sql's. O(n + P_prior + P_em·K) on the sample of n records, and O(N + max_pairs·K) for u on each scope.
+-- because the scores use the file's u. The sample and the file are the two scopes. fit_model (nayose/fit_model.py,
+-- a Python function on both engines) learns the model from the counts. Every count is an exact integer. The comparisons
+-- are functions.sql's. O(n + P_prior + P_em·K) on the sample of n records, and O(N + max_pairs·K) for u on each scope.
 --
 -- A build runs this stage; an update doesn't, and scores with the model the build left. A build given a model
 -- (@refit false: scripts/benchmark.py's, fitted on another file) draws no sample and runs no EM, and measures that
@@ -201,7 +201,7 @@ LEFT JOIN longer AS lg USING (scope, comparison);
 --     each scope, whether phone, cif and birth are sampled. The other comparisons have fuzzy levels, so they are
 --     always sampled.
 --     A comparison that no record of a scope fills has no exact count (u_counted), so it is sampled, and its u is
---     the bound, as em.py gives a level that no pair reached. The joins are LEFT, so a scope that fills none of
+--     the bound, as fit_model.py gives a level that no pair reached. The joins are LEFT, so a scope that fills none of
 --     phone, cif and birth keeps its row, and its other comparisons' pairs are still sampled.
 CREATE OR REPLACE TEMP TABLE u_plan AS
 SELECT

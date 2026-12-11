@@ -33,7 +33,7 @@ Matching is one step inside resolution. Resolution adds two jobs of its own:
 | Question | are these two records the same entity? | which records belong together? |
 | Looks at | one pair | the whole file |
 | Answer | yes / no, or a probability | the entities, each a set of records |
-| In this repo | `score.sql` (7. The scores), each comparison's level from `functions.sql` (`name_level`, `gamma_company` and the others) | `score.sql`'s keys (2. The keys), then its scores, then connected components over people's match decisions (`decide.sql`, `entities_of` in `nayose/entities.py`; the benchmark makes its entities with the same function) |
+| In this repo | `score.sql` (7. The scores), each comparison's level from `functions.sql` (`name_level`, `gamma_company` and the others) | `score.sql`'s keys (2. The keys), then its scores, then connected components over people's match decisions (`decide.sql`, `entities_of` in `nayose/entities_of.py`; the benchmark makes its entities with the same function) |
 
 The same problem goes by other names. *Deduplication* finds duplicates inside one file, which is our case. *Record linkage* connects records across two files. Linking records to a master list is a third variant.
 
