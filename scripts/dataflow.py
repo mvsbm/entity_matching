@@ -29,54 +29,59 @@ LOADED = ("input", "given")  # tables a job reads that no stage writes: files
 
 
 def flows(job: str) -> tuple[dict[str, dict[str, str]], set[str], set[str]]:
-    """The job's procedure as tables: each table its statements write, with each table read to write it and the stage
-    that does; the tables folded (temporary, or a view); and the views."""
+    """Return the job's procedure as tables: each table its statements write, with each table read to write it and the
+    stage that does; the tables folded (temporary, or a view); and the views."""
     declared, plain = {}, []
     for stage, told in JOBS[job]:
         declared |= method.values_of(stage, **told)
         plain += [(stage, sql) for sql in method.stage_statements(stage) if not method.TEMP_FUNCTION.match(sql)]
-    folded = {t for _, sql in plain for t in TEMP_TABLE.findall(method.NOT_CODE.sub(" ", sql))}
+    temporary = {t for _, sql in plain for t in TEMP_TABLE.findall(method.NOT_CODE.sub(" ", sql))}
     known = {f"v_{k}": v for k, v in declared.items() if isinstance(v, bool) and k not in ARGUMENTS.get(job, {})}
     made, views = {}, set()
     for stage, sql in plain:
         head = method.WRITE.match(sql)
-        if not head or in_procedure(sql, "project.dataset", folded, known) is None:
+        if not head or in_procedure(sql, "project.dataset", temporary, known) is None:
             continue
-        tree = sqlglot.parse_one(sql, read="bigquery")
-        target = tree.this.this if isinstance(tree.this, exp.Schema) else tree.this
-        ctes = {c.alias_or_name for c in tree.find_all(exp.CTE)}
-        reads = {t.name for t in tree.find_all(exp.Table) if t is not target and t.name and t.name not in ctes}
+        table = head["table"]
+        made.setdefault(table, {}).update(dict.fromkeys(tables_read(sql) - {table}, stage))
         if "VIEW" in method.verb_of(head):
-            views.add(head["table"])
-        made.setdefault(head["table"], {}).update(dict.fromkeys(reads - {head["table"]}, stage))
-    return made, folded | views, views
+            views.add(table)
+    return made, temporary | views, views
+
+
+def tables_read(sql: str) -> set[str]:
+    """Return the tables a statement reads, the names of its WITHs aside."""
+    tree = sqlglot.parse_one(sql, read="bigquery")
+    written = tree.this.this if isinstance(tree.this, exp.Schema) else tree.this
+    ctes = {c.alias_or_name for c in tree.find_all(exp.CTE)}
+    return {t.name for t in tree.find_all(exp.Table) if t is not written and t.name} - ctes
 
 
 def edges(job: str) -> list[tuple[str, str, str]]:
-    """The job's arrows between the run's tables: (from, to, the stage of the statement that writes `to`)."""
+    """Return the job's arrows between the run's tables: (from, to, the stage of the statement that writes `to`)."""
     made, folded, _ = flows(job)
     for other in JOBS:  # a view outlives the job that makes it: what it reads, as that job makes it
         their, _, views = flows(other)
         for view in views - set(made):
             made[view], folded = their[view], folded | {view}
+    out = set()
+    for table in set(made) - folded:
+        for read, stage in made[table].items():
+            out |= {(source, table, stage) for source in sources(read, made, folded) if source != table}
+    return sorted(out)
 
-    def sources(table: str, seen: frozenset) -> set[str]:  # the run's tables a folded one carries
-        out = set()
-        for read in made.get(table, {}):
-            if read not in seen:
-                out |= sources(read, seen | {read}) if read in folded else {read}
-        return out
 
-    return sorted(
-        {
-            (s, t, stage)
-            for t, reads in made.items()
-            if t not in folded
-            for r, stage in reads.items()
-            for s in (sources(r, frozenset({t, r})) if r in folded else {r})
-            if s != t
-        }
-    )
+def sources(table: str, made: dict[str, dict[str, str]], folded: set[str]) -> set[str]:
+    """Return the run's tables a table's rows come from: itself, or, where it is folded, those behind it."""
+    found, seen, waiting = set(), set(), [table]
+    while waiting:
+        name = waiting.pop()
+        if name in folded and name not in seen:
+            waiting += made.get(name, {})
+        elif name not in folded:
+            found.add(name)
+        seen.add(name)
+    return found
 
 
 FILES = {  # each SQL file: in short, and in the code
