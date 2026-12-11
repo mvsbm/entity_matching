@@ -21,9 +21,9 @@ import sqlglot
 
 import nayose
 import nayose.__main__ as commands
-from design.generate import Generated
 from nayose import method
 from nayose.engines import DuckDB
+from scripts.generate import Generated
 from tests.helpers import customer, write
 
 Outcome = tuple[int, dict[str, Any]]  # a job's exit code, and the JSON it prints

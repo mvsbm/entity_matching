@@ -10,10 +10,10 @@ from typing import Any
 import pytest
 
 import nayose
-from design.generate import Generated
 from nayose.engines import DuckDB
 from nayose.lookup import lookup, temporary
 from nayose.method import Values
+from scripts.generate import Generated
 from tests.helpers import digest
 
 

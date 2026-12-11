@@ -55,7 +55,7 @@ def code_of_each_module(*folders: str) -> dict[str, ast.Module]:
     }
 
 
-MODULES = code_of_each_module("nayose", "deploy", "design", "scripts")
+MODULES = code_of_each_module("nayose", "deploy", "scripts")
 
 
 def test_no_module_imports_one_that_imports_it() -> None:

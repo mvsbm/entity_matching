@@ -12,8 +12,8 @@ import pandas as pd
 import py_mini_racer
 import pytest
 
-from design.generate import Generated
 from nayose.engines import BUILT_IN, FUNCTIONS, STRINGS, DuckDB
+from scripts.generate import Generated
 from tests.helpers import check_recorded, customer, records_of, short_hash
 
 KANA = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲンガギグゲゴー"

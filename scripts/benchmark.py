@@ -2,12 +2,11 @@
 DuckDB. Writes reports/benchmark.md. Nothing is re-tuned.
 
     .venv/bin/python scripts/benchmark.py                 # scenarios and the cost curve up to 60,000 entities
-    .venv/bin/python scripts/benchmark.py --entities 10000 20000 40000 60000 800000 --memory-limit 8GB
+    .venv/bin/python scripts/benchmark.py --entities 10000 800000 --memory-limit 8GB     # up to a million records
 
-The second wrote reports/benchmark.md: up to a million records, in 8 GB. The report starts with the command that
-wrote it.
+The report starts with the command that wrote it.
 
-Quality: each scenario generates a population with design.generate (config/generator.toml, varied), fits λ and m on
+Quality: each scenario generates a population with scripts/generate.py (config/generator.toml, varied), fits λ and m on
 its train split without labels, resolves its test split with u measured on it, and compares the entities at the
 method's design threshold (accepted) with the truth.
 Cost: populations of growing size, each resolved by `python -m nayose build` in a process of its own, so the peak memory
@@ -16,6 +15,7 @@ is that run's alone. Past the memory limit (--memory-limit) DuckDB spills to dis
 
 import argparse
 import json
+import math
 import resource
 import shlex
 import shutil
@@ -28,17 +28,18 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's nayose and scripts
+
 import nayose
-from design.evaluate import entity_metrics, false_pairs, labelled, pair_metrics
-from design.generate import Spec, generate, load_reference, load_spec, split_by_entity
 from nayose import entities, method
 from nayose.engines import DuckDB
+from scripts.generate import Spec, generate, load_reference, load_spec, split_by_entity
 
 ROOT = Path(__file__).resolve().parents[1]
-REFERENCE, OUT = ROOT / "data" / "reference", ROOT / "data" / "artifacts" / "benchmark"
+OUT = ROOT / "data" / "artifacts" / "benchmark"
 LINE = float(method.config()["lookup"]["likely_from"])  # the method's design threshold, in points
-SPEC, SPLIT = load_spec(ROOT / "config" / "generator.toml")
-PERSONS, COMPANIES, TOWNS = load_reference(REFERENCE)
+SPEC, SPLIT = load_spec()
+PERSONS, COMPANIES, TOWNS = load_reference()
 
 
 def population(spec: Spec) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -94,7 +95,7 @@ def by_threshold(engine: DuckDB, truth: pd.DataFrame) -> pd.DataFrame:
     rows = []
     for name, pairs in listed.items():
         same = pairs["id_l"].map(true_entity).to_numpy() == pairs["id_r"].map(true_entity).to_numpy()
-        false = false_pairs(pairs["id_l"], pairs["id_r"], true_entity, household)
+        false = false_pairs(pairs["id_l"], pairs["id_r"], household)
         rows.append(
             dict(
                 listed=name,
@@ -106,6 +107,61 @@ def by_threshold(engine: DuckDB, truth: pd.DataFrame) -> pd.DataFrame:
             )
         )
     return pd.DataFrame(rows)
+
+
+# ---------- a run's entities against the truth ----------
+#
+# Each metric is a group-by over records or pairs: no pair is enumerated. Each record has its engine entity (the run's)
+# and its true entity (the labels'). Where the labels name each record's household, a pair of two people of one
+# household is neither true nor false: it is counted apart (`household`), and people decide it. A false pair joins two
+# households.
+
+
+def c2(counts: pd.Series) -> int:
+    """Return the pairs inside groups of these sizes."""
+    return int((counts * (counts - 1) // 2).sum())
+
+
+def wilson(k: int, n: int) -> tuple[float, float]:
+    """Return the 95% Wilson interval of a proportion k/n. Where k is 0 its upper end is about 4/n: no error seen only
+    bounds the rate."""
+    if n == 0:
+        return 0.0, 1.0
+    z = 1.96
+    p, d = k / n, 1 + z * z / n
+    centre, half = (p + z * z / (2 * n)) / d, z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
+def pair_metrics(engine_entity: pd.Series, true_entity: pd.Series, household: pd.Series) -> dict[str, Any]:
+    """Return the pairwise TP/FP/FN of the engine's entities vs the true ones, from engine entity × true entity counts,
+    the pairs of one household's people counted apart."""
+    tp = c2(pd.DataFrame({"c": engine_entity.to_numpy(), "e": true_entity.to_numpy()}).value_counts())
+    hh = c2(pd.DataFrame({"c": engine_entity.to_numpy(), "h": household.to_numpy()}).value_counts()) - tp
+    predicted, actual = c2(engine_entity.value_counts()), c2(true_entity.value_counts())
+    fp = predicted - tp - hh
+    return dict(TP=tp, FP=fp, FN=actual - tp, household=hh, recall=tp / actual if actual else 1.0)
+
+
+def entity_metrics(engine_entity: pd.Series, true_entity: pd.Series, household: pd.Series) -> dict[str, Any]:
+    """Return pair_metrics, with recall's Wilson interval and the false-pair rate's upper end."""
+    m = pair_metrics(engine_entity, true_entity, household)
+    lo, hi = wilson(m["TP"], m["TP"] + m["FN"])
+    return dict(**m, recall_lo=lo, recall_hi=hi, fp_rate_hi=wilson(m["FP"], m["TP"] + m["FP"])[1])
+
+
+def false_pairs(left: pd.Series, right: pd.Series, household: pd.Series) -> pd.Series:
+    """Return whether each pair (its IDs on the left and the right) is false: of two households."""
+    return left.map(household).ne(right.map(household))
+
+
+def labelled(truth: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+    """Return each record's true entity, and its household, by its ID."""
+    t = truth.set_index("CONT_ID")
+    return t["ENTITY_ID"], t["HOUSEHOLD_ID"]
+
+
+# ---------- what is measured ----------
 
 
 def links(model: pd.DataFrame) -> dict[str, Any]:
@@ -128,7 +184,7 @@ def quality(engine: DuckDB, truth: pd.DataFrame) -> dict[str, Any]:
         fp_rate_at_most=f"{m['fp_rate_hi']:.2%}",
         household_merges=int(m["household"]),
         **links(model),
-        false_links=int(false_pairs(model["id_l"], model["id_r"], true_entity, household).sum()),
+        false_links=int(false_pairs(model["id_l"], model["id_r"], household).sum()),
     )
 
 

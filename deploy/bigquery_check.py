@@ -26,10 +26,10 @@ import sys
 import tempfile
 import typing
 from contextlib import redirect_stderr, redirect_stdout
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's nayose and design
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's nayose and scripts
 
 import nayose
 import nayose.lookup
@@ -39,7 +39,6 @@ from nayose.engines import FUNCTIONS, BigQuery, DuckDB
 from nayose.procedures import TEMP_TABLE as TEMP
 from tests.helpers import TABLES
 
-ROOT = Path(__file__).resolve().parents[1]
 SCOPE = ["https://www.googleapis.com/auth/bigquery"]
 # US list prices (cloud.google.com/bigquery/pricing; asia-northeast1's are higher, in about the same ratio): on demand
 # bills bytes, a Standard edition reservation slot time, by the second with fluid scaling. Standard is the cheaper
@@ -166,10 +165,9 @@ def files(folder: Path, entities: int) -> tuple[dict[str, Path], str]:
     """
     import pandas as pd
 
-    from design.generate import generate, load_reference, load_spec
+    from scripts import generate
 
-    spec = replace(load_spec(ROOT / "config" / "generator.toml")[0], entities=entities, households={})
-    df = generate(spec, *load_reference(ROOT / "data" / "reference")).df
+    df = generate.population(entities=entities, households={}).df
     named = df[df["FULL_NAME_KANA"].notna()]
     crowd, kin = named.head(70).copy(), named.iloc[70:140].copy()
     crowd["CONT_ID"], kin["CONT_ID"] = [f"9{i:09d}" for i in range(70)], [f"8{i:09d}" for i in range(70)]

@@ -9,9 +9,9 @@ from pathlib import Path
 import pandas as pd
 
 import nayose
-from design.generate import Generated
 from nayose.engines import DuckDB
 from nayose.lookup import lookup
+from scripts.generate import Generated
 from tests.helpers import TABLES, check_recorded, digest, short_hash
 
 MATCHED = "SELECT * FROM matched"

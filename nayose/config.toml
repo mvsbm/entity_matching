@@ -39,7 +39,7 @@ crowd = 64  # the fewest customers (customer IDs, or records without one) a comp
 nulls = ["NULL", "null", "Null", "\\N", "NaN", "nan", "None", "none", "N/A", "n/a", "#N/A", "-", "－"]  # a value written as one of these is missing
 id = "CONT_ID"  # the column mapping.sql reads a record's ID from (a record looked up by its values takes the lookup's own)
 # every column mapping.sql reads; one a file lacks is read as missing. Two inputs: the real file (its related tables'
-# columns are lists, and its phone the whole number) and the generated data (design/generate.py: plain columns)
+# columns are lists, and its phone the whole number) and the generated data (scripts/generate.py: plain columns)
 columns = ["CONT_ID", "FULL_NAME_KANA", "O_PERSON_NAME_KANA", "LAST_NAME_KANA", "GIVEN_NAME_KANA", "NYS_CNV_P_NAME_KANA",
            "NYS_CNV_O_NAME_KANA", "ORG_NAME_KANA", "STD_ADDRESS_ADDRESS", "ORIGINAL_ADDRESS_ADDRESS",
            "SOURCE_ADDR_CD_ADDRESS", "POST_CD_ADDRESS", "POST_CD_KANA_ADDRESS", "ADDRESS_ONE_ADDRESS", "ADDR_CD_ADDRESS",

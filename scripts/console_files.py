@@ -18,19 +18,18 @@ import hashlib
 import os
 import re
 import sys
-from dataclasses import replace
 from pathlib import Path
 
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's nayose and design
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's nayose and scripts
 
 from deploy import deploy
-from design.generate import generate, load_reference, load_spec
 from nayose import method
 from nayose.procedures import CONSOLE_DATASET
+from scripts import generate
 
 ROOT = Path(__file__).resolve().parents[1]
 DATASET, TABLE = CONSOLE_DATASET, "input_records"  # data/console/'s: docs/console.md replaces the project
@@ -59,8 +58,7 @@ def main(argv: list[str] | None = None) -> int:
     (a.out / "full_run.sql").write_text(full_run(smoke), encoding="utf-8", newline="\n")
     if a.sql_only:
         return 0
-    population = replace(load_spec(ROOT / "config" / "generator.toml")[0], entities=a.entities)
-    records = generate(population, *load_reference(ROOT / "data" / "reference")).df
+    records = generate.population(entities=a.entities).df
     records = records.reindex(columns=method.config()["input"]["columns"]).astype("string")
     later = records["CONT_ID"].map(lambda x: int(hashlib.md5(x.encode()).hexdigest(), 16) % 100 < 5)
     write(records[~later], a.out / "synthetic_first.parquet")

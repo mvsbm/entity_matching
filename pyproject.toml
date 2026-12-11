@@ -9,7 +9,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["nayose*", "design*"]  # design: the generator and the evaluation, local only, never run by a production job
+include = ["nayose*"]
 
 [tool.setuptools.package-data]
 "nayose" = ["*.js", "*.toml", "*.sql", "sql/*.sql"]  # the method (sql/), its values and mapping, the comparison functions in JavaScript
@@ -46,13 +46,13 @@ max-complexity = 10  # CONTRIBUTING.md rule 9
 "pandas.read_parquet".msg = "use pyarrow.parquet.read_table(...).to_pandas(): Arrow opens the file, so a job can't hang at exit"
 
 [tool.mypy]  # the types, held by CI
-files = ["nayose", "deploy", "design", "scripts", "tests"]
+files = ["nayose", "deploy", "scripts", "tests"]
 strict = true
 explicit_package_bases = true  # tests/ and scripts/ are packages without an __init__.py
 ignore_missing_imports = true  # pandas, pyarrow and BigQuery's client come without types: read as Any
 
 [tool.complexipy]  # how hard each function is to follow (cognitive complexity), held by CI: CONTRIBUTING.md rule 9
-paths = ["nayose", "deploy", "design", "scripts", "tests"]
+paths = ["nayose", "deploy", "scripts", "tests"]
 max-complexity-allowed = 10
 
 [tool.sqlfluff.core]

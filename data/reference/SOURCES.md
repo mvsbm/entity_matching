@@ -1,6 +1,6 @@
 # Reference data: sources, transformations, licences
 
-These three files are **frozen snapshots**, each built once from public sources: `individual.parquet`, `companies.parquet` and `addresses.parquet` on 2026-10-28. The downloads and the throwaway build environments were deleted afterwards; the steps below record exactly how each file was made. Each file is a Parquet table with one row per record. The synthetic-data generator reads them (`design.generate.load_reference`), for `scripts/generate.py`, `scripts/benchmark.py`, the staging smoke test and the tests.
+These three files are **frozen snapshots**, each built once from public sources: `individual.parquet`, `companies.parquet` and `addresses.parquet` on 2026-10-28. The downloads and the throwaway build environments were deleted afterwards; the steps below record exactly how each file was made. Each file is a Parquet table with one row per record. `scripts/generate.py` reads them (`load_reference`), for the benchmark, the staging smoke test and the tests.
 
 ## individual.parquet: 60,000 persons
 
