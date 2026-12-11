@@ -9,9 +9,9 @@ from pathlib import Path
 import pytest
 
 import nayose
-from design.generate import Generated
 from scripts import estimate_cost
 from scripts.estimate_cost import MB, Measured
+from scripts.generate import Generated
 from tests.helpers import check_recorded
 
 

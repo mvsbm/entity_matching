@@ -97,7 +97,7 @@ characters confused, and how often people found each band of points a match ([pe
 | `nayose/em.py`, `plan.py`, `entities.py`, `strings.js` | EM, the key plan and connected components (Python UDFs); the comparisons in JavaScript |
 | `config/` | `generator.toml` (the synthetic data) |
 | `deploy/` | the deploy to BigQuery, the Jenkinsfile, the Terraform |
-| `scripts/`, `design/` | design time: generate, benchmark, estimate_cost, console_files; the generator and the metrics |
+| `scripts/` | design time: generate (synthetic records), benchmark, estimate_cost |
 | `data/reference/` | public names, companies and addresses the generator reads |
 | `data/console/` | the SQL run on BigQuery by hand or by Dataform: the deploy, the run, its checks (`scripts/console_files.py`) |
 | `definitions/`, `workflow_settings.yaml` | the repository as a BigQuery Dataform project |

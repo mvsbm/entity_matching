@@ -8,9 +8,9 @@ from typing import Any
 import pytest
 
 import nayose
-from design.generate import Generated
 from nayose import method, reporting
 from nayose.engines import DuckDB
+from scripts.generate import Generated
 
 A_MATCH = 6.0  # the points these tests call a match from: config.toml's [lookup] likely_from
 EVERY = 10_000  # more records than the population has: each section reads them all

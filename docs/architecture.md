@@ -65,8 +65,7 @@ SQL locally.*
 | downstream system | takes each record's entity | `gold` |
 
 Design time never runs in prod: `scripts/generate.py` (synthetic records with known answers),
-`scripts/benchmark.py` (quality and cost on them), `scripts/console_files.py` (a first BigQuery-console test's
-files, `data/console/`) and `design/`.
+`scripts/benchmark.py` (quality and cost on them) and `scripts/estimate_cost.py` (what each statement bills).
 
 ## 2 · Components
 
@@ -74,7 +73,7 @@ files, `data/console/`) and `design/`.
 flowchart TB
   cli["The jobs, here: nayose/__main__.py<br/>python -m nayose build, update, match, decide, lookup:<br/>a run's folder, its lock, the JSON printed, the exit code"]
   deploy["The deploy: deploy/<br/>deploy.py: stubs, functions and procedures · run.py: a job called<br/>smoke.py: BigQuery against DuckDB · Jenkinsfile · terraform/"]
-  tools["Design time: scripts/, design/<br/>synthetic data, the benchmark, the cost estimate,<br/>generator quality, the console test's files"]
+  tools["Design time: scripts/<br/>synthetic data, the benchmark, the cost estimate"]
   stages["Stages and jobs: nayose/__init__.py, nayose/lookup.py<br/>records, fit, score, decide, match, build, update, lookup:<br/>each stage file run with its values"]
   reporting["report.txt: nayose/reporting.py<br/>report.sql run, then its tables on a page:<br/>no record's value in it"]
   engines["Engines: nayose/engines.py<br/>DuckDB: the SQL translated, the function twins<br/>BigQuery: the SQL as written, a session a job"]

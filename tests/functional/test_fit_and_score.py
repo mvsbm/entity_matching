@@ -10,9 +10,9 @@ import pandas as pd
 import pytest
 
 import nayose
-from design.generate import Generated
 from nayose import method, plan
 from nayose.engines import DuckDB
+from scripts.generate import Generated
 from tests.helpers import check_recorded, short_hash
 
 

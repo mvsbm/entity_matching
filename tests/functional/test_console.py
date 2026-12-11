@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -19,11 +18,10 @@ import sqlglot
 from sqlglot import exp
 
 import nayose
-from design.generate import generate, load_reference, load_spec
 from nayose import method
 from nayose.engines import DuckDB
 from nayose.procedures import CONSOLE_DATASET
-from scripts import console_files
+from scripts import console_files, generate
 
 ROOT = Path(__file__).resolve().parents[2]
 CONSOLE = ROOT / "data" / "console"
@@ -184,8 +182,7 @@ def finished(tmp_path_factory: pytest.TempPathFactory) -> DuckDB:
     Its 2,500 records are enough for the model to learn every field; the other tests' 500 aren't.
     """
     tmp = tmp_path_factory.mktemp("finished")
-    spec = replace(load_spec(ROOT / "config" / "generator.toml")[0], entities=2000)
-    records = generate(spec, *load_reference(ROOT / "data" / "reference")).df
+    records = generate.population(entities=2000).df
     records.to_parquet(tmp / "records.parquet", index=False)
     engine = DuckDB()
     nayose.build(engine, [tmp / "records.parquet"])

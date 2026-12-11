@@ -3,7 +3,6 @@ numpy==2.4.4
 pandas==3.0.3
 duckdb==2.0.0  # the engine of every run on this machine
 pyarrow==26.0.0  # the input's column names read, every Parquet written
-scipy==1.18.1  # bounds on false rates (design.evaluate)
 rapidfuzz==3.14.6  # the comparisons' DuckDB twins (nayose.engines): characters where DuckDB's own read bytes
 pytest==9.2.0  # tests/: engine self-checks
 pytest-xdist==3.8.0  # tests/: on every core at once (-n auto)
@@ -13,4 +12,4 @@ mypy==2.4.1  # CI: the types, pyproject.toml [tool.mypy]
 complexipy==9.0.0  # CI: how hard a function is to follow, pyproject.toml [tool.complexipy]
 sqlfluff==4.6.0  # CI: the SQL's rules, pyproject.toml [tool.sqlfluff]
 sqlglot==30.25.0  # BigQuery SQL translated for DuckDB (nayose.engines)
--e .  # the nayose package and the design kit
+-e .  # the nayose package

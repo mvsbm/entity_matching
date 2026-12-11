@@ -1422,7 +1422,7 @@ END IF;
 --   CIF_ID_IDENTIFIER, …), whose name columns hold a person's name or an organization's alike (NYS_CNV_P_NAME_KANA
 --   among them), with an organization's also in NYS_CNV_O_NAME_KANA or ORG_NAME_KANA, its phones whole numbers and
 --   its birth date BIRTH_DT;
--- - the generated data, whose plain columns design/generate.py writes (STD_ADDRESS, PHONE_NUM_4, CIF_ID, …).
+-- - the generated data, whose plain columns scripts/generate.py writes (STD_ADDRESS, PHONE_NUM_4, CIF_ID, …).
 -- A field takes the real file's columns first. A deployment may keep its own mapping, in the same form, in Secret
 -- Manager.
 --
