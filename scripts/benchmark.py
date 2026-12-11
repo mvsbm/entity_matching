@@ -33,13 +33,13 @@ import pandas as pd
 import nayose
 from design.evaluate import entity_metrics, false_pairs, labelled, pair_metrics
 from design.generate import generate, load_reference, load_spec, split_by_entity
-from nayose import entities
+from nayose import entities, method
 from nayose.engines import DuckDB
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE, OUT = ROOT / "data" / "reference", ROOT / "data" / "artifacts" / "benchmark"
 UID, DATA = "CONT_ID", SimpleNamespace(unique_id="CONT_ID", entity_id="ENTITY_ID", household_id="HOUSEHOLD_ID")
-LINE = float(nayose.config()["lookup"]["likely_from"])  # the method's design threshold, in points
+LINE = float(method.config()["lookup"]["likely_from"])  # the method's design threshold, in points
 SPEC, SPLIT = load_spec(ROOT / "config" / "generator.toml")
 PERSONS, COMPANIES, TOWNS = load_reference(REFERENCE)
 
@@ -58,7 +58,7 @@ def population(spec) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 @contextlib.contextmanager
 def variant(**changed):  # config.toml with these values changed (input's columns), for the runs inside
-    text = (nayose.HERE / "config.toml").read_text(encoding="utf-8")
+    text = (method.HERE / "config.toml").read_text(encoding="utf-8")
     for key, value in changed.items():
         lines = text.splitlines()
         at = next(i for i, x in enumerate(lines) if x.split("=")[0].strip() == key)
@@ -295,7 +295,7 @@ def main() -> None:
     parser.add_argument("--memory-limit", default="", help="DuckDB's, e.g. 8GB (default: DuckDB's own, 80%% of RAM)")
     args = parser.parse_args()
     robust, curve = scenarios(), cost(args.entities, args.memory_limit)
-    limit, c = args.memory_limit or "nayose's default (a quarter of the machine's memory)", nayose.config()
+    limit, c = args.memory_limit or "nayose's default (a quarter of the machine's memory)", method.config()
     report = [
         "# Benchmark",
         "",

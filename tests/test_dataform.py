@@ -15,6 +15,7 @@ import pytest
 
 import nayose
 from design.generate import generate, load_reference, load_spec
+from nayose import method
 from nayose.engines import DuckDB
 from nayose.procedures import CONSOLE_DATASET
 
@@ -22,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CONSOLE = ROOT / "data" / "console"
 CHECKS = {
     re.search(r"^-- (check_\w+): ", sql, re.M)[1]: sql.replace(f"`{CONSOLE_DATASET}`.", "")  # as DuckDB names tables
-    for sql in nayose.statements((CONSOLE / "checks.sql").read_text(encoding="utf-8"))
+    for sql in method.statements((CONSOLE / "checks.sql").read_text(encoding="utf-8"))
 }
 
 
@@ -77,7 +78,7 @@ def test_dataform_sends_every_statement_of_data_console_once_as_it_is_and_in_ord
         for name in names:
             assert rest.count(sql[name].strip()) == 1, f"{name} isn't {file}.sql's, byte for byte"
             rest = rest.replace(sql[name].strip(), "")
-        assert not nayose.NOT_CODE.sub("", rest).strip("; \n"), f"{file}.sql: a statement no action sends"
+        assert not method.NOT_CODE.sub("", rest).strip("; \n"), f"{file}.sql: a statement no action sends"
     after = {name: {d["name"] for d in a.get("dependencyTargets", [])} for name, a in sent.items()}
     assert after == {
         "deploy": set(),
@@ -97,7 +98,7 @@ def finished(tmp_path_factory) -> DuckDB:
     spec = replace(load_spec(ROOT / "config" / "generator.toml")[0], entities=2000)
     records = generate(spec, *load_reference(ROOT / "data" / "reference")).df
     records.to_parquet(tmp / "in.parquet", index=False)
-    engine, low = DuckDB(), float(nayose.config()["score"]["keep_from"])
+    engine, low = DuckDB(), float(method.config()["score"]["keep_from"])
     nayose.build(engine, [tmp / "in.parquet"])
     nayose.match(engine, low)
     said = engine.frame("SELECT id_l, id_r FROM matched ORDER BY points DESC, id_l, id_r LIMIT 20")
@@ -176,5 +177,5 @@ def test_each_check_finds_what_it_is_named_for(finished, check, wrong):
 def test_every_check_is_broken_on_purpose_and_reads_the_lowest_points_config_toml_gives():
     assert set(BROKEN) == set(CHECKS)  # a check added comes with the fault it finds
     assert {float(n) for sql in CHECKS.values() for n in re.findall(r"points >= (\S+)", sql)} == {
-        nayose.config()["score"]["keep_from"]
+        method.config()["score"]["keep_from"]
     }

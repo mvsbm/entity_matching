@@ -1,37 +1,48 @@
 """report.txt: the run on a page, with no record's value in it, from report.sql's tables.
 
-    report(engine, steps, job)        run report.sql after a build or an update, and return report.txt
-    report_text(engine, steps, job)   report.txt from report.sql's tables (deploy/run.py, after a BigQuery procedure)
+    report_text(engine, steps, job)   report.txt, after a build or an update has run report.sql
     report_reviewed(engine)           REVIEWED, report.txt's last section, made again by a decide (nayose/__main__.py)
 On DuckDB a build's report.txt also shows what helps make better keys (report_keys), and every report people's
 decisions by points (report_reviewed): the records' values are read in memory, and only counts are written.
 """
 
 import collections
-import functools
 import itertools
 import json
 import math
 import platform
 import re
 import subprocess
-import typing
 from collections.abc import Callable
 from datetime import datetime
+from typing import cast
 
 import duckdb
 import pandas as pd
 from rapidfuzz.distance import OSA, Editop, Levenshtein
 
 import nayose
-from nayose import BLANK, COMPARISONS, FIELDS, HERE, Engine, plan
-from nayose.engines import DuckDB, quoted, sql_text
+from nayose import method, plan
+from nayose.engines import DuckDB, Engine, quoted, sql_text
+from nayose.method import COMPARISONS, HERE
 
-
-def report(engine: Engine, steps: dict[str, float], job: str) -> str:
-    """Run report.sql on `engine`, after a build or an update, and return report.txt (report_text)."""
-    nayose.stage(engine, "report", **nayose.values_of("report"))
-    return report_text(engine, steps, job)
+BLANK = "".join(ch for ch in map(chr, range(0x3001)) if ch.isspace())  # a blank value's characters: Python's whitespace
+FIELDS = (  # a record's fields, as report.txt lists them
+    "full_name",
+    "person_name",
+    "given_name",
+    "company_name",
+    "any_name",
+    "address",
+    "address_code",
+    "postal_code",
+    "prefecture",
+    "town_code",
+    "city",
+    "phone",
+    "customer_id",
+    "birth_date",
+)
 
 
 def report_text(engine: Engine, steps: dict[str, float], job: str) -> str:
@@ -44,7 +55,7 @@ def report_text(engine: Engine, steps: dict[str, float], job: str) -> str:
     on DuckDB, after a build, what helps make better keys (report_keys), and last people's decisions by points
     (report_reviewed). O(F + C) over the report's tables.
     """
-    c, values = nayose.config(), nayose.values_of("report")
+    c, values = method.config(), method.values_of("report")
     counts = engine.frame("SELECT * FROM report_counts").iloc[0]
     added = None if job == "build" else int(counts["added"])
     fill = {f: counts[f] / max(counts["records"], 1) for f in FIELDS}
@@ -129,7 +140,7 @@ def report_summary(engine: Engine, c: dict, counts: pd.Series, added: int | None
     if counts["set_aside"]:
         records_line += f"; {n('set_aside')} set aside (set_aside)"
     in_batch = " in this batch" if added is not None else ""
-    section = c["records"]
+    least = c["records"]["placeholder_min"]
     summary = [
         ("records", records_line),
         (
@@ -143,22 +154,16 @@ def report_summary(engine: Engine, c: dict, counts: pd.Series, added: int | None
             f"the largest holds {n('largest')} record{'s' * bool(counts['largest'] != 1)}",
         ),
     ]
-    summary += [
-        ("note", placeholder_note(f, k, without[f], section["placeholder_min"]))
-        for f, k in placeholders
-        if f in without
-    ]
+    for field, count in placeholders:
+        if field in without:
+            owner = "one entity" if field == "customer_id" else "evidence"
+            note = (
+                f"{field}: {count:,} value{'s' * bool(count != 1)} held by {least}+ records read as missing, "
+                f"a placeholder and not {owner}'s ({without[field]:,} records without one)"
+            )
+            summary.append(("note", note))
     summary += [("note", f"{f} only {x:.1%} filled: check its mapping") for f, x in fill.items() if x < 0.05]
     return ["SUMMARY", *(f"  {what:<12} {value}" for what, value in summary), ""]
-
-
-def placeholder_note(field: str, count: int, without: int, placeholder_min: int) -> str:
-    """Return the SUMMARY's note on a field's `count` placeholders, and the records `without` a value since."""
-    owner = "one entity" if field == "customer_id" else "evidence"
-    return (
-        f"{field}: {count:,} value{'s' * bool(count != 1)} held by {placeholder_min}+ records read as missing, "
-        f"a placeholder and not {owner}'s ({without:,} records without one)"
-    )
 
 
 def report_fields(engine: Engine, fill: dict) -> list[str]:
@@ -178,7 +183,7 @@ def report_fields(engine: Engine, fill: dict) -> list[str]:
                 longest="" if pd.isna(longest) else number(longest),
             )
         )
-    sample = int(nayose.config()["report"]["sample_records"])
+    sample = int(method.config()["report"]["sample_records"])
     return [
         f"FIELDS  (looks right, top value, no letters, length: on a sample of {sample:,} records)",
         *text_table(pd.DataFrame(rows)),
@@ -498,6 +503,7 @@ WIDE = ("postal_code", "phone", "address_code", "birth_date")  # MISSED's probe:
 READ = 20_000  # shortcut: DIFFERENCES reads this many matches, by hash; raise it if a kind's share is too rough
 AT_LEAST = 20  # shortcut: a shape or a confusion shown needs this many values, so none points to a record; never lower
 SHOWN = 12  # shortcut: the most sets, patterns and confusions a section lists; raise it if the rest matter
+# D a digit, K katakana, H hiragana, C kanji, A a Latin letter, _ a space; Ｄ, Ａ, ＿ full width; ｋ half width
 CHARACTER_KINDS = (
     ("0", "9", "D"),
     ("０", "９", "Ｄ"),
@@ -558,18 +564,6 @@ def report_filled(engine: DuckDB) -> list[str]:
     ]
 
 
-@functools.cache  # bounded: one entry a distinct character read
-def character_kind(ch: str) -> str:
-    """Return a character's kind: D a digit, K katakana, H hiragana, C kanji, A a Latin letter, _ a space (in full
-    width: Ｄ, Ａ, ＿; ｋ half-width katakana); any other character itself."""
-    return next((kind for low, high, kind in CHARACTER_KINDS if low <= ch <= high), ch)
-
-
-def shape(value: str) -> str:
-    """Return a value's shape: each run of one kind of character, with the run's length past one (03-1234 → D2-D4)."""
-    return runs("".join(map(character_kind, value)))
-
-
 def runs(kinds: str) -> str:
     """Return text of characters' kinds as its runs: each run's kind, with its length past one (DD-DDDD → D2-D4)."""
     counted = ((kind, len(list(run))) for kind, run in itertools.groupby(kinds))
@@ -577,8 +571,9 @@ def runs(kinds: str) -> str:
 
 
 def kinds_sql(x: str) -> str:
-    """Return DuckDB SQL giving the text `x` with each character its kind, as character_kind gives it. A Latin
-    letter's ranges go first: the other kinds are letters themselves, which a later range must not read again."""
+    """Return DuckDB SQL giving the text `x` with each character its kind (CHARACTER_KINDS), any other character
+    itself. A Latin letter's ranges go first: the other kinds are letters themselves, which a later range must not read
+    again."""
     ranges: dict[str, str] = {}  # each kind's ranges, one regex a kind
     for low, high, kind in sorted(CHARACTER_KINDS, key=lambda k: k[2] not in ("A", "Ａ")):
         ranges[kind] = ranges.get(kind, "") + f"{low}-{high}"
@@ -856,10 +851,10 @@ def report_missed(engine: DuckDB, sample: int, points: float) -> list[str]:
         "GROUP BY wide ORDER BY pairs DESC, wide"
     ).df()
     engine.run(
-        nayose.statement_making("report", "report_patterns")
+        method.statement_making("report", "report_patterns")
         .replace("report_patterns", "missed_patterns")
         .replace("batch_scored", "(SELECT * FROM missed_pairs WHERE NOT keyed)"),
-        {"floor": points, "keep_from": float(nayose.config()["score"]["keep_from"]), "patterns_shown": SHOWN},
+        {"floor": points, "keep_from": float(method.config()["score"]["keep_from"]), "patterns_shown": SHOWN},
     )
     return [
         f"MISSED  ({sample:,} records by hash, each paired with every record sharing its {', '.join(WIDE)}: "
@@ -884,17 +879,14 @@ def difference(a: str | None, b: str | None, x: str, y: str) -> tuple[str, tuple
         return "same once folded", None
     if sorted(x) == sorted(y):
         return ("same letters, reordered", "2 neighbours swapped")[OSA.distance(x, y) == 1], None
-    ops = Levenshtein.editops(x, y)
-    if len(ops) == 1:
-        op = typing.cast(Editop, ops[0])  # its type stub says a slice's type too
-        at = op.dest_pos if op.tag == "insert" else op.src_pos
-        where = "start" if at == 0 else "end" if at == max(len(x), len(y)) - 1 else "middle"
-        if op.tag == "replace":
-            return f"1 replaced, {where}", (x[op.src_pos], y[op.dest_pos])
-        return f"1 added or dropped, {where}", None
-    if x in y or y in x:
-        return "one inside the other", None
-    return ("2 edits" if len(ops) == 2 else "3 or more edits"), None
+    edits = Levenshtein.editops(x, y)
+    if len(edits) > 1:
+        inside = x in y or y in x
+        return "one inside the other" if inside else {2: "2 edits"}.get(len(edits), "3 or more edits"), None
+    edit = cast(Editop, edits[0])  # its type stub says a slice's type too
+    at = edit.src_pos  # the same in y: both begin alike up to the one edit
+    where = {max(len(x), len(y)) - 1: "end", 0: "start"}.get(at, "middle")
+    return (f"1 replaced, {where}", (x[at], y[at])) if edit.tag == "replace" else (f"1 added or dropped, {where}", None)
 
 
 def report_differences(engine: DuckDB) -> list[list[str]]:
@@ -948,7 +940,7 @@ def report_differences(engine: DuckDB) -> list[list[str]]:
 def report_reviewed(engine: DuckDB) -> list[str]:
     """Return REVIEWED, report.txt's last section: people's latest decisions on the scored pairs, by the pair's band of
     points, so each band's share of true matches is measured, not the model's."""
-    edges = nayose.values_of("report")["edges"]
+    edges = method.values_of("report")["edges"]
     rows = [
         dict(
             points=band_label(edges, band),
@@ -962,7 +954,7 @@ def report_reviewed(engine: DuckDB) -> list[str]:
             "FROM decisions AS d JOIN scored AS s USING (id_l, id_r) WHERE d.latest GROUP BY band ORDER BY band"
         ).fetchall()
     ]
-    keep_from = nayose.config()["score"]["keep_from"]  # the floor config.toml sets, never a number of the report's
+    keep_from = method.config()["score"]["keep_from"]  # the floor config.toml sets, never a number of the report's
     none = [
         f"  none yet: python -m nayose match --out RUN --threshold {keep_from:g} --sample N lists N pairs "
         "across the bands for people to decide; python -m nayose decide FILE --out RUN reads them back"

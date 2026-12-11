@@ -20,7 +20,8 @@ from sqlglot import exp
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's nayose
 
 import nayose
-from nayose.procedures import ARGUMENTS, JOBS, TEMP_TABLE, in_procedure, stage_statements
+from nayose import method
+from nayose.procedures import ARGUMENTS, JOBS, TEMP_TABLE, in_procedure
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "docs" / "dataflow.md"
@@ -32,20 +33,20 @@ def flows(job: str) -> tuple[dict[str, dict[str, str]], set[str], set[str]]:
     that does; the tables folded (temporary, or a view); and the views."""
     declared, plain = {}, []
     for stage, told in JOBS[job]:
-        declared |= nayose.values_of(stage, **told)
-        plain += [(stage, sql) for sql in stage_statements(stage, None) if not nayose.TEMP_FUNCTION.match(sql)]
-    folded = {t for _, sql in plain for t in TEMP_TABLE.findall(nayose.NOT_CODE.sub(" ", sql))}
+        declared |= method.values_of(stage, **told)
+        plain += [(stage, sql) for sql in method.stage_statements(stage) if not method.TEMP_FUNCTION.match(sql)]
+    folded = {t for _, sql in plain for t in TEMP_TABLE.findall(method.NOT_CODE.sub(" ", sql))}
     known = {f"v_{k}": v for k, v in declared.items() if isinstance(v, bool) and k not in ARGUMENTS.get(job, {})}
     made, views = {}, set()
     for stage, sql in plain:
-        head = nayose.WRITE.match(sql)
+        head = method.WRITE.match(sql)
         if not head or in_procedure(sql, "project.dataset", folded, known) is None:
             continue
         tree = sqlglot.parse_one(sql, read="bigquery")
         target = tree.this.this if isinstance(tree.this, exp.Schema) else tree.this
         ctes = {c.alias_or_name for c in tree.find_all(exp.CTE)}
         reads = {t.name for t in tree.find_all(exp.Table) if t is not target and t.name and t.name not in ctes}
-        if "VIEW" in nayose.verb_of(head):
+        if "VIEW" in method.verb_of(head):
             views.add(head["table"])
         made.setdefault(head["table"], {}).update(dict.fromkeys(reads - {head["table"]}, stage))
     return made, folded | views, views
@@ -206,7 +207,7 @@ def schema() -> dict[str, list[tuple[str, str]]]:
         generate(spec, *load_reference(ROOT / "data" / "reference")).df.to_parquet(Path(tmp) / "x.parquet", index=False)
         engine = DuckDB()
         nayose.build(engine, [Path(tmp) / "x.parquet"])
-        nayose.match(engine, float(nayose.config()["score"]["keep_from"]))
+        nayose.match(engine, float(method.config()["score"]["keep_from"]))
         kept = [
             t
             for (t,) in engine.con.execute(

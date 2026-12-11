@@ -13,11 +13,12 @@ import pyarrow.parquet as pq
 import pytest
 
 import nayose
+from nayose import method
 from nayose.engines import DuckDB
 from test_parity import digest
 
 ROOT = Path(__file__).resolve().parents[1]
-COLUMNS = nayose.config()["input"]["columns"]
+COLUMNS = method.config()["input"]["columns"]
 
 
 EXPECTED = json.loads((ROOT / "tests" / "fixtures" / "expected.json").read_text(encoding="utf-8"))
@@ -148,7 +149,7 @@ def test_what_the_reader_fixes_sets_aside_and_reads_as_missing_is_as_recorded(tm
 def test_the_mapping_parses_as_bigquery_and_translates():
     from nayose.engines import duckdb_sql
 
-    for sql in nayose.statements((nayose.HERE / "mapping.sql").read_text(encoding="utf-8")):
+    for sql in method.statements((method.HERE / "mapping.sql").read_text(encoding="utf-8")):
         duckdb_sql(sql)
 
 
@@ -174,12 +175,12 @@ def test_a_mapping_that_makes_more_than_temporary_tables_of_its_own_is_refused_b
     from nayose.procedures import procedures
 
     given = tmp_path / "mapping.sql"
-    given.write_text((nayose.HERE / "mapping.sql").read_text(encoding="utf-8") + "\n" + bad + "\n", encoding="utf-8")
-    with pytest.raises(nayose.InputError, match=r"^mapping\.sql: "):
+    given.write_text((method.HERE / "mapping.sql").read_text(encoding="utf-8") + "\n" + bad + "\n", encoding="utf-8")
+    with pytest.raises(method.InputError, match=r"^mapping\.sql: "):
         procedures("p.run", given)
     monkeypatch.setenv("NAYOSE_MAPPING", str(given))
     engine = DuckDB()
-    with pytest.raises(nayose.InputError, match=r"^mapping\.sql: "):
+    with pytest.raises(method.InputError, match=r"^mapping\.sql: "):
         nayose.records(engine, [tmp_path / "none.parquet"])  # refused before the file is read, so none is needed
     assert engine.con.execute("SELECT COUNT(*) FROM duckdb_tables()").fetchone()[0] == 0  # nor anything written
 
@@ -188,7 +189,7 @@ def test_a_mapping_in_the_documented_form_is_accepted(tmp_path):
     from nayose.procedures import procedures
 
     text = (
-        (nayose.HERE / "mapping.sql").read_text(encoding="utf-8").replace("TEMP TABLE mapped", "TEMPORARY TABLE mapped")
+        (method.HERE / "mapping.sql").read_text(encoding="utf-8").replace("TEMP TABLE mapped", "TEMPORARY TABLE mapped")
     )
     given = tmp_path / "mapping.sql"
     given.write_text(
@@ -197,7 +198,7 @@ def test_a_mapping_in_the_documented_form_is_accepted(tmp_path):
         "SELECT [1, 2][SAFE_OFFSET(0)] AS a, [1][OFFSET(0)] AS b, [1][ORDINAL(1)] AS c, PARSE_JSON('{}')['k'] AS d;\n",
         encoding="utf-8",
     )  # an item taken by its offset or ordinal, a JSON key by its name
-    assert len(nayose.mapping_statements(given)) == len(nayose.statements(text)) + 3
+    assert len(method.stage_statements("mapping", given)) == len(method.statements(text)) + 3
     build = next(
         s for s in procedures("p.run", given) if "PROCEDURE `p.run`.build(" in s
     )  # past the apostrophe, @nulls declared
@@ -260,7 +261,7 @@ VALUES = [
 
 
 def test_each_value_is_read_as_recorded():
-    nulls = nayose.config()["input"]["nulls"]
+    nulls = method.config()["input"]["nulls"]
     engine = DuckDB()
     nayose.stage(engine, "functions")
     for numeric in (False, True):  # a column of text, a column of numbers
@@ -268,7 +269,7 @@ def test_each_value_is_read_as_recorded():
             r[0]
             for r in engine.rows(
                 "SELECT read_value(v, @numeric, @nulls) FROM UNNEST(@values) AS v WITH OFFSET AS i ORDER BY i",
-                {"numeric": numeric, "nulls": nayose.null_regex(nulls), "values": VALUES},
+                {"numeric": numeric, "nulls": method.null_regex(nulls), "values": VALUES},
             )
         ]
         want = EXPECTED["read_value"]["numbers" if numeric else "text"]
@@ -298,7 +299,7 @@ def test_the_reader_names_each_column_its_own_and_refuses_text_that_isn_t_utf8(t
 
 def test_records_without_an_id_are_set_aside_and_the_rest_of_the_batch_kept(tmp_path):
     rows = pd.DataFrame({c: [""] * 5 for c in COLUMNS})
-    rows[nayose.config()["input"]["id"]] = ["", "  ", "a1", "a2", "a3"]  # two without an ID: both read as missing
+    rows[method.config()["input"]["id"]] = ["", "  ", "a1", "a2", "a3"]  # two without an ID: both read as missing
     rows["FULL_NAME_KANA"] = ["ヤマダタロウ", "サトウハナコ", "スズキイチロウ", "タナカジロウ", "イトウサブロウ"]
     rows.to_parquet(tmp_path / "in.parquet", index=False)
     engine = DuckDB()
@@ -327,9 +328,9 @@ def test_rows_of_an_id_are_compared_as_mapped_and_input_is_read_again_only_for_a
 
 
 def test_records_sql_reads_a_row_s_id_from_the_column_config_toml_names(monkeypatch):
-    values = nayose.config() | {"input": nayose.config()["input"] | {"id": "KEY"}}
-    monkeypatch.setattr(nayose, "config", lambda: values)
-    text = nayose.stage_text(nayose.SQL / "records.sql")
+    values = method.config() | {"input": method.config()["input"] | {"id": "KEY"}}
+    monkeypatch.setattr(method, "config", lambda: values)
+    text = "\n".join(method.stage_statements("records"))
     assert "read_value(given_row.`KEY`, TRUE, @nulls)" in text and "given_row.CONT_ID" not in text
 
 
@@ -433,7 +434,7 @@ def test_a_company_placeholder_leaves_a_person_s_name_and_an_empty_value_or_one_
         "00905": "19900112",
         "00906": "19901102",
     }
-    for sql in nayose.statements((nayose.SQL / "match.sql").read_text(encoding="utf-8"))[:2]:  # household, its test
+    for sql in method.statements((method.SQL / "match.sql").read_text(encoding="utf-8"))[:2]:  # household, its test
         engine.run(sql)
     pair = "FROM records AS x, records AS y WHERE x.id = '00901' AND y.id = '00902'"
     assert engine.rows(

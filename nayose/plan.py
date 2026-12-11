@@ -7,6 +7,18 @@ em.py, as BigQuery takes a function's body of 32,768 bytes at most and the deplo
 
 import itertools
 import json
+import typing
+
+
+class Case(typing.NamedTuple):
+    """A pattern of levels that reaches the floor (one variant of it), and the keys that list its pairs."""
+
+    pattern: int  # its number
+    points: float
+    levels: tuple[str, ...]
+    surely: tuple[str, ...]  # the generators used that surely cover it, the cheapest first
+    maybe: tuple[str, ...]  # those that only likely do
+    trials: tuple[str, ...]  # the trials that surely do
 
 
 def plan(given: str) -> str:
@@ -45,34 +57,34 @@ def plan(given: str) -> str:
     trials = sorted(x["name"] for x in given_plan["generators"] if not x.get("used", True))
     alternatives = {x["name"]: [frozenset(s.split("+")) for s in x["shares"]] for x in given_plan["generators"]}
     cheapest_first = sorted(cost, key=lambda n: (cost[n], n))
-    cases = []  # (pattern, points, levels, generators used that surely cover it, those that only likely do, the trials
-    #             that surely do)
+    nothing: list[tuple[frozenset, frozenset]] = [(frozenset(), frozenset())]
+    cases = []
     for pattern, combo in enumerate(itertools.product(*levels)):
         at = list(zip(order, combo, strict=True))  # each comparison with its level in this pattern
         points = given_plan["prior_bits"] + sum(bits[c, g] for c, g in at if g >= 0)
         if points < given_plan["floor"]:
             continue
-        nothing: list[tuple[frozenset, frozenset]] = [(frozenset(), frozenset())]
+        shown = tuple(f"{c} {labels[c, g]}" for c, g in at if g >= 0)
         for variant in itertools.product(*(atoms.get((c, g), nothing) for c, g in at)):
             sure = frozenset().union(*(s for s, _ in variant))
             likely = sure.union(*(lk for _, lk in variant))
-            surely = [n for n in cheapest_first if any(alt <= sure for alt in alternatives[n])]
-            maybe = [n for n in cheapest_first if n not in surely and any(alt <= likely for alt in alternatives[n])]
-            shown = [f"{c} {labels[c, g]}" for c, g in at if g >= 0]
-            trial = [n for n in trials if any(alt <= sure for alt in alternatives[n])]
-            cases.append((pattern, round(points, 2), shown, surely, maybe, trial))
-    chosen = {(i, (s or m)[0]) for i, _, _, s, m, _ in cases if s or m}  # a pattern's variants may keep one key twice
+            surely = tuple(n for n in cheapest_first if any(alt <= sure for alt in alternatives[n]))
+            able = tuple(n for n in cheapest_first if any(alt <= likely for alt in alternatives[n]))
+            maybe = tuple(n for n in able if n not in surely)
+            tried = tuple(n for n in trials if any(alt <= sure for alt in alternatives[n]))
+            cases.append(Case(pattern, round(points, 2), shown, surely, maybe, tried))
+    listed = [(c.pattern, c.surely or c.maybe) for c in cases]
+    chosen = {(pattern, keys[0]) for pattern, keys in listed if keys}  # a pattern's variants may keep one key twice
     kept = {n for _, n in chosen}
-    no_key = sorted({(p, tuple(lv)) for _, p, lv, s, m, _ in cases if not s and not m}, key=lambda x: (-x[0], x[1]))
-    likely_only = sorted(
-        {(p, tuple(lv), tuple(m)) for _, p, lv, s, m, _ in cases if not s and m}, key=lambda x: (-x[0], x[1:])
-    )
-    gains = {n: len({i for i, _, _, s, _, t in cases if not s and n in t}) for n in trials}
+    unsure = [c for c in cases if not c.surely]
+    no_key = sorted({(c.points, c.levels) for c in unsure if not c.maybe}, key=lambda x: (-x[0], x[1]))
+    likely_only = sorted({(c.points, c.levels, c.maybe) for c in unsure if c.maybe}, key=lambda x: (-x[0], x[1:]))
+    gains = {n: len({c.pattern for c in unsure if n in c.trials}) for n in trials}
     return json.dumps(
         dict(
             kept=[x for x in given_plan["generators"] if x["name"] in kept],
             left_out=[n for n in sorted(cost, key=lambda n: (-cost[n], n)) if n not in kept],
-            patterns=len({i for i, *_ in cases}),
+            patterns=len({c.pattern for c in cases}),
             cheapest={n: sum(1 for _, x in chosen if x == n) for n in cheapest_first if n in kept},
             holes=[dict(points=p, levels=lv) for p, lv in no_key[:10]],
             likely=[dict(points=p, levels=lv, keys=m) for p, lv, m in likely_only[:10]],

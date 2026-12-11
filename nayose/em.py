@@ -48,13 +48,13 @@ def fit(counts: str, settings: str, given_fit: str | None = None) -> str:
     tables, config = json.loads(counts), json.loads(settings)
     # by comparison, then the strongest level first
     levels = sorted(tables["levels"], key=lambda lv: (lv["position"], -lv["gamma"]))
-    measures = measured(tables, config)
-    file = measures["file"]
+    sample = scope_counts(tables, "sample", float(config["fit_u_max_pairs"]))
+    file = scope_counts(tables, "file", float(config["u_max_pairs"]))
     exact = exact_u(levels, file)
     model = (
         given(json.loads(given_fit)["model"], levels)
         if given_fit is not None
-        else learn(levels, measures["sample"], tables["prior"][0], tables["patterns"] or [], config, exact)
+        else learn(levels, sample, tables["prior"][0], tables["patterns"] or [], config, exact)
     )
     sampled = sampled_u(levels, file, [x for x in comparisons(levels) if ELSE not in exact.get(x, {})])
     return fitted(model, assemble(model, file, sampled), file["n"])
@@ -102,16 +102,9 @@ def bits(m: float, u: float) -> float:
 # ---------- u: the counts made into shares ----------
 
 
-def measured(tables: dict, config: dict) -> dict[str, dict]:
-    """Return fit.sql's u counts by scope (sample, file), with each scope's max_pairs: what its sample drew from."""
-    return {
-        "sample": scope_counts(tables, "sample", float(config["fit_u_max_pairs"])),
-        "file": scope_counts(tables, "file", float(config["u_max_pairs"])),
-    }
-
-
 def scope_counts(tables: dict, scope: str, max_pairs: float) -> dict:
-    """Return one scope's u counts (measured), each table's rows by comparison and level."""
+    """Return fit.sql's u counts of one scope (sample, file), each table's rows by comparison and level, with the most
+    pairs its sample was drawn to hold."""
 
     def rows_of(table: str) -> list[dict]:
         return [r for r in tables.get(table) or [] if r["scope"] == scope]
@@ -149,14 +142,15 @@ def counted_u(name: str, counted_levels: list[dict], counts: dict) -> dict[str, 
     A level counted with no pair has no u. When some level has a u and every one does, the else level's u is the rest.
     """
     outside = float(counts["outside"][name])
+    if not outside:
+        return {}
     u_of: dict[str, float] = {}
     for lv in counted_levels:
         pairs = counts["counted"].get((name, lv["label"]), counts["one_edit"].get((name, lv["label"])))
         if pairs is None:
             break  # a level not counted: neither is any after it
-        u = float(pairs) / outside if outside else 0.0
-        if u > 0:
-            u_of[lv["label"]] = u
+        if pairs > 0:
+            u_of[lv["label"]] = float(pairs) / outside
     if not u_of or any(lv["label"] not in u_of for lv in counted_levels):
         return u_of  # no rest unless some level has a u, and every one does: the else level is sampled
     counted = 0.0
@@ -369,11 +363,6 @@ def first_m(model: dict, name: str, gamma: int, trained: dict) -> float:
     return START_M if gamma == n - 1 else (1 - START_M) / (n - 1)
 
 
-def probability(p: float) -> float:
-    """Return the chance of a match for `p` points, written so that 2^p never overflows."""
-    return 1.0 / (1.0 + 2.0**-p) if p >= 0 else 2.0**p / (1.0 + 2.0**p)
-
-
 def odds(p: float) -> float:
     """Return the odds of a chance `p`."""
     return p / (1 - p) if p != 1 else math.inf
@@ -433,7 +422,7 @@ def expect(rows: list[tuple], order: list[str], bits_at_level: dict, prior_bits:
         total = prior_bits
         for name, gamma in zip(order, gammas, strict=True):
             total = total + bits_at_level[name, gamma]
-        p = probability(total)
+        p = 1.0 / (1.0 + 2.0**-total) if total >= 0 else 2.0**total / (1.0 + 2.0**total)  # 2^total never overflows
         matches += p * count
         pairs += count
         for name, gamma in zip(order, gammas, strict=True):
