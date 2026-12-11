@@ -12,7 +12,9 @@ data/medallion/bronze/
 data/labels/
 data/artifacts/
 
-# People's runs (python -m nayose build … --out workspaces/…): their records and results, never committed
+# People's records and runs (python -m nayose build records/ --out runs/prod), never committed
+/records/
+/runs/
 workspaces/
 
 
