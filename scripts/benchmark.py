@@ -323,7 +323,7 @@ def main() -> None:
         default=[10_000, 20_000, 40_000, 60_000],
         help="population sizes of the cost curve",
     )
-    parser.add_argument("--memory-limit", default="", help="DuckDB's, e.g. 8GB (default: DuckDB's own, 80%% of RAM)")
+    parser.add_argument("--memory-limit", default="", help="DuckDB's, e.g. 8GB (default: a quarter of the memory)")
     args = parser.parse_args()
     (robust, thresholds), curve = scenarios(), cost(args.entities, args.memory_limit)
     config = method.config()

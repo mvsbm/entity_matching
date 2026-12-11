@@ -1,9 +1,10 @@
 -- Stage 2 (fit) learns the model that weighs a pair, Fellegi–Sunter as Splink 5.0 fits it. It learns from counts made
--- on a sample of a fixed size, so its cost doesn't grow with the file. λ comes from the pairs the near-certain rules
--- find, m from EM's pairs, and u from pairs counted exactly or sampled. u is counted again on the file to be scored,
--- because the scores use the file's u. The sample and the file are the two scopes. fit_model (nayose/fit_model.py,
--- a Python function on both engines) learns the model from the counts. Every count is an exact integer. The comparisons
--- are functions.sql's. O(n + P_prior + P_em·K) on the sample of n records, and O(N + max_pairs·K) for u on each scope.
+-- on a sample of a fixed size, so its cost doesn't grow with the file. λ comes from the file's pairs equal on a name
+-- and a birth date, or a name and a phone, beyond chance; m from EM's pairs; and u from pairs counted exactly or
+-- sampled. u is counted again on the file to be scored, because the scores use the file's u. The sample and the file
+-- are the two scopes. fit_model (nayose/fit_model.py, a Python function on both engines) learns the model from the
+-- counts. Every count is an exact integer. The comparisons are functions.sql's. O(n + P_em·K) on the sample of n
+-- records, P_em the pairs EM learns from, and O(N + max_pairs·K) for λ and u on the file of N.
 --
 -- A build runs this stage; an update doesn't, and scores with the model the build left. A build given a model
 -- (@refit false: scripts/benchmark.py's, fitted on another file) draws no sample and runs no EM, and measures that
@@ -35,7 +36,7 @@ CREATE TABLE IF NOT EXISTS fit (probability FLOAT64, fit_records INT64, records 
                                 fitted STRING);
 
 
--- 1. compared holds the columns that the comparisons, the near-certain rules and EM's keys read. Only these columns
+-- 1. compared holds the columns that the comparisons, λ and EM's keys read. Only these columns
 --    are read, so only these are billed. The sample takes groups whole, in the order of their hash, until it holds
 --    @fit_records records, and cuts the last group by its records' hash. A record's group is its postal area, else
 --    (no postal code) its folded name, else its company's. So a household's records stay together, and a person's

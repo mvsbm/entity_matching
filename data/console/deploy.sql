@@ -1019,7 +1019,7 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.unlisted(v STRING) 
 -- read_value returns a value as read, with section 1's fixes in order: unlisted; then it removes control characters,
 -- zero-width characters and BOMs, and makes each run of tabs and line breaks one space; then it writes CHR(1) for a
 -- null token; then the two number steps. Last, NULLIF makes CHR(1) missing. No other value holds CHR(1) by then, as
--- the controls are gone. null_regex is the regex that nayose.null_regex makes of [input] nulls, and it also matches a
+-- the controls are gone. null_regex is the regex that method.null_regex makes of [input] nulls, and it also matches a
 -- value of spaces alone. The parameter isn't named nulls, a word BigQuery reserves.
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.read_value(v STRING, numeric BOOL, null_regex STRING) RETURNS STRING AS (
   NULLIF(`YOUR_PROJECT.cif_dm_masked_data`.whole_number(`YOUR_PROJECT.cif_dm_masked_data`.cut_short_marked(REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(`YOUR_PROJECT.cif_dm_masked_data`.unlisted(v),
@@ -1870,11 +1870,12 @@ SELECT
 FROM lettered;
 IF v_new_run THEN
 -- Stage 2 (fit) learns the model that weighs a pair, Fellegi–Sunter as Splink 5.0 fits it. It learns from counts made
--- on a sample of a fixed size, so its cost doesn't grow with the file. λ comes from the pairs the near-certain rules
--- find, m from EM's pairs, and u from pairs counted exactly or sampled. u is counted again on the file to be scored,
--- because the scores use the file's u. The sample and the file are the two scopes. `YOUR_PROJECT.cif_dm_masked_data`.fit_model(nayose/fit_model.py,
--- a Python function on both engines) learns the model from the counts. Every count is an exact integer. The comparisons
--- are functions.sql's. O(n + P_prior + P_em·K) on the sample of n records, and O(N + max_pairs·K) for u on each scope.
+-- on a sample of a fixed size, so its cost doesn't grow with the file. λ comes from the file's pairs equal on a name
+-- and a birth date, or a name and a phone, beyond chance; m from EM's pairs; and u from pairs counted exactly or
+-- sampled. u is counted again on the file to be scored, because the scores use the file's u. The sample and the file
+-- are the two scopes. `YOUR_PROJECT.cif_dm_masked_data`.fit_model(nayose/fit_model.py, a Python function on both engines) learns the model from the
+-- counts. Every count is an exact integer. The comparisons are functions.sql's. O(n + P_em·K) on the sample of n
+-- records, P_em the pairs EM learns from, and O(N + max_pairs·K) for λ and u on the file of N.
 --
 -- A build runs this stage; an update doesn't, and scores with the model the build left. A build given a model
 -- (v_refit false: scripts/benchmark.py's, fitted on another file) draws no sample and runs no EM, and measures that
@@ -1906,7 +1907,7 @@ CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.cif_dm_masked_data`.fit (probability FL
                                 fitted STRING);
 
 
--- 1. compared holds the columns that the comparisons, the near-certain rules and EM's keys read. Only these columns
+-- 1. compared holds the columns that the comparisons, λ and EM's keys read. Only these columns
 --    are read, so only these are billed. The sample takes groups whole, in the order of their hash, until it holds
 --    v_fit_records records, and cuts the last group by its records' hash. A record's group is its postal area, else
 --    (no postal code) its folded name, else its company's. So a household's records stay together, and a person's
@@ -2828,7 +2829,7 @@ SELECT id, entity, IF(COUNT(*) OVER (PARTITION BY entity) > 1, 'review', NULL) A
 -- batch's pairs.
 --
 -- Reads: records, this_batch, set_aside, gold, decisions, cands, batch_pairs and batch_scored (score.sql), key_blocks,
--- gated and generators. nayose.report_text reads placeholders, model, fit and key_plan (score.sql) itself.
+-- gated and generators. reporting.report_text reads placeholders, model, fit and key_plan (score.sql) itself.
 -- Values:
 --   v_looks      as JSON, the regular expression that each field's values look like (config.toml [report.looks],
 --               and for company_name the legal forms)
@@ -2838,7 +2839,7 @@ SELECT id, entity, IF(COUNT(*) OVER (PARTITION BY entity) > 1, 'review', NULL) A
 --   v_oversized  how many records make a block oversized
 --   v_sample_records, v_patterns_shown   the records FIELDS samples, and the patterns each band shows (config.toml
 --               [report])
--- Writes (read by nayose.report_text, here or after a BigQuery procedure): report_counts, report_fields,
+-- Writes (read by reporting.report_text, here or after a BigQuery procedure): report_counts, report_fields,
 -- report_scores, report_patterns, report_generators, report_entities.
 
 
