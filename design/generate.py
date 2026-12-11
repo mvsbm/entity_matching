@@ -8,7 +8,6 @@ records (record_rows), each with its own noise (Draws), then blanks cells until 
 """
 
 import itertools
-import json
 import tomllib
 import unicodedata
 from collections.abc import Iterator, Mapping, Sequence
@@ -18,6 +17,7 @@ from typing import Any, Literal, NamedTuple
 
 import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 from rapidfuzz.distance import JaroWinkler
 
 Kind = Literal["person", "company"]
@@ -149,8 +149,7 @@ def load_spec(path: Path) -> tuple[Spec, Split]:
 def load_reference(folder: Path) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Return the real people's names, companies and towns the entities are drawn from."""
     persons, companies, towns = (
-        pd.DataFrame(json.loads((folder / name).read_text(encoding="utf-8")))
-        for name in ("individual.json", "companies.json", "addresses.json")
+        pq.read_table(folder / f"{name}.parquet").to_pandas() for name in ("individual", "companies", "addresses")
     )
     chome = [None if pd.isna(c) else int(c) for c in towns["chome"]]  # None: a town without 丁目
     towns["chome"] = pd.Series(chome, dtype=object)
