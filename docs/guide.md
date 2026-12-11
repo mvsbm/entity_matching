@@ -77,7 +77,9 @@ their fields. Records with the same key form a **block**, and the pairs inside b
 - **Six of them forgive a typo.** They make a key from the value with each character left out in turn. マエハラアサ without ラ
   is マエハアサ, so records A and B share a key though their names differ.
 - **The key plan uses only the keys that are needed.** It lists every combination of levels that could reach the floor
-  (−7 points), and keeps the cheapest generators that surely find them all. On the train split it uses 25 of the 30.
+  (−7 points), and keeps the cheapest generator that lists each. On the train split it uses 25 of the 30. A few
+  combinations have no key, such as two records that share an address and nothing else: report.txt names them, under
+  COVERAGE.
 - **Big blocks are checked first.** A block of 64 records or more is listed only if a sample of its pairs holds one
   worth keeping, and a block of more than 2,000 never is.
 

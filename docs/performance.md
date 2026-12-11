@@ -97,8 +97,8 @@ stand for slot time, which can't be measured here. A pull request that changes S
 ## What keeps the cost down
 
 - **The model is learned on a sample of fixed size,** so the fit hardly grows with the file.
-- **Only the keys that are needed.** The key plan keeps the cheapest generators that surely list every pattern of levels
-  reaching the floor, and the index holds only their keys.
+- **Only the keys that are needed.** For each pattern of levels reaching the floor, the key plan keeps the cheapest
+  generator that lists it, and the index holds only those generators' keys.
 - **Big blocks are checked first.** One of 64 records or more is listed only if a sample of its pairs holds a good one,
   and one of more than 2,000 never is. Placeholders are read as missing, so a dummy phone makes no block.
 - **Cheap tests before a letter-by-letter comparison:** equality, the lengths, the first letters and which letters both
