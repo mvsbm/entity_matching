@@ -28,7 +28,7 @@ import tempfile
 import types
 import typing
 from contextlib import redirect_stderr, redirect_stdout
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's nayose and design
@@ -139,6 +139,24 @@ class Counted:
         return getattr(self.job, name)
 
 
+@dataclass(kw_only=True)
+class Both:
+    """The same run on both engines: on DuckDB here, and in the sandbox's dataset."""
+
+    duck: DuckDB
+    bq: BigQuery
+    client: Sandbox
+    run: types.ModuleType  # deploy/run.py
+    folder: Path  # the jobs' files
+    every_row: bool  # compare every row, or each table's count alone
+    plans: list[dict] = field(default_factory=list)  # each job's statements, as BigQuery measured them
+
+    def same(self, what: str, sql: str) -> None:
+        """Hold a query's rows on BigQuery to DuckDB's: every row, or their count."""
+        asked = sql if self.every_row else f"SELECT COUNT(*) FROM ({sql})"
+        same(what + ("" if self.every_row else ", rows counted"), self.duck.rows(asked), self.bq.rows(asked))
+
+
 def script(name: str) -> types.ModuleType:
     """Return deploy/<name>.py as a module."""
     spec = importlib.util.spec_from_file_location(name, ROOT / "deploy" / f"{name}.py")
@@ -213,21 +231,20 @@ def say(check: str, ok: bool, detail: str = "") -> bool:
     return ok
 
 
-def tables(duck: DuckDB, bq: BigQuery, step: str, rows: bool) -> None:
-    """Compare each of test_parity's tables on both engines after a step: every row, or (rows false) their count.
+def same_tables(both: Both, step: str) -> None:
+    """Compare each of test_parity's tables on both engines after a step.
 
     A table that is temporary on BigQuery (gated) ends with its job's session, so it is named and left out.
     """
     sys.path.insert(0, str(ROOT / "tests"))
     from test_parity import TABLES
 
-    kept = {t.table_id for t in bq.client.list_tables(bq.dataset)}
+    kept = {t.table_id for t in both.bq.client.list_tables(both.bq.dataset)}
     for name, sql in TABLES.items():
-        if name not in kept:
+        if name in kept:
+            both.same(f"{step}: {name}", sql)
+        else:
             print(f"SKIP  {step}: {name}: temporary on BigQuery, gone with its job", flush=True)
-            continue
-        asked = sql if rows else f"SELECT COUNT(*) FROM ({sql})"
-        same(f"{step}: {name}" + ("" if rows else ", rows counted"), duck.rows(asked), bq.rows(asked))
 
 
 def same_functions(duck: DuckDB, bq: BigQuery) -> None:
@@ -290,18 +307,19 @@ def schema_kept(bq: BigQuery) -> None:
     say("records' columns as records.sql declares them", got == want, f"{len(got)} columns")
 
 
-def job(run: types.ModuleType, client: Sandbox, dataset: str, plans: list, *argv: str) -> tuple[int, str]:
+def job(both: Both, *argv: str) -> tuple[int, str]:
     """Run one job through deploy/run.py; print its last line and its costliest statements, adding them all to
-    `plans`; return its exit code and what it printed."""
+    the plans; return its exit code and what it printed."""
+    client = both.client
     out, err, calls = io.StringIO(), io.StringIO(), len(client.calls)
     with redirect_stdout(out), redirect_stderr(err):
-        code = run.main([dataset, *argv], client=client)
+        code = both.run.main([both.bq.dataset, *argv], client=client)
     said = err.getvalue().strip().splitlines()[-1] if err.getvalue().strip() else ""
     print(f"      {argv[0]}: exit {code} {said if code else ''}", flush=True)
     for call in client.calls[calls:]:
         statements, ended = plan_of(client.client, call), client.client.get_job(call.job_id)  # its times, read again
         seconds = (ended.ended - ended.started).total_seconds()
-        plans.append({"job": argv[0], "seconds": seconds, "statements": statements})
+        both.plans.append({"job": argv[0], "seconds": seconds, "statements": statements})
         slot = sum(x["slot_ms"] for x in statements) / 1000
         print(
             f"      {len(statements)} statements in {seconds:,.0f} s: {slot:,.1f} slot-seconds, "
@@ -351,6 +369,114 @@ def plan_of(client: typing.Any, call: typing.Any) -> list[dict]:
     return out
 
 
+def refuses_dml(client: typing.Any, dataset: str) -> bool:
+    """Return whether the project is a sandbox: one that takes an INSERT bills, and the check stops."""
+    check = "the project refuses DML: no billing"
+    client.query(f"CREATE TABLE `{dataset}`.billing AS SELECT 1 AS x").result()
+    try:
+        client.query(f"INSERT INTO `{dataset}`.billing (x) VALUES (2)").result()
+    except Exception as e:
+        return say(check, "Billing has not been enabled" in str(e), str(e)[:120])
+    return say(check, False, "it took an INSERT, so it bills: stopped")
+
+
+def check_build_and_update(both: Both, first: Path, batch: Path) -> None:
+    """Build the first file and update with the batch, on both engines: the same tables, and the same functions."""
+    nayose.build(both.duck, [first])
+    code, report = job(both, "build", str(first))
+    say("build, and its report.txt", code == 0 and "ENTITIES" in report)
+    same_tables(both, "build")
+    nayose.update(both.duck, [batch])
+    code, report = job(both, "update", str(batch))
+    say("update, and its report.txt", code == 0 and "ENTITIES" in report)
+    same_tables(both, "update")
+    schema_kept(both.bq)
+    same_functions(both.duck, both.bq)
+
+
+def check_matches_and_decisions(both: Both) -> None:
+    """Match, store people's decisions and match again, on both engines: the same pairs, decisions and entities."""
+    matched = "SELECT * FROM matched ORDER BY id_l, id_r"
+    nayose.match(both.duck, 6.0)
+    say("match", job(both, "match", "6")[0] == 0)
+    both.same("match: matched", matched)
+    decided = both.folder / "decided.parquet"
+    both.duck.frame(
+        "SELECT id_l, id_r, CASE WHEN rule IS NOT NULL OR points >= 12 THEN 'match' "
+        "ELSE 'no_match' END AS decision FROM matched"
+    ).to_parquet(decided, index=False)
+    nayose.decide(both.duck, [decided])
+    say("decide", job(both, "decide", str(decided))[0] == 0)
+    same_tables(both, "decide")
+    nayose.match(both.duck, 2.0)  # lower: every pair at 6 is decided now, and a match lists no decided pair
+    say("match again", job(both, "match", "2")[0] == 0)
+    both.same("match again: matched", matched)
+
+
+def check_lookups(both: Both, name: str) -> None:
+    """Look up two stored records and two typed ones (`name` is a stored one's) on both engines: the same answers."""
+    stored = both.duck.value("SELECT id FROM records ORDER BY id LIMIT 1")
+    for record in (stored, "9000000000"):  # the second in the crowd the gate lists
+        same_answer(both, ["--record", record], record=record)
+    for values in (
+        {"FULL_NAME_KANA": name, "PHONE_NUM_4": "1234"},
+        {"FULL_NAME_KANA": "ヤマダ ハナコ", "POST_CD": "1500001"},  # the kin
+    ):
+        same_answer(both, [f"{column}={value}" for column, value in values.items()], values=values)
+
+
+def same_answer(both: Both, words: list[str], **asked: typing.Any) -> None:
+    """Look one record up on both engines: `asked` as nayose.lookup takes it, `words` as deploy/run.py does."""
+    ours = nayose.lookup.lookup(both.duck, **asked)
+    code, _ = job(both, "lookup", *words)
+    theirs = json.loads(both.bq.value("SELECT answer FROM looked_up ORDER BY asked_at DESC LIMIT 1"))
+    say(f"lookup {' '.join(words)[:40]}: exit 0", code == 0)
+    same(f"lookup {' '.join(words)[:40]}: the answer", [json.loads(json.dumps(ours))], [theirs])
+
+
+def check_undo(both: Both) -> None:
+    """Give a decide a wrong file: it must be refused, and leave the run as it was."""
+    queries = {
+        "decisions": "SELECT * FROM decisions ORDER BY id_l, id_r, round",
+        "gold": "SELECT * FROM gold ORDER BY id",
+    }
+    before = {table: both.bq.rows(sql) for table, sql in queries.items()}
+    wrong = both.folder / "wrong.parquet"
+    both.duck.frame("SELECT id_l, id_r, 'maybe' AS decision FROM decisions").to_parquet(wrong, index=False)
+    say("a decide given a wrong file is refused (exit 2) and undone", job(both, "decide", str(wrong))[0] == 2)
+    for table, sql in queries.items():
+        same(f"undone: {table} as before", before[table], both.bq.rows(sql))
+    left = both.bq.rows(
+        f"SELECT table_name FROM `{both.bq.dataset}`.INFORMATION_SCHEMA.TABLES "
+        "WHERE STARTS_WITH(table_name, 'before__') OR table_name IN ('job_running', 'input', 'given')"
+    )
+    say("no mark, clone or loaded file left", not left, ", ".join(table for (table,) in left))
+
+
+def check(client: Sandbox, dataset: str, entities: int, plans: Path | None) -> None:
+    """Deploy nayose in the dataset, then run and compare every job."""
+    say("deploy", script("deploy").main([dataset], client=client) == 0)
+    with tempfile.TemporaryDirectory(prefix="nayose_check_") as work:
+        given, name = files(Path(work), entities)
+        both = Both(
+            duck=DuckDB(),
+            bq=BigQuery(dataset, client=client.client),
+            client=client,
+            run=script("run"),
+            folder=Path(work),
+            every_row=entities <= ROWS_UP_TO,
+        )
+        check_build_and_update(both, given["first"], given["batch"])
+        check_matches_and_decisions(both)
+        check_lookups(both, name)
+        check_undo(both)
+        both.duck.close()
+    size = sum(client.get_table(t.reference).num_bytes or 0 for t in client.list_tables(dataset))
+    print(f"the run's tables hold {size / 1e6:,.1f} MB, its temporary tables aside")
+    if plans:
+        plans.write_text(json.dumps(both.plans, indent=1, default=str), encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the check in the project the arguments name; return 0 if every check passed, else 1."""
     p = argparse.ArgumentParser(prog="deploy/bigquery_check.py", description="every job on a BigQuery sandbox")
@@ -363,109 +489,18 @@ def main(argv: list[str] | None = None) -> int:
     import pydata_google_auth
     from google.cloud import bigquery
 
-    real = bigquery.Client(
-        project=a.project, location=a.location, credentials=pydata_google_auth.get_user_credentials(SCOPE)
-    )
-    dataset, client = f"{a.project}.nayose_check", None
-    real.delete_dataset(dataset, delete_contents=True, not_found_ok=True)
-    real.create_dataset(bigquery.Dataset(dataset))
+    credentials = pydata_google_auth.get_user_credentials(SCOPE)
+    client = Sandbox(bigquery.Client(project=a.project, location=a.location, credentials=credentials))
+    dataset = f"{a.project}.nayose_check"
+    client.delete_dataset(dataset, delete_contents=True, not_found_ok=True)
+    client.create_dataset(bigquery.Dataset(dataset))
     try:
-        real.query(f"CREATE TABLE `{dataset}`.billing AS SELECT 1 AS x").result()
-        try:
-            real.query(f"INSERT INTO `{dataset}`.billing (x) VALUES (2)").result()
-            say("the project refuses DML: no billing", False, "it took an INSERT, so it bills: stopped")
-            return 1
-        except Exception as e:
-            if not say("the project refuses DML: no billing", "Billing has not been enabled" in str(e), str(e)[:120]):
-                return 1
-        client = Sandbox(real)
-        run, folder = script("run"), Path(tempfile.mkdtemp(prefix="nayose_check_"))
-        given, name = files(folder, a.entities)
-        plans: list[dict] = []
-        say("deploy", script("deploy").main([dataset], client=client) == 0)
-        duck, bq = DuckDB(), BigQuery(dataset, client=real)
-
-        nayose.build(duck, [given["first"]])
-        code, report = job(run, client, dataset, plans, "build", str(given["first"]))
-        say("build, and its report.txt", code == 0 and "ENTITIES" in report)
-        rows = a.entities <= ROWS_UP_TO
-        matched = "SELECT * FROM matched ORDER BY id_l, id_r" if rows else "SELECT COUNT(*) FROM matched"
-        tables(duck, bq, "build", rows)
-        nayose.update(duck, [given["batch"]])
-        code, report = job(run, client, dataset, plans, "update", str(given["batch"]))
-        say("update, and its report.txt", code == 0 and "ENTITIES" in report)
-        tables(duck, bq, "update", rows)
-        schema_kept(bq)
-        same_functions(duck, bq)
-
-        nayose.match(duck, 6.0)
-        say("match", job(run, client, dataset, plans, "match", "6")[0] == 0)
-        same("match: matched", *(e.rows(matched) for e in (duck, bq)))
-        decided = duck.frame(
-            "SELECT id_l, id_r, CASE WHEN rule IS NOT NULL OR points >= 12 THEN 'match' "
-            "ELSE 'no_match' END AS decision FROM matched"
-        )
-        decided.to_parquet(folder / "decided.parquet", index=False)
-        nayose.decide(duck, [folder / "decided.parquet"])
-        say("decide", job(run, client, dataset, plans, "decide", str(folder / "decided.parquet"))[0] == 0)
-        tables(duck, bq, "decide", rows)
-        nayose.match(duck, 2.0)  # lower: every pair at 6 is decided now, and a match lists no decided pair
-        say("match again", job(run, client, dataset, plans, "match", "2")[0] == 0)
-        same("match again: matched", *(e.rows(matched) for e in (duck, bq)))
-
-        record = duck.value("SELECT id FROM records ORDER BY id LIMIT 1")
-        for asked, words in (
-            (dict(record=record), ["--record", record]),
-            (dict(record="9000000000"), ["--record", "9000000000"]),  # in the crowd the gate lists
-            (
-                dict(values={"FULL_NAME_KANA": name, "PHONE_NUM_4": "1234"}),
-                ["FULL_NAME_KANA=" + name, "PHONE_NUM_4=1234"],
-            ),
-            (
-                dict(values={"FULL_NAME_KANA": "ヤマダ ハナコ", "POST_CD": "1500001"}),  # the kin
-                ["FULL_NAME_KANA=ヤマダ ハナコ", "POST_CD=1500001"],
-            ),
-        ):
-            ours = nayose.lookup.lookup(duck, **asked)
-            code, _ = job(run, client, dataset, plans, "lookup", *words)
-            theirs = json.loads(bq.value("SELECT answer FROM looked_up ORDER BY asked_at DESC LIMIT 1"))
-            say(f"lookup {' '.join(words)[:40]}: exit 0", code == 0)
-            same(f"lookup {' '.join(words)[:40]}: the answer", [json.loads(json.dumps(ours))], [theirs])
-
-        before = {
-            n: bq.rows(s)
-            for n, s in (
-                ("decisions", "SELECT * FROM decisions ORDER BY id_l, id_r, round"),
-                ("gold", "SELECT * FROM gold ORDER BY id"),
-            )
-        }
-        decided.assign(decision="maybe").to_parquet(folder / "wrong.parquet", index=False)
-        code, _ = job(run, client, dataset, plans, "decide", str(folder / "wrong.parquet"))
-        say("a decide given a wrong file is refused (exit 2) and undone", code == 2)
-        for n, rows in before.items():
-            same(
-                f"undone: {n} as before",
-                rows,
-                bq.rows(f"SELECT * FROM {n} ORDER BY " + ("id_l, id_r, round" if n == "decisions" else "id")),
-            )
-        left = [
-            t
-            for (t,) in bq.rows(
-                f"SELECT table_name FROM `{dataset}`.INFORMATION_SCHEMA.TABLES "
-                "WHERE STARTS_WITH(table_name, 'before__') OR table_name IN "
-                "('job_running', 'input', 'given')"
-            )
-        ]
-        say("no mark, clone or loaded file left", not left, ", ".join(left))
-        size = sum(real.get_table(t.reference).num_bytes or 0 for t in real.list_tables(dataset))
-        print(f"the run's tables hold {size / 1e6:,.1f} MB, its temporary tables aside")
-        if a.plans:
-            a.plans.write_text(json.dumps(plans, indent=1, default=str), encoding="utf-8")
+        if refuses_dml(client.client, dataset):
+            check(client, dataset, a.entities, a.plans)
     finally:
-        if client is not None:
-            print(f"used {client.queries} queries, {client.bytes / 1e9:.2f} GB processed of the free 1 TB a month")
+        print(f"used {client.queries} queries, {client.bytes / 1e9:.2f} GB processed of the free 1 TB a month")
         if not a.keep:
-            real.delete_dataset(dataset, delete_contents=True, not_found_ok=True)
+            client.delete_dataset(dataset, delete_contents=True, not_found_ok=True)
     print("every check passed" if not failed else f"{len(failed)} failed: {', '.join(failed)}")
     return 1 if failed else 0
 

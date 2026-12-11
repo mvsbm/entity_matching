@@ -15,6 +15,7 @@ A scan DuckDB proves empty from its statistics, it never plans, so isn't billed 
 
 import json
 import math
+import re
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -70,50 +71,42 @@ def counting(f, calls: list[int]):  # a twin that counts the rows it is called o
 
 
 def cost(engine: DuckDB, sql: str, plan: dict, calls: int) -> dict:
-    scans = defaultdict(set)  # table → the words its scans name: their columns, and those their filters read
-
-    def text(x: str | list[str] | None) -> str:
-        return " ".join([x] if isinstance(x, str) else x or [])
-
-    def walk(op: dict) -> None:
-        info = op.get("extra_info") or {}
-        if op.get("type") == "TABLE_SCAN" and ("Table" in info or info.get("Function") == "READ_PARQUET"):
-            words = (
-                (text(info.get("Projections")) + " " + text(info.get("Filters")))
-                .replace("(", " ")
-                .replace(")", " ")
-                .replace(",", " ")
-            )
-            # a Parquet scan is the input's: a view over its files here, a table on BigQuery (build reads no other)
-            table = info["Table"].split(".")[-1].strip('"') if "Table" in info else "input"
-            scans[table] |= {w.strip('"') for w in words.split()}
-        for child in op.get("children", []):
-            walk(child)
-
-    for op in plan.get("operator", []):
-        walk(op)
-    label = next((x.strip() for x in sql.splitlines() if x.strip() and not x.strip().startswith("--")), "")
-    updated = (
-        label.split()[1] if label.upper().startswith("UPDATE ") else None
-    )  # an UPDATE bills all its table's columns
+    """Return what a statement costs: the bytes BigQuery would bill, the rows its plan produced, its calls."""
+    code = (line.strip() for line in sql.splitlines())
+    label = next((line for line in code if line and not line.startswith("--")), "")
+    updated = label.split()[1] if label.upper().startswith("UPDATE ") else None  # it bills all its table's columns
     billed = 0.0
-    for table, cols in scans.items():
-        have = dict(
-            engine.con.execute(
-                "SELECT column_name, data_type FROM information_schema.columns WHERE table_name = ?", [table]
-            ).fetchall()
-        )
-        read = [c for c in have if c in cols or table == updated]
-        sizes = [SIZE.get(have[c], "8 * COUNT({c})").format(c=f'"{c}"') for c in read]
-        billed += max(
-            10 * MB,
-            float(
-                engine.con.execute(f'SELECT {" + ".join(sizes) or "0 * COUNT(*)"} FROM "{table}"').fetchall()[0][0] or 0
-            ),
-        )
-    return dict(
-        label=label[:70], billed=billed, rows=plan.get("query", {}).get("total_intermediate_rows", 0), calls=calls
-    )
+    for table, named in scanned(plan).items():
+        columns = "SELECT column_name, data_type FROM information_schema.columns WHERE table_name = ?"
+        sizes = [
+            SIZE.get(kind, "8 * COUNT({c})").format(c=f'"{column}"')
+            for column, kind in engine.con.execute(columns, [table]).fetchall()
+            if column in named or table == updated
+        ]
+        ((size,),) = engine.con.execute(f'SELECT {" + ".join(sizes) or "0 * COUNT(*)"} FROM "{table}"').fetchall()
+        billed += max(10 * MB, float(size or 0))
+    rows = plan.get("query", {}).get("total_intermediate_rows", 0)
+    return dict(label=label[:70], billed=billed, rows=rows, calls=calls)
+
+
+def scanned(plan: dict) -> dict[str, set[str]]:
+    """Return each table a plan scans, with the words its scans name: their columns, and those their filters read."""
+    scans = defaultdict(set)
+    steps = list(plan.get("operator", []))
+    while steps:
+        step = steps.pop()
+        steps += step.get("children", [])
+        info = step.get("extra_info") or {}
+        if "Table" in info:
+            table = info["Table"].split(".")[-1].strip('"')
+        elif info.get("Function") == "READ_PARQUET":
+            table = "input"  # a view over its files here, a table on BigQuery (a build reads no other Parquet)
+        else:
+            continue
+        if step.get("type") == "TABLE_SCAN":
+            named = json.dumps([info.get("Projections"), info.get("Filters")], ensure_ascii=False)
+            scans[table] |= set(re.findall(r"\w+", named))
+    return scans
 
 
 def build(path: Path) -> dict[str, list[dict]]:  # stage → its statements' costs

@@ -219,7 +219,7 @@ def generate(spec: Spec, persons: pd.DataFrame, companies: pd.DataFrame, towns: 
     assert spec.entities <= len(persons), f"{spec.entities:,} entities, more than the {len(persons):,} personas"
     draws = Draws(spec)
     rng = draws.rng
-    kinds = np.where(rng.random(spec.entities) < spec.company_share, "company", "person")
+    kinds: list[Kind] = np.where(rng.random(spec.entities) < spec.company_share, "company", "person").tolist()
     n_phones, n_addresses, n_names = (
         1 + rng.poisson(np.array([spec.multi_lambda[a][k] for k in kinds])) for a in ("phone", "address", "name")
     )
@@ -231,25 +231,27 @@ def generate(spec: Spec, persons: pd.DataFrame, companies: pd.DataFrame, towns: 
     pools = address_pools(draws, towns, pd.Series(n_addresses).groupby(prefectures).sum())
     # at least `entities` left over: household members' come from them
     cifs = iter(draws.distinct_numbers(spec.entities + n_records.sum(), "CIF_ID"))
-    hosts = draws.hosts(np.flatnonzero(kinds == "person"))
+    hosts = draws.hosts(np.flatnonzero(np.array(kinds) == "person"))
 
     rows: list[dict[str, str]] = []
     households = []  # the entities with a household member
-    for e, persona in enumerate(personas):
+    for e, (kind, persona) in enumerate(zip(kinds, personas, strict=True)):
         phones = [draws.phone() for _ in range(n_phones[e])]
         pool = pools[persona["prefecture"]]
         held = rng.choice(len(pool), min(n_addresses[e], len(pool)), replace=False)
-        person = kinds[e] == "person"
-        names = surnames(rng, persona, persons, n_names[e]) if person else company_names(draws, companies, n_names[e])
+        if kind == "person":
+            names, given = surnames(rng, persona, persons, n_names[e]), Name(persona["given_kana"], persona["given"])
+        else:
+            names, given = company_names(draws, companies, n_names[e]), None
         birth = str(np.datetime64("1930-01-01") + rng.integers(75 * 365)).replace("-", "")
         entity = Entity(
             id=f"E{e:06d}",
-            kind="person" if person else "company",
+            kind=kind,
             phones=phones,
             addresses=[pool[i] for i in held],
             cif=next(cifs),
             names=names,
-            given=Name(persona["given_kana"], persona["given"]) if person else None,
+            given=given,
             birth=birth,
         )
         rows += record_rows(draws, entity, n_records[e], cifs)
