@@ -48,7 +48,6 @@ bytes(c) = Σ over t's rows: 2 + its UTF-8 length (a string), 8 (a number), 1 (a
 dollars  = billed / 2⁴⁰ × p                p = $6.25 per TiB (PRICE_PER_TIB: the US multi-region list price)
 rows     = Σ over statements: every plan operator's rows out   (DuckDB's total_intermediate_rows)
 calls    = Σ over statements: JavaScript calls, every cl_*_cut but cl_levenshtein_cut (counted in the twins, row by row)
-x(10⁹)   = x₂ · (10⁹ / n₂)^b, per statement, summed per stage  b = ln(x₂ / x₁) / ln(n₂ / n₁), from the two largest files
 ```
 
 - **Bytes billed:** each scan's table and columns (its projections and filters) come from DuckDB's plan. A `WHERE` or a `LIMIT` cuts nothing, as on BigQuery, and an `UPDATE` bills every column of its table.
@@ -91,7 +90,6 @@ These use the US list price; the region's price differs (`asia-northeast1` is th
   file with its truth, a build at -7 finds 750,092 of its true pairs, 71 more than every generator before the four
   that pair a birth date or a phone with nothing else (`phone`, `birth_postal`, `birth_address_code`,
   `birth_address`), in 21.1 s on DuckDB (21.9 s).
-- **At 1B records** (each statement's a·N^b, b from 250k and 1.27M): score 97 TiB with the key plan at -7 points, 123 TiB with every generator listing (112 TiB at 0 points). No power law fitted at that size sees a block grow past `largest_listed`, which the gate then never lists. Before (b from 200k and 1M): records 1.2 TiB (0.3 TiB since it reads the input once, b from 250k and 1.27M: 2.9 TiB before), fit 0.3 TiB, decide and match under 0.1 TiB. Score's projection, 5,487 TiB, is no estimate: a phone generator's blocks grow with the square of the file only until the gate caps them at 64 records, which no power law fitted between 200k and 1M sees.
 - **On BigQuery itself:** see the next section.
 
 ## On BigQuery itself
@@ -129,7 +127,7 @@ a job's cost hardly depends on its size: it is the fixed cost of each statement.
 - **The index holds only the keys planned:** the build plans before it indexes, costing each generator from the keys it made (`key_costs`), and indexes, blocks and gates only the kept generators' keys (`planned_keys`); every later job makes only those. A generator left out costs an update nothing, where it was read by every update's scan of the index before.
 - **An update reads the whole key index:** key_blocks reads every_key, and rule_blocks rule_keys, to count the
   blocks of the batch's keys. At 1M records that is about 1.7 GB billed, about $0.01; it grows with the run, not the
-  batch, so at 1B records about 1.7 TB, about $10 an update. BigQuery skips a partition only for a constant: on an
+  batch. BigQuery skips a partition only for a constant: on an
   index of 4M rows partitioned by a hash bucket of its key, the buckets of 200 keys read 9.9 MB as a query parameter
   or a script variable, and the whole 200 MB as a join, a subquery, an array subquery or EXISTS. (Unpartitioned and
   clustered by key, at 200 MB, no form skipped a block: too few blocks to skip.) Reading only the batch's part would

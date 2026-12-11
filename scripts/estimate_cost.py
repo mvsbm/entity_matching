@@ -9,13 +9,11 @@ BigQuery sizes (a string 2 bytes + its UTF-8, a list its items', a number 8, a b
 here. The input, read in place on DuckDB (a view over its files), is billed as the table BigQuery reads.
 Capacity bills slot time: the work, here the rows every step of the plan produced, and the cl_* comparison calls
 (JavaScript in BigQuery, the costliest per row), counted exactly.
-With two or more files, each statement's cost ≈ a·N^b (b from the two largest files), summed at 1B records.
 A scan DuckDB proves empty from its statistics, it never plans, so isn't billed here: BigQuery would bill it.
 """
 
 import contextlib
 import json
-import math
 import re
 import sys
 from collections import defaultdict
@@ -159,28 +157,10 @@ def total(costs: list[Cost]) -> Cost:
     return Cost("", sum(x.billed for x in costs), sum(x.rows for x in costs), sum(x.calls for x in costs))
 
 
-def at_a_billion(small: list[Cost], large: list[Cost], n1: int, n2: int) -> Cost:
-    """Return some statements' cost at 1B records, each as a·N^b from its costs at n1 and n2 records."""
-
-    def grown(x1: float, x2: float) -> float:
-        b = math.log(x2 / x1) / math.log(n2 / n1) if x1 and x2 else 1.0
-        at: float = x2 * (1e9 / n2) ** b
-        return at
-
-    return total(
-        [
-            Cost("", grown(x.billed, y.billed), grown(x.rows, y.rows), grown(x.calls, y.calls))
-            for x, y in zip(small, large, strict=True)
-        ]
-    )
-
-
 def main(files: list[str]) -> None:
-    """Print each file's costs by stage, with the costliest statements, then what two files say of 1B records."""
-    runs = []
+    """Print each file's costs by stage, with the costliest statements."""
     for f in map(Path, files):
         costs, n = build(f), DuckDB().value(f"SELECT COUNT(*) FROM read_parquet({sql_text(str(f))})")
-        runs.append((n, costs))
         print(f"\n{f.name}: {n:,} records")
         for stage, statements in costs.items():
             whole = total(statements)
@@ -195,15 +175,6 @@ def main(files: list[str]) -> None:
             )
             for x in sorted(statements, key=share, reverse=True)[:5]:
                 print(f"    {x.billed / MB:9,.0f} MB {x.rows:>13,} rows {x.calls:>11,} calls  {x.label}")
-    if len(runs) > 1:
-        (n1, small), (n2, large) = sorted(runs, key=lambda r: r[0])[-2:]
-        print("\nAt 1,000,000,000 records: each statement's cost ≈ a·N^b (b from the two largest files), summed:")
-        for stage in large:
-            x = at_a_billion(small[stage], large[stage], n1, n2)
-            print(
-                f"  {stage}: {x.billed / TIB:,.1f} TiB billed (${x.billed / TIB * PRICE_PER_TIB:,.0f}), "
-                f"{x.rows:,.0f} rows, {x.calls:,.0f} comparison calls"
-            )
 
 
 if __name__ == "__main__":
