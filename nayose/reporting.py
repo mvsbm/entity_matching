@@ -15,7 +15,7 @@ import re
 import subprocess
 from collections.abc import Callable
 from datetime import datetime
-from typing import cast
+from typing import Any, cast
 
 import duckdb
 import pandas as pd
@@ -24,7 +24,7 @@ from rapidfuzz.distance import OSA, Editop, Levenshtein
 import nayose
 from nayose import method, plan
 from nayose.engines import DuckDB, Engine, quoted, sql_text
-from nayose.method import COMPARISONS, HERE
+from nayose.method import COMPARISONS, HERE, Config
 
 BLANK = "".join(ch for ch in map(chr, range(0x3001)) if ch.isspace())  # a blank value's characters: Python's whitespace
 FIELDS = (  # a record's fields, as report.txt lists them
@@ -131,7 +131,9 @@ def report_header(engine: Engine, steps: dict[str, float], added: int | None) ->
     ]
 
 
-def report_summary(engine: Engine, c: dict, counts: pd.Series, added: int | None, fill: dict) -> list[str]:
+def report_summary(
+    engine: Engine, c: Config, counts: pd.Series, added: int | None, fill: dict[str, float]
+) -> list[str]:
     """Return the SUMMARY section: records, pairs scored, entities, and notes on placeholders and empty fields."""
     n = number_of(counts)
     placeholders = engine.rows("SELECT p.field, COUNT(*) FROM placeholders AS p GROUP BY p.field ORDER BY p.field")
@@ -166,7 +168,7 @@ def report_summary(engine: Engine, c: dict, counts: pd.Series, added: int | None
     return ["SUMMARY", *(f"  {what:<12} {value}" for what, value in summary), ""]
 
 
-def report_fields(engine: Engine, fill: dict) -> list[str]:
+def report_fields(engine: Engine, fill: dict[str, float]) -> list[str]:
     """Return the FIELDS section: each field's fill, and how its values look on a sample."""
     shape = engine.frame("SELECT * FROM report_fields").set_index("field")
     rows = []
@@ -191,7 +193,7 @@ def report_fields(engine: Engine, fill: dict) -> list[str]:
     ]
 
 
-def report_unmapped(engine: Engine, c: dict, looks: dict[str, str]) -> list[str]:
+def report_unmapped(engine: Engine, c: Config, looks: dict[str, str]) -> list[str]:
     """Return the COLUMNS NOT MAPPED section, on DuckDB only, where the input's own columns can be read by name."""
     columns = unmapped(engine, c, looks) if isinstance(engine, DuckDB) else None
     if columns is None or not len(columns):
@@ -219,7 +221,7 @@ def report_unmapped(engine: Engine, c: dict, looks: dict[str, str]) -> list[str]
 
 def report_scores(engine: Engine, edges: list[float]) -> list[str]:
     """Return the SCORES section: the candidates scored, by bands of points between `edges`."""
-    scored = dict(engine.rows("SELECT band, pairs FROM report_scores"))
+    scored: dict[int, int] = dict(engine.rows("SELECT band, pairs FROM report_scores"))
     rows = [dict(points=band_label(edges, i), candidates=f"{scored[i]:,}") for i in sorted(scored) if scored[i]]
     return ["SCORES  (the candidates scored, by points)", *text_table(pd.DataFrame(rows)), ""]
 
@@ -281,7 +283,7 @@ def report_patterns(engine: Engine, floor: float, shown: int, table: str = "repo
 
 def report_entities(engine: Engine) -> list[str]:
     """Return the ENTITIES section: how many entities hold each number of records."""
-    sizes = dict(engine.rows("SELECT size, entities FROM report_entities"))
+    sizes: dict[int, int] = dict(engine.rows("SELECT size, entities FROM report_entities"))
     bins = [("1", 1, 1), ("2", 2, 2), ("3", 3, 3), ("4", 4, 4), ("5–9", 5, 9), ("10–49", 10, 49), ("50+", 50, math.inf)]
     counted = []
     for name, low, high in bins:
@@ -290,7 +292,7 @@ def report_entities(engine: Engine) -> list[str]:
     return ["ENTITIES  (size: how many)", "  " + " · ".join(counted), ""]
 
 
-def report_steps(counts: pd.Series, notes: dict, steps: dict[str, float]) -> list[str]:
+def report_steps(counts: pd.Series, notes: dict[str, Any], steps: dict[str, float]) -> list[str]:
     """Return the STEPS section: each stage's seconds, with what it made."""
     n = number_of(counts)
     facts = dict(
@@ -325,7 +327,7 @@ def report_generators(generators: pd.DataFrame) -> list[str]:
     return ["GENERATORS  (pairs each lists, most first)", *text_table(table), ""]
 
 
-def report_coverage(engine: Engine, c: dict) -> list[str]:
+def report_coverage(engine: Engine, c: Config) -> list[str]:
     """Return the COVERAGE section, from score.sql's key_plan (plan.py): the patterns of levels whose points reach
     keep_from at the run's size, the generators that listed them (each pattern by its cheapest key that surely lists
     its pairs), those left out, and the patterns that no key lists for sure (likely) or at all (holes)."""
@@ -345,7 +347,7 @@ def report_coverage(engine: Engine, c: dict) -> list[str]:
     return [head, *text_table(table), f"  left out, as a cheaper key lists their pairs: {left_out}", *shown, ""]
 
 
-def report_model(engine: Engine, c: dict, notes: dict) -> list[str]:
+def report_model(engine: Engine, c: Config, notes: dict[str, Any]) -> list[str]:
     """Return the MODEL section: the prior, what EM learned from, and each level's m, u and bits."""
     fit_row = engine.frame("SELECT * FROM fit").iloc[0]
     levels = engine.frame("SELECT comparison, label, file_m, file_u, bits FROM model ORDER BY position, gamma DESC")
@@ -409,7 +411,7 @@ def report_blocks(generators: pd.DataFrame, counts: pd.Series) -> list[str]:
     ]
 
 
-def unmapped(engine: DuckDB, c: dict, looks: dict[str, str]) -> pd.DataFrame | None:
+def unmapped(engine: DuckDB, c: Config, looks: dict[str, str]) -> pd.DataFrame | None:
     """Return the input's columns that no field reads (config.toml's [input] columns), on its first rows.
 
     For each column: the share filled, the share of filled values held once, and the field whose look ([report.looks])
@@ -437,7 +439,7 @@ def unmapped(engine: DuckDB, c: dict, looks: dict[str, str]) -> pd.DataFrame | N
     ).fetchall()
     con.execute("DROP TABLE nayose_values")
     shape = {x: (k / n, d / max(1, k)) for x, k, d, *_ in counted}
-    fits: dict[str, dict] = {x: {} for x in columns}
+    fits: dict[str, dict[str, float]] = {x: {} for x in columns}
     fits |= {x: dict(zip(looks, matched, strict=True)) for x, _, _, *matched in counted}
     best = {x: max(fits[x].items(), key=lambda kv: kv[1], default=("", 0.0)) for x in columns}
     rows = [
@@ -457,9 +459,8 @@ def code_version() -> str:
     """Return the commit the code is at, with a + when this copy's tracked files differ from it."""
 
     def git(*args: str) -> str:
-        done = subprocess.run(
-            ["git", "-C", str(HERE), *args], capture_output=True, text=True, timeout=10, check=False
-        )  # outside a repository: no output, so "unknown"
+        # outside a repository: no output, so "unknown"
+        done = subprocess.run(["git", "-C", str(HERE), *args], capture_output=True, text=True, timeout=10, check=False)
         return done.stdout.strip()
 
     try:
@@ -522,7 +523,7 @@ CHARACTER_KINDS = (
 )
 
 
-def report_keys(engine: DuckDB, c: dict) -> list[list[str]]:
+def report_keys(engine: DuckDB, c: Config) -> list[list[str]]:
     """Return the sections that help make better keys, after a build on DuckDB, in its session (score.sql's functions,
     generators and level_bits): FILLED TOGETHER, SHAPES, KEYS, TRIAL KEYS, MISSED, DIFFERENCES and CONFUSED. A match
     is a pair scored at [lookup] likely_from or more with a name compared, or a rule's pair."""
@@ -590,11 +591,12 @@ def report_shapes(engine: DuckDB, sample: int) -> list[str]:
     """
     con, columns = engine.con, [x for x, _ in engine.columns("input")]
     read = con.execute(f"SELECT COUNT(*) FROM (SELECT 1 FROM input LIMIT {sample})").fetchall()[0][0]
+    # a table, read by every thread: the sample alone is one row group, one thread
     con.execute(
         "CREATE OR REPLACE TEMP TABLE nayose_values AS SELECT * FROM (UNPIVOT (SELECT rowid AS nayose_row, "
         f"CAST(COLUMNS(*) AS VARCHAR) FROM input LIMIT {sample}) ON COLUMNS(* EXCLUDE (nayose_row)) "
         "INTO NAME c VALUE v)"
-    )  # a table, read by every thread: the sample alone is one row group, one thread
+    )
     counted = con.execute(
         f"SELECT c, {kinds_sql('v')} AS k, COUNT(*), MIN(nayose_row) FROM nayose_values "
         "WHERE trim(v, ?) <> '' GROUP BY c, k",
@@ -626,7 +628,7 @@ def report_shapes(engine: DuckDB, sample: int) -> list[str]:
     ]
 
 
-def report_key_table(engine: DuckDB, c: dict) -> list[str]:
+def report_key_table(engine: DuckDB, c: Config) -> list[str]:
     """Return KEYS: each generator's candidates, its matches, those only it finds, its index rows, its biggest block
     and its blocks of [score] oversized records or more (gated); then the generators that can go together losing no
     match. O(C + K) for C candidates and K index rows."""
@@ -710,7 +712,7 @@ TRIALS = {
 }
 
 
-def report_trials(engine: DuckDB, c: dict, sample: int, points: float) -> list[str]:
+def report_trials(engine: DuckDB, c: Config, sample: int, points: float) -> list[str]:
     """Return TRIAL KEYS: what each of TRIALS would add, measured on the run. Its keys are made for every record;
     `sample` records by hash are each paired with every record sharing one of a trial's keys in a block of fewer than
     [score] oversized records (a bigger one the gate would sample), and the pairs scored as the run scores them. For
@@ -805,7 +807,8 @@ def trial_gains(engine: DuckDB, keep_from: float) -> dict[str, int]:
             for c, g, s, lk in rows("SELECT comparison, gamma, sure, likely FROM level_atoms").fetchall()
         ],
     )
-    return json.loads(plan.plan(json.dumps(given)))["trials"]
+    gains: dict[str, int] = json.loads(plan.plan(json.dumps(given)))["trials"]
+    return gains
 
 
 def report_missed(engine: DuckDB, sample: int, points: float) -> list[str]:
@@ -903,8 +906,8 @@ def report_differences(engine: DuckDB) -> list[list[str]]:
       UNION ALL
       SELECT 'missed, no key', {columns}
       FROM missed_pairs AS p JOIN records AS x ON x.id = p.l JOIN records AS y ON y.id = p.r WHERE NOT p.keyed""").df()
-    kinds: collections.Counter[tuple] = collections.Counter()
-    confused: collections.Counter[tuple] = collections.Counter()
+    kinds: collections.Counter[tuple[str, str, str]] = collections.Counter()
+    confused: collections.Counter[tuple[str, ...]] = collections.Counter()
     for row in pairs.to_dict("records"):
         for k in KEYED:
             kind, swapped = difference(row[f"{k}_a"], row[f"{k}_b"], row[f"{k}_x"], row[f"{k}_y"])

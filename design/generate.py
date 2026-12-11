@@ -485,7 +485,7 @@ class Draws:
 
     def pick[T](self, xs: Sequence[T]) -> T:
         """Return one of `xs`."""
-        return xs[self.rng.integers(len(xs))]
+        return xs[int(self.rng.integers(len(xs)))]
 
     def distinct_numbers(self, n: int, column: str) -> list[str]:
         """Return `n` distinct numbers of the column's digits."""
@@ -603,7 +603,8 @@ def profile(g: Generated) -> pd.Series:
     p = p[p["CONT_ID_l"] < p["CONT_ID_r"]]
 
     def same(c: str) -> np.ndarray:
-        return ((p[f"{c}_l"] == p[f"{c}_r"]) & p[f"{c}_l"].notna()).fillna(False).to_numpy(bool)
+        both: np.ndarray = ((p[f"{c}_l"] == p[f"{c}_r"]) & p[f"{c}_l"].notna()).fillna(False).to_numpy(bool)
+        return both
 
     def plain(s: object) -> str | None:
         return unicodedata.normalize("NFKC", s).replace(" ", "").replace("　", "") if isinstance(s, str) else None

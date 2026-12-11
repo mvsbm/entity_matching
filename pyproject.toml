@@ -16,7 +16,7 @@ include = ["nayose*", "design*"]  # design: the generator and the evaluation, lo
 
 [tool.ruff]
 src = [".", "tests", "deploy"]  # this repository's own modules, for the order of imports
-line-length = 120  # CONTRIBUTING.md rule 9, held for the prod code (nayose/, deploy/): see per-file-ignores
+line-length = 120  # CONTRIBUTING.md rule 9
 
 [tool.ruff.per-file-target-version]  # BigQuery's Python UDFs run Python 3.11 (nayose.procedures.functions)
 "nayose/em.py" = "py311"
@@ -39,23 +39,32 @@ ignore = [
 combine-as-imports = true
 
 [tool.ruff.lint.mccabe]
-max-complexity = 10  # CONTRIBUTING.md rule 9, held for the prod code
+max-complexity = 10  # CONTRIBUTING.md rule 9
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "pandas.read_parquet".msg = "use pyarrow.parquet.read_table(...).to_pandas(): Arrow opens the file, so a job can't hang at exit"
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["TID251", "E501", "C901", "ANN", "E731"]  # a test's own process, which exits by itself; not prod code
-"scripts/*" = ["E501", "C901", "ANN"]  # design time: not prod code
-"design/*" = ["E501", "C901", "ANN"]
 
-[tool.mypy]  # the prod code's types, held by CI
-files = ["nayose", "deploy"]
+[tool.mypy]  # the types, held by CI
+files = ["nayose", "deploy", "design", "scripts"]
+strict = true
 ignore_missing_imports = true  # pandas, pyarrow and BigQuery's client come without types: read as Any
 
-[[tool.mypy.overrides]]  # the generator bigquery_check.py makes its files with: design time, not prod code
-module = ["design.*"]
-follow_imports = "skip"
+[tool.complexipy]  # how hard each function is to follow (cognitive complexity), held by CI: CONTRIBUTING.md rule 9
+paths = ["nayose", "deploy", "design", "scripts"]
+max-complexity-allowed = 10
+
+[tool.sqlfluff.core]
+# The rules about what SQL says, not how it is laid out: every alias written with AS and used, no WITH unused, joins by
+# ON, UNION ALL or DISTINCT said, LIMIT with ORDER BY, one way to count rows, test NULL and cast, capital keywords.
+# Not held: where lines break and indent (ours put a WITH's comment beside its name)
+dialect = "bigquery"
+templater = "raw"
+large_file_skip_byte_limit = 0  # every file, whatever its size
+rules = """AL01,AL02,AL05,AL08,AL10,AM01,AM02,AM07,AM08,AM09,CP01,CP04,CP05,CV02,CV03,CV04,CV05,CV08,CV11,CV12,
+RF01,RF03,RF07,ST01,ST02,ST03,ST04,ST08,ST10,ST11,ST12"""
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

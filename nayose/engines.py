@@ -40,8 +40,10 @@ from rapidfuzz.distance import DamerauLevenshtein, Hamming, JaroWinkler, Levensh
 from sqlglot import exp
 
 from nayose import em, entities, method, plan
+from nayose.method import Values
 
 Files = Sequence[str | Path]  # Parquet files: paths on DuckDB, gs:// addresses on BigQuery
+Row = tuple[typing.Any, ...]  # a query's
 
 
 class Engine(typing.Protocol):
@@ -50,27 +52,26 @@ class Engine(typing.Protocol):
     name: str  # "duckdb" or "bigquery"
     MISSING: tuple[type[Exception], ...]  # what a query of a table the run lacks raises
 
-    def run(self, sql: str, values: dict | None = None) -> None: ...  # a statement, given its @values
-    def rows(self, sql: str, values: dict | None = None) -> list[tuple]: ...
-    def value(self, sql: str, values: dict | None = None) -> typing.Any: ...  # the first row's first value
-    def frame(self, sql: str, values: dict | None = None) -> pd.DataFrame: ...  # a small result only
+    def run(self, sql: str, values: Values | None = None) -> None: ...  # a statement, given its @values
+    def rows(self, sql: str, values: Values | None = None) -> list[Row]: ...
+    def value(self, sql: str, values: Values | None = None) -> typing.Any: ...  # the first row's first value
+    def frame(self, sql: str, values: Values | None = None) -> pd.DataFrame: ...  # a small result only
     def columns(self, table: str) -> list[tuple[str, str]]: ...  # a table's columns, as (name, type)
     def put(self, table: str, frame: pd.DataFrame) -> None: ...  # a small frame made a table
+
+    # files as a table, with each of `columns` they lack, and each of `lists` as a list of text
     def read_parquet(
-        self,
-        table: str,
-        files: list,
-        columns: Sequence[str] = (),  # files as a table
-        lists: Sequence[str] = (),
+        self, table: str, files: Files, columns: Sequence[str] = (), lists: Sequence[str] = ()
     ) -> None: ...
-    def scratch(self) -> contextlib.AbstractContextManager: ...  # temporary tables that end with it
+
+    def scratch(self) -> contextlib.AbstractContextManager[None]: ...  # temporary tables that end with it
     def close(self) -> None: ...
 
 
 STRINGS = Path(__file__).parent / "strings.js"  # the comparison functions in JavaScript, as BigQuery runs them
 
 # each character-level comparison the SQL calls, as cl_<name>_cut(a, b, threshold)
-FUNCTIONS: dict[str, tuple[bool, Callable]] = {
+FUNCTIONS: dict[str, tuple[bool, Callable[..., float]]] = {
     "jaro_winkler": (True, JaroWinkler.similarity),  # True: a similarity, passing at the threshold or above
     "levenshtein": (False, Levenshtein.distance),  # False: a distance, passing at the threshold or below
     "damerau_levenshtein": (False, DamerauLevenshtein.distance),
@@ -280,7 +281,9 @@ class DuckDB:
     MISSING: tuple[type[Exception], ...] = (duckdb.CatalogException,)  # what a query of a table the run lacks raises
     MEMORY_LIMIT = "25%"  # of the machine's memory (DuckDB's own default is 80%): about 6 GB to spill none at 1.27M
 
-    def __init__(self, path: Path | None = None, compute: dict | None = None, read_only: bool = False) -> None:
+    def __init__(
+        self, path: Path | None = None, compute: dict[str, str] | None = None, read_only: bool = False
+    ) -> None:
         self.con = duckdb.connect(str(path) if path else ":memory:", read_only=read_only)
         self.spill = None
         given = {k: v for k, v in (compute or {}).items() if v not in ("", None)}
@@ -314,19 +317,19 @@ class DuckDB:
         self.con.create_function("entities_of", entities.of, ["VARCHAR"], "VARCHAR")
         self.con.create_function("plan_keys", plan.plan, ["VARCHAR"], "VARCHAR")
 
-    def run(self, sql: str, values: dict | None = None) -> None:
+    def run(self, sql: str, values: Values | None = None) -> None:
         """Run a statement, translated (duckdb_sql), with `values` as its @parameters."""
         self.con.execute(duckdb_sql(sql), values or None)
 
-    def rows(self, sql: str, values: dict | None = None) -> list[tuple]:
+    def rows(self, sql: str, values: Values | None = None) -> list[Row]:
         """Return a query's rows, as tuples."""
         return self.con.execute(duckdb_sql(sql), values or None).fetchall()
 
-    def value(self, sql: str, values: dict | None = None) -> typing.Any:
+    def value(self, sql: str, values: Values | None = None) -> typing.Any:
         """Return a query's first row's first value."""
         return self.rows(sql, values)[0][0]
 
-    def frame(self, sql: str, values: dict | None = None) -> pd.DataFrame:
+    def frame(self, sql: str, values: Values | None = None) -> pd.DataFrame:
         """Return a query's rows as a frame: a small result only."""
         return self.con.execute(duckdb_sql(sql), values or None).df()
 
@@ -342,9 +345,7 @@ class DuckDB:
         finally:
             self.con.unregister("nayose_put")
 
-    def read_parquet(
-        self, table: str, files: list[Path], columns: Sequence[str] = (), lists: Sequence[str] = ()
-    ) -> None:
+    def read_parquet(self, table: str, files: Files, columns: Sequence[str] = (), lists: Sequence[str] = ()) -> None:
         """Make Parquet files the temporary view `table`, their columns joined by name.
 
         Each column of each file gets a name of its own (names), and each of `columns` the files lack is added, as
@@ -398,7 +399,7 @@ class DuckDB:
             shutil.rmtree(self.spill, ignore_errors=True)
 
 
-def calls_of(names: Iterable[str], flags: int = 0) -> re.Pattern:
+def calls_of(names: Iterable[str], flags: int = 0) -> re.Pattern[str]:
     """Return the regex of a call of any of these functions, by its name alone (not yet qualified with a dataset)."""
     return re.compile(r"(?<![\w.`])(" + "|".join(sorted(names, key=len, reverse=True)) + r")\s*\(", flags)
 
@@ -478,7 +479,7 @@ class BigQuery:
         except ImportError:  # a test's fake client, without the library: no such error to catch
             self.MISSING = ()
 
-    def _job(self, sql: str, values: dict | None = None) -> typing.Any:
+    def _job(self, sql: str, values: Values | None = None) -> typing.Any:
         """Run `sql` with its calls qualified, in the job's session (the first query makes it); return its result."""
         text = qualified(sql, self.dataset)
         # job_retry=None: the client library otherwise sends a job that failed on a passing error again whole, and a
@@ -489,7 +490,7 @@ class BigQuery:
             self.session = job.session_info.session_id
         return result
 
-    def _config(self, values: dict | None) -> typing.Any:
+    def _config(self, values: Values | None) -> typing.Any:
         """Return a query's configuration: in the job's session, the dataset the default, `values` its parameters."""
         bq = self.bigquery
         session = [bq.ConnectionProperty("session_id", self.session)] if self.session else []
@@ -508,21 +509,21 @@ class BigQuery:
         config.query_parameters = [parameter(name, v) for name, v in (values or {}).items()]
         return config
 
-    def run(self, sql: str, values: dict | None = None) -> None:
+    def run(self, sql: str, values: Values | None = None) -> None:
         """Run a statement in the job's session, with `values` as its @parameters; a temporary function isn't sent."""
         if method.TEMP_FUNCTION.match(sql):  # the deploy made it in the dataset (procedures): no need to make it again
             return
         self._job(sql, values)
 
-    def rows(self, sql: str, values: dict | None = None) -> list[tuple]:
+    def rows(self, sql: str, values: Values | None = None) -> list[Row]:
         """Return a query's rows, as tuples."""
         return [tuple(r.values()) for r in self._job(sql, values)]
 
-    def value(self, sql: str, values: dict | None = None) -> typing.Any:
+    def value(self, sql: str, values: Values | None = None) -> typing.Any:
         """Return a query's first row's first value."""
         return self.rows(sql, values)[0][0]
 
-    def frame(self, sql: str, values: dict | None = None) -> pd.DataFrame:
+    def frame(self, sql: str, values: Values | None = None) -> pd.DataFrame:
         """Return a query's rows as a frame: a small result only."""
         return self._job(sql, values).to_dataframe()
 
@@ -536,9 +537,7 @@ class BigQuery:
         config = self.bigquery.LoadJobConfig(write_disposition="WRITE_TRUNCATE", labels=self.labels)
         self.client.load_table_from_dataframe(frame, f"{self.dataset}.{table}", job_config=config).result()
 
-    def read_parquet(
-        self, table: str, files: list[str], columns: Sequence[str] = (), lists: Sequence[str] = ()
-    ) -> None:
+    def read_parquet(self, table: str, files: Files, columns: Sequence[str] = (), lists: Sequence[str] = ()) -> None:
         """Load Parquet files in Cloud Storage (gs://…) as the dataset's table, adding each of `columns` they lack.
 
         A Parquet list is read as an array (list inference), a column of `lists` the files lack is added as an array

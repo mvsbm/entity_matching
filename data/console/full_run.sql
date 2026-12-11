@@ -33,7 +33,7 @@ holders AS (
   SELECT column_name, STRING_AGG(table_name, ', ' ORDER BY table_name) AS tables FROM found GROUP BY column_name
 ),
 missing AS (
-  SELECT CONCAT(w.table_name, '.', w.column_name, ' (in ', IFNULL(h.tables, 'no table'), ')') AS what
+  SELECT CONCAT(w.table_name, '.', w.column_name, ' (in ', COALESCE(h.tables, 'no table'), ')') AS what
   FROM wanted AS w
   LEFT JOIN found AS f ON f.table_name = w.table_name AND f.column_name = w.column_name
   LEFT JOIN holders AS h ON h.column_name = w.column_name

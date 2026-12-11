@@ -31,13 +31,15 @@ LOADED = ("input", "given")  # tables a job reads that no stage writes: files
 def flows(job: str) -> tuple[dict[str, dict[str, str]], set[str], set[str]]:
     """Return the job's procedure as tables: each table its statements write, with each table read to write it and the
     stage that does; the tables folded (temporary, or a view); and the views."""
-    declared, plain = {}, []
+    declared: method.Values = {}
+    plain = []
     for stage, told in JOBS[job]:
         declared |= method.values_of(stage, **told)
         plain += [(stage, sql) for sql in method.stage_statements(stage) if not method.TEMP_FUNCTION.match(sql)]
     temporary = {t for _, sql in plain for t in TEMP_TABLE.findall(method.NOT_CODE.sub(" ", sql))}
     known = {f"v_{k}": v for k, v in declared.items() if isinstance(v, bool) and k not in ARGUMENTS.get(job, {})}
-    made, views = {}, set()
+    made: dict[str, dict[str, str]] = {}
+    views = set()
     for stage, sql in plain:
         head = method.WRITE.match(sql)
         if not head or in_procedure(sql, "project.dataset", temporary, known) is None:
@@ -112,7 +114,8 @@ FILES = {  # each SQL file: in short, and in the code
         "Stage 2, a build only: estimates how many points each comparison level is worth, without labelled pairs.",
         "Fellegi–Sunter. The sample: `fit_records` records, whole postal areas (else names) by `er_hash`. "
         "λ from the file's pairs equal on name and birth date or phone, beyond chance; m by EM (`fit_model`, "
-        "`nayose/em.py`) on pairs blocked on phone, then address, birth date and name; u counted exactly where equality allows and sampled elsewhere, on the sample and on the "
+        "`nayose/em.py`) on pairs blocked on phone, then address, birth date and name; "
+        "u counted exactly where equality allows and sampled elsewhere, on the sample and on the "
         "file. Writes `model` and `fit`.",
     ),
     "score.sql": (
@@ -132,7 +135,8 @@ FILES = {  # each SQL file: in short, and in the code
     "match.sql": (
         "Makes the review list.",
         "`matched`: the `scored` pairs at `@threshold` points or more, less those whose latest decision is "
-        "`no_match` and those already one entity (`gold`), with both records' fields, each level's label and bits (`model`), `household()`, and "
+        "`no_match` and those already one entity (`gold`), with both records' fields, "
+        "each level's label and bits (`model`), `household()`, and "
         "empty `decision` and `why`.",
     ),
     "report.sql": (
@@ -224,7 +228,7 @@ def schema() -> dict[str, list[tuple[str, str]]]:
     return {t: [(c, k.replace("VARCHAR", "STRING")) for c, k in cols] for t, cols in out.items()}
 
 
-def erd(tables: dict) -> str:
+def erd(tables: dict[str, list[tuple[str, str]]]) -> str:
     lines = ["```mermaid", "erDiagram"]
     for t in sorted(tables):
         lines.append(f"  {t} {{")

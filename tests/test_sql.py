@@ -191,16 +191,16 @@ def test_bigquery_runs_the_sql_as_written_in_one_session_with_the_dataset_s_tabl
 
 
 def test_the_cost_estimator_bills_the_columns_a_statement_reads_whole_and_an_update_all_its_table():
-    from scripts.estimate_cost import measured
+    from scripts.estimate_cost import Measured
 
-    engine = DuckDB()
+    engine = Measured()
     engine.run(
         "CREATE TABLE t AS SELECT CAST(MOD(x, 10) AS STRING) || 'a' AS a, 'cdef' AS b, x AS n FROM UNNEST(GENERATE_ARRAY(1, 3000000)) AS x"
     )
-    got = measured(engine)
+    engine.costs.clear()
     engine.rows("SELECT COUNT(*) FROM t WHERE a = '5b' LIMIT 1")  # a WHERE and a LIMIT cut nothing: column a, whole
     engine.run("UPDATE t SET n = 0 WHERE a = '5b'")  # every column of t
-    assert [g["billed"] for g in got] == [3e6 * (2 + 2), 3e6 * ((2 + 2) + (2 + 4) + 8)]
+    assert [cost.billed for cost in engine.costs] == [3e6 * (2 + 2), 3e6 * ((2 + 2) + (2 + 4) + 8)]
 
 
 def test_a_statement_s_empty_twin_makes_the_same_columns():  # a `-- when: NOT …` twin, made when its statement isn't run

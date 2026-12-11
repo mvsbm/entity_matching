@@ -33,8 +33,11 @@ jobs:
       - run: |  # Dataform's own compiler, for tests/test_dataform.py, in the version workflow_settings.yaml names
           npm install --global --ignore-scripts \
             "@dataform/cli@$(sed -n 's/^dataformCoreVersion: \([^ ]*\).*/\1/p' workflow_settings.yaml)"
-      - run: ruff check .  # the rules in pyproject.toml [tool.ruff.lint]
-      - run: mypy  # the prod code's types, pyproject.toml [tool.mypy]
+      - run: ruff format --check .  # one layout for every Python file: `ruff format .` writes it
+      - run: ruff check .  # these four: the rules in pyproject.toml
+      - run: mypy
+      - run: complexipy
+      - run: sqlfluff lint nayose data/console/smoke_run.sql data/console/checks.sql  # deploy.sql is made from nayose/
       - run: python -m pytest -n auto  # -n auto: a test a core
   windows:  # the tests on Windows, set up as a person sets it up there (setup_venv.ps1)
     name: windows

@@ -51,6 +51,9 @@ RUN = "run.duckdb"
 BIGQUERY_MODEL = "bigquery_model.sql"  # a build's model, as BigQuery's build keeps it (docs/console.md)
 
 
+Result = dict[str, typing.Any]  # what a job prints, as JSON
+
+
 class Busy(InputError):
     """Another job is writing the run. It is no mistake, so the job exits 75, to be tried again."""
 
@@ -58,7 +61,7 @@ class Busy(InputError):
 class NothingNew(Exception):
     """The batch holds nothing new: the run stays as it was, and the job says so (`result`)."""
 
-    def __init__(self, result: dict) -> None:
+    def __init__(self, result: Result) -> None:
         self.result = result
 
 
@@ -100,7 +103,7 @@ DRAWING = threading.Lock()  # the progress line and the lines written above it t
 
 
 def estimate(
-    weights: dict, done: set, running: str | None, running_for: float, elapsed: float, percent: float
+    weights: dict[str, float], done: set[str], running: str | None, running_for: float, elapsed: float, percent: float
 ) -> tuple[float, float | None, bool]:
     """Return the share of a job done; its seconds left, None while too little is done to know its pace; and whether
     the running statement is past its own estimate by 3 s or more, DuckDB saying nothing of it (its seconds left then
@@ -249,7 +252,7 @@ def files(given: str) -> list[Path]:
 
 
 @contextlib.contextmanager
-def writing(out: Path, make: bool = False, compute: dict | None = None) -> Iterator[DuckDB]:
+def writing(out: Path, make: bool = False, compute: dict[str, str] | None = None) -> Iterator[DuckDB]:
     """Give the run in `out` to write, on a copy that is put in place whole when the job is done.
 
     The job holds the folder's lock, which the system releases when the process ends, even if it dies. With `make`,
@@ -303,7 +306,7 @@ def reading(out: Path, copy: bool = True) -> Iterator[DuckDB]:
             engine.close()
 
 
-def locked(f: typing.IO) -> bool:
+def locked(f: typing.IO[str]) -> bool:
     """Take an exclusive lock on the open file `f` until it closes, and return whether it was free.
 
     The lock is flock on POSIX, and a byte's lock on Windows.
@@ -330,7 +333,7 @@ def timed(steps: dict[str, float], name: str, do: Callable[..., None], *args: ob
     say(json.dumps(dict(severity="INFO", stage=name, seconds=steps[name])))
 
 
-def build(a: argparse.Namespace) -> dict:
+def build(a: argparse.Namespace) -> Result:
     """Run the build job: make a run from its first batch, keeping people's decisions where it replaces one."""
     out, given = a.out, files(a.given)
     steps: dict[str, float] = {}
@@ -388,7 +391,7 @@ def saved_decisions(out: Path) -> str | None:
         con.close()
 
 
-def update(a: argparse.Namespace) -> dict:
+def update(a: argparse.Namespace) -> Result:
     """Run the update job: add a batch to the run. A batch with no new record raises NothingNew, or InputError."""
     out, given = a.out, files(a.given)
     steps: dict[str, float] = {}
@@ -411,7 +414,7 @@ def update(a: argparse.Namespace) -> dict:
     return dict(records=before + added, added=added, seconds=round(sum(steps.values()), 1), steps=steps)
 
 
-def decide(a: argparse.Namespace) -> dict:
+def decide(a: argparse.Namespace) -> Result:
     """Run the decide job: store people's decisions, and make the entities again."""
     t = time.perf_counter()
     with writing(a.out) as engine:
@@ -430,7 +433,7 @@ def decide(a: argparse.Namespace) -> dict:
     return dict(decisions=stored - before, matches=matches, entities=entities, seconds=seconds)
 
 
-def match(a: argparse.Namespace) -> dict:
+def match(a: argparse.Namespace) -> Result:
     """Run the match job: write the pairs at a threshold to a Parquet table for people."""
     t = time.perf_counter()
     into = a.into or a.out / "matched" / f"points-{a.threshold:g}.parquet"
@@ -455,7 +458,7 @@ def match(a: argparse.Namespace) -> dict:
     return dict(pairs=pairs, threshold=a.threshold, into=str(into), seconds=round(time.perf_counter() - t, 2))
 
 
-def lookup(a: argparse.Namespace) -> dict:
+def lookup(a: argparse.Namespace) -> Result:
     """Run the lookup job: one record by its ID or its COLUMN=VALUE words, or each record of a file by its values."""
     values = dict(typed(x) for x in a.given)
     if sum(map(bool, (values, a.record, a.file))) != 1:
@@ -489,7 +492,7 @@ def lookup(a: argparse.Namespace) -> dict:
         return dict(records=out)
 
 
-def limits(a: argparse.Namespace) -> dict:
+def limits(a: argparse.Namespace) -> dict[str, str]:
     """Return DuckDB's limits for this run, from --compute KEY=VALUE."""
     if bad := [kv for kv in a.compute if "=" not in kv]:
         raise InputError(
@@ -510,7 +513,7 @@ def typed(item: str) -> tuple[str, str]:
     return column, value
 
 
-def report(engine: DuckDB, out: Path, steps: dict, job: str) -> None:
+def report(engine: DuckDB, out: Path, steps: dict[str, float], job: str) -> None:
     """Write report.txt beside the run: what it holds and how it was made. A progress line counts it a statement."""
     tell, started = nayose.ON_STATEMENT or (lambda *_: None), time.perf_counter()
     tell("report")

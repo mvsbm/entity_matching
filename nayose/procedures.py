@@ -33,7 +33,7 @@ from sqlglot.optimizer.simplify import simplify
 
 from nayose import em, entities, method, plan
 from nayose.engines import BUILT_IN, FUNCTIONS, STRINGS, bigquery_literal, bigquery_type, qualified
-from nayose.method import TEMP_FUNCTION, WRITE
+from nayose.method import TEMP_FUNCTION, WRITE, Values
 
 
 def stubs(dataset: str) -> list[str]:
@@ -101,7 +101,7 @@ def functions(dataset: str) -> list[str]:
 #   the local job and CLI    nayose/__init__.py, nayose/__main__.py
 #   deploy/run.py            call_procedure: the files it loads, the arguments it passes
 #   tests/test_deploy.py
-JOBS: dict[str, list[tuple[str, dict]]] = {
+JOBS: dict[str, list[tuple[str, dict[str, bool]]]] = {
     "build": [
         ("functions", {}),
         ("mapping", {}),
@@ -197,7 +197,9 @@ def sql_functions(dataset: str, mapping: Path | None) -> list[str]:
     return [qualified(sql, dataset) for sql in made.values()]
 
 
-def job_statements(job: str, stages: list, dataset: str, mapping: Path | None) -> tuple[list[str], dict, list[str]]:
+def job_statements(
+    job: str, stages: list[tuple[str, dict[str, bool]]], dataset: str, mapping: Path | None
+) -> tuple[list[str], Values, list[str]]:
     """Return one job's statements for its procedure, the values they read, and the run's tables they write.
 
     Each statement is as the procedure runs it (in_procedure), or left out where its `-- when:` condition is false
@@ -205,7 +207,7 @@ def job_statements(job: str, stages: list, dataset: str, mapping: Path | None) -
     NEW_RUN stage's statements are one IF v_new_run block. The tables written are the run's (run_table_written), in
     the order first written.
     """
-    declared: dict = {}
+    declared: Values = {}
     own: dict[str, list[str]] = {}
     for stage, told in stages:
         declared |= method.values_of(stage, **told)
@@ -230,13 +232,13 @@ def job_statements(job: str, stages: list, dataset: str, mapping: Path | None) -
     return body, {k: v for k, v in declared.items() if k not in arguments}, written
 
 
-def in_procedure(sql: str, dataset: str, temp: set, known: dict | None = None) -> str | None:
+def in_procedure(sql: str, dataset: str, temp: set[str], known: dict[str, bool]) -> str | None:
     """Return a stage's statement as its procedure runs it, or None where it never runs there.
 
     Each @name becomes v_name, in the code and in its -- comments, where a `-- when:` condition is read from, but never
-    in a string, a quoted name or a /* */ comment, which run_file leaves as written too. Each of the run's tables is
-    named with its dataset (in_dataset); the job's temporary tables (`temp`) aren't. A statement with a `-- when:`
-    condition is wrapped in IF ... END IF, its condition first given each value the procedure declares as TRUE or
+    in a string, a quoted name or a /* */ comment, which nayose.run_statement leaves as written too. Each of the run's
+    tables is named with its dataset (in_dataset); the job's temporary tables (`temp`) aren't. A statement with a `--
+    when:` condition is wrapped in IF ... END IF, its condition first given each value the procedure declares as TRUE or
     FALSE (`known`, v_name: value), as folded() does: a condition then always true needs no IF, and a statement whose
     condition is always false is left out. BigQuery runs each other condition as a query of its own, about a second.
     """
@@ -246,7 +248,7 @@ def in_procedure(sql: str, dataset: str, temp: set, known: dict | None = None) -
     if isinstance(guard, str):  # the -- when: line is dropped: the IF says the condition, or the deploy has decided it
         lead = method.lead_of(sql)
         sql = re.sub(r"^[ \t]*--\s*when:.*\n", "", lead, count=1, flags=re.M | re.I) + sql[len(lead) :]
-        guard = folded(guard, known or {})
+        guard = folded(guard, known)
         if guard is False:
             return None
         if guard is not True:
@@ -288,23 +290,24 @@ def queried_once(body: list[str]) -> tuple[list[str], list[str]]:
 
 
 WRITES = (exp.Create, exp.Insert, exp.Delete, exp.Update, exp.Merge, exp.Drop, exp.Alter, exp.TruncateTable)
-ASKED = re.compile(r"SET v_\w+ = \(.*\);\n")  # the SET queried_once puts before an IF: a variable written, no table
+ASKED = re.compile(r"^SET v_\w+ = \(.*\);\n")  # the SET queried_once puts before an IF: a variable written, no table
 
 
 def may_write(sql: str, tables: set[str]) -> bool:
     """Return whether a procedure's statement may write one of `tables`: a query, and a SET, write none, and a statement
     this can't read (a CALL) may write any."""
-    sql = sql[asked.end() :] if (asked := ASKED.match(sql)) else sql
+    sql = ASKED.sub("", sql, count=1)
     block = IF_BLOCK.fullmatch(sql)
     for tree in sqlglot.parse(block[2] if block else sql, read="bigquery"):
         if tree is None or isinstance(tree, (exp.Semicolon, exp.Query, exp.Set)):  # nothing (a comment after ;), a read
             continue
-        if not isinstance(tree, WRITES) or tree.find(exp.Table).name in tables:
+        written = tree.find(exp.Table) if isinstance(tree, WRITES) else None
+        if written is None or written.name in tables:  # None: it can't tell
             return True
     return False
 
 
-def folded(condition: str, known: dict) -> str | bool:
+def folded(condition: str, known: dict[str, bool]) -> str | bool:
     """Return a condition with each of `known`'s values (v_name: TRUE or FALSE) put in, as far as they decide it.
 
     True or False where they decide it alone, the rest of the condition where they decide a part (NOT v_lookup AND x
@@ -322,13 +325,13 @@ def folded(condition: str, known: dict) -> str | bool:
     if not any(value(c) is not c for c in tree.find_all(exp.Column)):
         return condition
     tree = simplify(tree.transform(value))
-    return tree.this if isinstance(tree, exp.Boolean) else tree.sql(dialect="bigquery")
+    return bool(tree.this) if isinstance(tree, exp.Boolean) else tree.sql(dialect="bigquery")
 
 
 VALUE_OR_NOT_CODE = re.compile(method.NOT_CODE.pattern + r"|@(\w+)", re.S)  # what isn't code, or a value it reads
 
 
-def as_variable(part: re.Match) -> str:
+def as_variable(part: re.Match[str]) -> str:
     """Return a part VALUE_OR_NOT_CODE found as a procedure reads it: @name as v_name, also in a -- comment."""
     if part[1]:
         return f"v_{part[1]}"
@@ -348,7 +351,7 @@ TEMP_TABLE = re.compile(r"\bCREATE\s+(?:OR\s+REPLACE\s+)?TEMP(?:ORARY)?\s+TABLE\
 LIMIT_VALUE = re.compile(r"\bLIMIT v_(\w+)")  # a LIMIT of a value, as in_procedure writes it
 
 
-def procedure(job: str, body: list[str], declared: dict, written: list[str], dataset: str, fingerprint: str) -> str:
+def procedure(job: str, body: list[str], declared: Values, written: list[str], dataset: str, fingerprint: str) -> str:
     """Return the CREATE PROCEDURE statement of one job, from its statements (job_statements).
 
     The procedure declares its values. A build of a new run first drops every table it writes, so it starts as an

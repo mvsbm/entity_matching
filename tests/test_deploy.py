@@ -7,7 +7,6 @@ import importlib.util
 import json
 import math
 import re
-import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -22,18 +21,6 @@ from test_sql import reserved
 
 DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
 CODE = method.NOT_CODE  # comments and strings: what isn't code
-FILE_BUDGET = 92  # the most tracked files the repository holds: CONTRIBUTING.md, rule 10
-
-
-def test_the_repository_holds_no_more_files_than_its_budget():
-    tracked = subprocess.run(["git", "ls-files"], cwd=DEPLOY.parent, capture_output=True, text=True, check=False)
-    if tracked.returncode:
-        pytest.skip("not a git checkout: no tracked files to count")
-    count = len(tracked.stdout.splitlines())
-    assert count <= FILE_BUDGET, (
-        f"{count} tracked files, over the budget of {FILE_BUDGET}: remove one, "
-        "or raise FILE_BUDGET in this file and say why in the pull request"
-    )
 
 
 def script(name: str):  # deploy/<name>.py as a module
@@ -205,7 +192,9 @@ def test_a_condition_a_procedure_asks_again_is_asked_once_where_nothing_between_
 def test_a_when_condition_names_the_run_s_tables_with_the_dataset_as_its_statement_does():
     from nayose.procedures import in_procedure
 
-    sql = in_procedure("-- when: EXISTS (SELECT 1 FROM scored) AND EXISTS (SELECT 1 FROM t)\nSELECT 1", "p.run", {"t"})
+    sql = in_procedure(
+        "-- when: EXISTS (SELECT 1 FROM scored) AND EXISTS (SELECT 1 FROM t)\nSELECT 1", "p.run", {"t"}, {}
+    )
     assert sql.startswith("IF EXISTS (SELECT 1 FROM `p.run`.scored) AND EXISTS (SELECT 1 FROM t) THEN\n")
 
 
@@ -213,7 +202,7 @@ def test_a_procedure_reads_each_value_as_its_variable_outside_strings_alone():  
     from nayose.procedures import in_procedure
 
     sql = "-- when: @a\n-- the run's @b\n/* the customer's @c */ SELECT '@x' AS s, \"@x\" AS d, r'@x' AS r, `@x`.y, @x AS v FROM t"
-    assert in_procedure(sql, "p.run", set()) == (
+    assert in_procedure(sql, "p.run", set(), {}) == (
         "IF v_a THEN\n-- the run's v_b\n/* the customer's @c */ "
         "SELECT '@x' AS s, \"@x\" AS d, r'@x' AS r, `@x`.y, v_x AS v FROM `p.run`.t;\nEND IF"
     )

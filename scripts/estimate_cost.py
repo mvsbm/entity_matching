@@ -13,64 +13,87 @@ With two or more files, each statement's cost ≈ a·N^b (b from the two largest
 A scan DuckDB proves empty from its statistics, it never plans, so isn't billed here: BigQuery would bill it.
 """
 
+import contextlib
 import json
 import math
 import re
 import sys
 from collections import defaultdict
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any, NamedTuple
+
+import pyarrow as pa
+from duckdb.func import ARROW
 
 import nayose
 from nayose import method
-from nayose.engines import BUILT_IN, FUNCTIONS, DuckDB, compare, sql_text
+from nayose.engines import BUILT_IN, FUNCTIONS, DuckDB, Row, compare, sql_text
 
 MB, TIB = 1e6, 2**40
 PRICE_PER_TIB = 6.25  # on-demand list price, US multi-region (cloud.google.com/bigquery/pricing): check the region's
+# the SQL that sums a column's BigQuery bytes, by its DuckDB type; else 8 a value (strlen: bytes; a list: its items')
 SIZE = {
     "VARCHAR": "COALESCE(SUM(strlen({c}) + 2), 0)",
-    "BOOLEAN": "COUNT({c})",  # strlen: bytes; a list: its items'
+    "BOOLEAN": "COUNT({c})",
     "VARCHAR[]": "COALESCE(SUM(list_sum(list_transform({c}, lambda x: strlen(x) + 2))), 0)",
-}  # else 8 a value
+}
 
 
-def measured(engine: DuckDB) -> list[dict]:
-    """Wraps the engine: each statement's bytes billed, rows produced and comparison calls, appended as it runs."""
-    out, calls = [], [0]
-    for name in (
-        x for x in FUNCTIONS if x not in BUILT_IN
-    ):  # every call counted: BigQuery's JavaScript, called for each (its own EDIT_DISTANCE aside)
-        engine.con.execute(f"DROP MACRO IF EXISTS cl_{name}_cut")
-        engine.con.create_function(
-            f"cl_{name}_cut", counting(compare(name), calls), ["VARCHAR", "VARCHAR", "DOUBLE"], "DOUBLE", type="arrow"
-        )
-    run, rows = engine.run, engine.rows
+class Cost(NamedTuple):
+    """What a statement costs."""
 
-    def traced(do):
-        def go(sql: str, values: dict | None = None):
-            engine.con.execute("SET enable_profiling = 'no_output'")  # each plan kept, none printed
-            before = calls[0]
-            try:
-                return do(sql, values)
-            finally:
-                plan = json.loads(engine.con.get_profiling_information())
-                engine.con.execute("RESET enable_profiling")
-                out.append(cost(engine, sql, plan, calls[0] - before))
-
-        return go
-
-    engine.run, engine.rows = traced(run), traced(rows)
-    return out
+    label: str  # its first line
+    billed: float  # bytes
+    rows: float  # those every step of its plan produced
+    calls: float  # of the comparisons
 
 
-def counting(f, calls: list[int]):  # a twin that counts the rows it is called on
-    def counted(a, b, t):
-        calls[0] += len(a)
-        return f(a, b, t)
+class Measured(DuckDB):
+    """A DuckDB engine that keeps what each statement it runs would cost on BigQuery (`costs`)."""
 
-    return counted
+    def __init__(self) -> None:
+        super().__init__()
+        self.costs: list[Cost] = []
+        self.calls = 0  # of the comparisons BigQuery runs in JavaScript: each but its own EDIT_DISTANCE
+        for name in (x for x in FUNCTIONS if x not in BUILT_IN):
+            self.con.execute(f"DROP MACRO IF EXISTS cl_{name}_cut")
+            twin = self.counted(compare(name))
+            self.con.create_function(f"cl_{name}_cut", twin, ["VARCHAR", "VARCHAR", "DOUBLE"], "DOUBLE", type=ARROW)
+
+    def counted(self, twin: Callable[..., pa.Array]) -> Callable[..., pa.Array]:
+        """Return the comparison, counting the rows it is called on."""
+
+        def call(a: pa.Array, b: pa.Array, threshold: pa.Array) -> pa.Array:
+            self.calls += len(a)
+            return twin(a, b, threshold)
+
+        return call
+
+    def run(self, sql: str, values: method.Values | None = None) -> None:
+        """Run a statement, keeping its cost."""
+        with self.measuring(sql):
+            super().run(sql, values)
+
+    def rows(self, sql: str, values: method.Values | None = None) -> list[Row]:
+        """Return a query's rows, keeping its cost."""
+        with self.measuring(sql):
+            return super().rows(sql, values)
+
+    @contextlib.contextmanager
+    def measuring(self, sql: str) -> Iterator[None]:
+        """Run what follows with DuckDB keeping its plan, and add the plan's cost to `costs`."""
+        self.con.execute("SET enable_profiling = 'no_output'")  # each plan kept, none printed
+        before = self.calls
+        try:
+            yield
+        finally:
+            plan = json.loads(self.con.get_profiling_information())
+            self.con.execute("RESET enable_profiling")
+            self.costs.append(cost(self, sql, plan, self.calls - before))
 
 
-def cost(engine: DuckDB, sql: str, plan: dict, calls: int) -> dict:
+def cost(engine: DuckDB, sql: str, plan: dict[str, Any], calls: int) -> Cost:
     """Return what a statement costs: the bytes BigQuery would bill, the rows its plan produced, its calls."""
     code = (line.strip() for line in sql.splitlines())
     label = next((line for line in code if line and not line.startswith("--")), "")
@@ -85,13 +108,12 @@ def cost(engine: DuckDB, sql: str, plan: dict, calls: int) -> dict:
         ]
         ((size,),) = engine.con.execute(f'SELECT {" + ".join(sizes) or "0 * COUNT(*)"} FROM "{table}"').fetchall()
         billed += max(10 * MB, float(size or 0))
-    rows = plan.get("query", {}).get("total_intermediate_rows", 0)
-    return dict(label=label[:70], billed=billed, rows=rows, calls=calls)
+    return Cost(label[:70], billed, plan.get("query", {}).get("total_intermediate_rows", 0), calls)
 
 
-def scanned(plan: dict) -> dict[str, set[str]]:
+def scanned(plan: dict[str, Any]) -> dict[str, set[str]]:
     """Return each table a plan scans, with the words its scans name: their columns, and those their filters read."""
-    scans = defaultdict(set)
+    scans: dict[str, set[str]] = defaultdict(set)
     steps = list(plan.get("operator", []))
     while steps:
         step = steps.pop()
@@ -109,62 +131,77 @@ def scanned(plan: dict) -> dict[str, set[str]]:
     return scans
 
 
-def build(path: Path) -> dict[str, list[dict]]:  # stage → its statements' costs
-    engine = DuckDB()
+def build(path: Path) -> dict[str, list[Cost]]:
+    """Return what each statement of a build costs, then of a match at keep_from (every pair kept, the most a match
+    reads), by stage."""
+    engine = Measured()
     engine.name = "bigquery"  # the statements BigQuery runs: DuckDB's own (input_head, spent tables dropped) aside
-    got = measured(engine)
-    nayose.records(engine, [path])
-    stages = {"records": list(got)}
-    got.clear()
-    nayose.fit(engine)
-    stages["fit"] = list(got)
-    got.clear()
-    nayose.score(engine)
-    stages["score"] = list(got)
-    got.clear()
-    nayose.decide(engine, [])
-    stages["decide"] = list(got)  # the build's last step: its entities, no decision given
-    got.clear()
-    nayose.match(engine, float(method.config()["score"]["keep_from"]))
-    stages["match"] = list(got)  # at keep_from: every pair kept, the most a match run reads
+    keep_from = float(method.config()["score"]["keep_from"])
+    stages: dict[str, Callable[[], None]] = {
+        "records": lambda: nayose.records(engine, [path]),
+        "fit": lambda: nayose.fit(engine),
+        "score": lambda: nayose.score(engine),
+        "decide": lambda: nayose.decide(engine, []),
+        "match": lambda: nayose.match(engine, keep_from),
+    }
+    costs = {}
+    for stage, run in stages.items():
+        engine.costs = []
+        run()
+        costs[stage] = engine.costs
     engine.close()
-    return stages
+    return costs
 
 
-KINDS = ("billed", "rows", "calls")
+def total(costs: list[Cost]) -> Cost:
+    """Return the sum of some statements' costs."""
+    return Cost("", sum(x.billed for x in costs), sum(x.rows for x in costs), sum(x.calls for x in costs))
 
 
-def project(x1: float, x2: float, n1: int, n2: int) -> float:  # x at N = 1B from x1 at n1 and x2 at n2, as x ≈ a·N^b
-    b = math.log(x2 / x1) / math.log(n2 / n1) if x1 and x2 else 1.0
-    return x2 * (1e9 / n2) ** b if x2 else 0.0
+def at_a_billion(small: list[Cost], large: list[Cost], n1: int, n2: int) -> Cost:
+    """Return some statements' cost at 1B records, each as a·N^b from its costs at n1 and n2 records."""
+
+    def grown(x1: float, x2: float) -> float:
+        b = math.log(x2 / x1) / math.log(n2 / n1) if x1 and x2 else 1.0
+        at: float = x2 * (1e9 / n2) ** b
+        return at
+
+    return total(
+        [
+            Cost("", grown(x.billed, y.billed), grown(x.rows, y.rows), grown(x.calls, y.calls))
+            for x, y in zip(small, large, strict=True)
+        ]
+    )
 
 
 def main(files: list[str]) -> None:
+    """Print each file's costs by stage, with the costliest statements, then what two files say of 1B records."""
     runs = []
     for f in map(Path, files):
-        stages, n = build(f), DuckDB().value(f"SELECT COUNT(*) FROM read_parquet({sql_text(str(f))})")
-        runs.append((n, stages))
+        costs, n = build(f), DuckDB().value(f"SELECT COUNT(*) FROM read_parquet({sql_text(str(f))})")
+        runs.append((n, costs))
         print(f"\n{f.name}: {n:,} records")
-        for stage, statements in stages.items():
-            total = {k: sum(s[k] for s in statements) for k in KINDS}
+        for stage, statements in costs.items():
+            whole = total(statements)
+
+            def share(x: Cost, whole: Cost = whole) -> float:  # of the stage's bytes, rows and calls, added
+                return sum(part / of for part, of in zip(x[1:], whole[1:], strict=True) if of)
+
             print(
-                f"  {stage}: {total['billed'] / MB:,.0f} MB billed (${total['billed'] / TIB * PRICE_PER_TIB:,.3f}), {total['rows']:,} rows, "
-                f"{total['calls']:,} comparison calls, {len(statements)} statements; the costliest, by their shares of the three:"
+                f"  {stage}: {whole.billed / MB:,.0f} MB billed (${whole.billed / TIB * PRICE_PER_TIB:,.3f}), "
+                f"{whole.rows:,} rows, {whole.calls:,} comparison calls, {len(statements)} statements; "
+                "the costliest, by their shares of the three:"
             )
-            for s in sorted(statements, key=lambda s: sum(s[k] / total[k] for k in KINDS if total[k]), reverse=True)[
-                :5
-            ]:
-                print(f"    {s['billed'] / MB:9,.0f} MB {s['rows']:>13,} rows {s['calls']:>11,} calls  {s['label']}")
+            for x in sorted(statements, key=share, reverse=True)[:5]:
+                print(f"    {x.billed / MB:9,.0f} MB {x.rows:>13,} rows {x.calls:>11,} calls  {x.label}")
     if len(runs) > 1:
         (n1, small), (n2, large) = sorted(runs, key=lambda r: r[0])[-2:]
         print("\nAt 1,000,000,000 records: each statement's cost ≈ a·N^b (b from the two largest files), summed:")
         for stage in large:
-            at = {
-                k: sum(project(x[k], y[k], n1, n2) for x, y in zip(small[stage], large[stage], strict=True))
-                for k in KINDS
-            }
+            x = at_a_billion(small[stage], large[stage], n1, n2)
             print(
-                f"  {stage}: {at['billed'] / TIB:,.1f} TiB billed (${at['billed'] / TIB * PRICE_PER_TIB:,.0f}), {at['rows']:,.0f} rows, {at['calls']:,.0f} comparison calls"
+                f"  {stage}: {x.billed / TIB:,.1f} TiB billed (${x.billed / TIB * PRICE_PER_TIB:,.0f}), "
+                f"{x.rows:,.0f} rows, {x.calls:,.0f} comparison calls"
             )
 
 
