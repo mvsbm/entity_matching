@@ -3,7 +3,7 @@
 -- batch's pairs.
 --
 -- Reads: records, this_batch, set_aside, gold, decisions, cands, batch_pairs and batch_scored (score.sql), key_blocks,
--- gated and generators. nayose.report_text reads placeholders, model, fit and key_plan (score.sql) itself.
+-- gated and generators. reporting.report_text reads placeholders, model, fit and key_plan (score.sql) itself.
 -- Values:
 --   @looks      as JSON, the regular expression that each field's values look like (config.toml [report.looks],
 --               and for company_name the legal forms)
@@ -13,7 +13,7 @@
 --   @oversized  how many records make a block oversized
 --   @sample_records, @patterns_shown   the records FIELDS samples, and the patterns each band shows (config.toml
 --               [report])
--- Writes (read by nayose.report_text, here or after a BigQuery procedure): report_counts, report_fields,
+-- Writes (read by reporting.report_text, here or after a BigQuery procedure): report_counts, report_fields,
 -- report_scores, report_patterns, report_generators, report_entities.
 
 

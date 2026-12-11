@@ -107,7 +107,7 @@ CREATE OR REPLACE TEMP FUNCTION unlisted(v STRING) RETURNS STRING AS (
 -- read_value returns a value as read, with section 1's fixes in order: unlisted; then it removes control characters,
 -- zero-width characters and BOMs, and makes each run of tabs and line breaks one space; then it writes CHR(1) for a
 -- null token; then the two number steps. Last, NULLIF makes CHR(1) missing. No other value holds CHR(1) by then, as
--- the controls are gone. null_regex is the regex that nayose.null_regex makes of [input] nulls, and it also matches a
+-- the controls are gone. null_regex is the regex that method.null_regex makes of [input] nulls, and it also matches a
 -- value of spaces alone. The parameter isn't named nulls, a word BigQuery reserves.
 CREATE OR REPLACE TEMP FUNCTION read_value(v STRING, numeric BOOL, null_regex STRING) RETURNS STRING AS (
   NULLIF(whole_number(cut_short_marked(REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(unlisted(v),
