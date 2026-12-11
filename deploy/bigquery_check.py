@@ -158,9 +158,9 @@ class Both:
 
 def files(folder: Path, entities: int) -> tuple[dict[str, Path], str]:
     """Write the jobs' files from the tests' generated population (tests/conftest.py's), as
-    tests/functional/test_results.py makes its runs: the first half, with two crowds of 70 (one
-    block the gate skips, one it lists); the rest, with 70 records of one phone number, a placeholder the update finds,
-    so records are made again.
+    tests/functional/test_results.py makes its runs: the first half, with two crowds of 70 (one block the gate skips,
+    one it lists); the rest, with 70 records of one phone number, a placeholder the update finds, so records are made
+    again.
 
     Return them, and a name of the first file's, for a typed lookup.
     """
