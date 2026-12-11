@@ -17,7 +17,6 @@ from typing import Any, NamedTuple
 import pandas as pd
 import pyarrow.parquet as pq
 import pytest
-import sqlglot
 
 import nayose
 import nayose.__main__ as commands
@@ -122,16 +121,6 @@ def test_a_build_s_report_says_how_people_can_review_it(built: Built) -> None:
         f"none yet: python -m nayose match --out RUN --threshold {keep_from:g} --sample N lists N pairs "
         "across the bands for people to decide; python -m nayose decide FILE --out RUN reads them back\n\n"
     )
-
-
-def test_a_build_leaves_its_model_for_a_build_on_bigquery(built: Built) -> None:
-    """docs/console.md: run there, it makes the table given_model, whose model the build keeps."""
-    sql = (built.folder / "bigquery_model.sql").read_text(encoding="utf-8")
-
-    literal = sqlglot.parse_one(sql, read="bigquery").find(sqlglot.exp.Literal)
-
-    assert literal is not None
-    assert [(literal.this,)] == query(built.folder, "SELECT fitted FROM fit")
 
 
 def test_a_build_refuses_a_folder_that_holds_a_run(job: Job, built: Built, run: Path) -> None:

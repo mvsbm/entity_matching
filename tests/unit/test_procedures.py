@@ -177,19 +177,6 @@ def test_every_job_after_a_build_refuses_a_run_another_method_built(procedures: 
     assert check in procedures["match"]
 
 
-def test_a_build_keeps_the_model_of_given_model_where_that_table_is_there(procedures: dict[str, str]) -> None:
-    """It is a model learned elsewhere, as bigquery_model.sql holds a build's."""
-    build = procedures["build"]
-    given = (
-        "IF v_new_run AND EXISTS (SELECT 1 FROM `p.run`.INFORMATION_SCHEMA.TABLES WHERE table_name = 'given_model') "
-        "THEN\nSET v_refit = FALSE;\nCREATE OR REPLACE TABLE `p.run`.fit AS SELECT"
-    )
-
-    assert build.index("DROP TABLE IF EXISTS `p.run`.fit;") < build.index(given) < build.index("fit_sample AS")
-    assert "(SELECT fitted FROM `p.run`.given_model) AS fitted;" in build
-    assert "`p.run`.records WHERE v_refit" in build, "the build reads v_refit as it runs: the deploy didn't decide it"
-
-
 def test_a_view_names_its_tables_with_their_dataset(procedures: dict[str, str]) -> None:
     (view,) = re.findall(r"CREATE OR REPLACE VIEW [^;]*", procedures["build"])
 

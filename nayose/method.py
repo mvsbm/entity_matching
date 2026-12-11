@@ -40,7 +40,7 @@ UNCHANGED = (
     f"ERROR('{CHANGED}; build the run again'), 0)"
 )
 # the fit table holding a model fitted elsewhere (@fitted, what a fit returned), which fit.sql keeps and measures the u
-# of: a build given a model (fit), and on BigQuery a build where the dataset holds given_model (nayose.procedures)
+# of: nayose.fit's, given a model (scripts/benchmark.py's)
 GIVEN_FIT = (
     "CREATE OR REPLACE TABLE fit AS SELECT CAST(NULL AS FLOAT64) AS probability, CAST(NULL AS INT64) AS "
     "fit_records, CAST(NULL AS INT64) AS records, CAST(NULL AS FLOAT64) AS prior_bits, "

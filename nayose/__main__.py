@@ -10,9 +10,8 @@
     python -m nayose lookup --out runs/main FULL_NAME_KANA=ヤマダタロウ PHONE_NUM_4=1234
     python -m nayose lookup --out runs/main --file people.parquet  each record of a file looked up
 
-A run is a folder: run.duckdb (its tables), report.txt, matched/, and bigquery_model.sql (the build's model, for a
-build on BigQuery to keep: docs/console.md). A job that writes takes the folder's lock, works
-on a copy of run.duckdb, and puts the copy in place whole when it is done. So a run is never half written, and readers
+A run is a folder: run.duckdb (its tables), report.txt and matched/. A job that writes takes the folder's lock, works on
+a copy of run.duckdb, and puts the copy in place whole when it is done. So a run is never half written, and readers
 never wait: a match works on a copy of its own, and a lookup reads the run itself, read-only (on Windows, a copy).
 
 Each job prints one JSON object on stdout, and each stage, as it ends, one JSON line on stderr. In a terminal, a build
@@ -43,12 +42,10 @@ import pyarrow.parquet as pq
 import nayose
 import nayose.lookup
 from nayose import method, reporting
-from nayose.engines import DuckDB, bigquery_literal, sql_text
+from nayose.engines import DuckDB, sql_text
 from nayose.method import InputError
-from nayose.procedures import CONSOLE_DATASET, GIVEN_MODEL
 
 RUN = "run.duckdb"
-BIGQUERY_MODEL = "bigquery_model.sql"  # a build's model, as BigQuery's build keeps it (docs/console.md)
 Result = dict[str, typing.Any]  # what a job prints, as JSON
 
 
@@ -344,22 +341,9 @@ def build(a: argparse.Namespace) -> Result:
             engine.con.execute(f"CREATE TABLE decisions AS SELECT * FROM read_parquet({sql_text(decisions_file)})")
             Path(decisions_file).unlink()
         nayose.build(engine, given, timed=functools.partial(timed, steps))
-        (out / BIGQUERY_MODEL).write_text(bigquery_model(engine.value("SELECT fitted FROM fit")), encoding="utf-8")
         n = engine.value("SELECT COUNT(*) FROM records")
         report(engine, out, steps, "build")
     return dict(records=n, seconds=round(sum(steps.values()), 1), steps=steps)
-
-
-def bigquery_model(fitted: str) -> str:
-    """Return the statement that gives a BigQuery run the model `fitted` (what a fit returned), in the dataset
-    data/console's files name (CONSOLE_DATASET): its build then keeps that model and learns none. The model holds rates
-    and counts, no record's value."""
-    return (
-        "-- nayose's model, learned by a build on a PC. In the BigQuery console, replace YOUR_PROJECT with your\n"
-        "-- project ID and run it: each build(TRUE) then keeps this model (docs/console.md).\n"
-        f"CREATE OR REPLACE TABLE `{CONSOLE_DATASET}`.{GIVEN_MODEL} AS "
-        f"SELECT {bigquery_literal(fitted)} AS fitted;\n"
-    )
 
 
 def saved_decisions(out: Path) -> str | None:
