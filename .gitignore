@@ -6,9 +6,6 @@ __pycache__/
 .DS_Store
 Thumbs.db
 
-# the name model written beside itself and renamed over it, left by a write cut short
-*.tmp.npz
-
 # Generated data: rebuilt by scripts/generate.py.
 # data/reference/ stays tracked: the generator's frozen snapshot of public sources (see its SOURCES.md).
 data/medallion/bronze/
