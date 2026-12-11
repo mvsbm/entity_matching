@@ -235,7 +235,7 @@ def test_a_sample_takes_pairs_from_low_and_high_points(job: Job, run: Path) -> N
 
 @pytest.fixture
 def decided(job: Job, run: Path, tmp_path: Path) -> pd.DataFrame:
-    """Return three pairs of the run's match table at 6 points, which a decide has told the run are matches."""
+    """Return three pairs of the run's match table at 6 points. The file decided.parquet calls each a match."""
     _, said = job("match", "--out", run, "--threshold", 6)
     pairs = table(said["into"]).head(3).assign(decision="match")[["id_l", "id_r", "decision"]]
     pairs.to_parquet(tmp_path / "decided.parquet", index=False)

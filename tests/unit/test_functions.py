@@ -18,10 +18,8 @@ from tests.helpers import check_recorded, customer, records_of, short_hash
 
 KANA = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲンガギグゲゴー"
 LATIN = "abcdefgh0123"
-EXACT = {
-    True: "0",
-    False: "99",
-}  # for a similarity, for a distance: a threshold every pair passes, so each score is exact
+# a threshold every pair passes, so each score is exact: for a similarity (True), and for a distance
+EXACT = {True: "0", False: "99"}
 
 
 @pytest.fixture(scope="module")
