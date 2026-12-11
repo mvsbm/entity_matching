@@ -16,6 +16,7 @@ build reads the table input_records, which data/console/run.sql makes, in place 
 Google account is needed to make it. data/console/deploy.sql is written so:
 
     python deploy/deploy.py YOUR_PROJECT.cif_dm_masked_data --sql data/console
+
 Runs as nayose-deployer (deploy/Jenkinsfile).
 """
 
