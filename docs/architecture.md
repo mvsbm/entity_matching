@@ -184,7 +184,8 @@ generator, and L + 1 a deletion generator).
 aside (`set_aside`, with the reason) when it has no ID, is already in the run, or shares its ID with different content.
 Each field is standardized by its chain: NFKC, kana folded, the address cut to its street. A name in a person
 field and the company field is kept once: in the company field if it holds a written legal form, else in the person
-fields. The file's person-or-company flag is not read. A value held by
+fields. Where the file says whose record it is
+(`PERSON_ORG_CODE`), the mapping fills that one's fields alone. A value held by
 too many records and customers to be evidence is a placeholder, and the record reads it as missing. Placeholders are
 counted over the run's records and the batch's together, which is the `O(N)` term. Finally the copies that the keys
 and comparisons read are made.
