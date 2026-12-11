@@ -99,7 +99,7 @@ A decision is stored (`decisions`: `id_l`, `id_r`, `decision`, `why`, `round`, `
 `scripts/generate.py` writes a population from `config/generator.toml` and the reference data, split by household into `train`, `val` and `test`:
 
 ```
-data/reference/*.json                    public reference data, tracked (SOURCES.md: sources, licences, steps)
+data/reference/*.parquet                 public reference data, tracked (SOURCES.md: sources, licences, steps)
 data/medallion/bronze/<split>.parquet    records as they arrive              scripts/generate.py
 data/labels/<split>.parquet              each record's entity and household  scripts/generate.py
 data/artifacts/benchmark/cost_<N>/       records.parquet and run/, a run     scripts/benchmark.py
