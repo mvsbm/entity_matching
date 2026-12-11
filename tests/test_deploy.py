@@ -15,12 +15,13 @@ import pytest
 import sqlglot
 
 import nayose
+from nayose import method
 from nayose.engines import bigquery_literal
 from nayose.procedures import ARGUMENTS, functions, in_dataset, procedures, stubs
 from test_sql import reserved
 
 DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
-CODE = nayose.NOT_CODE  # comments and strings: what isn't code
+CODE = method.NOT_CODE  # comments and strings: what isn't code
 FILE_BUDGET = 92  # the most tracked files the repository holds: CONTRIBUTING.md, rule 10
 
 
@@ -103,7 +104,7 @@ def test_each_job_is_a_procedure_of_its_stages_with_every_value_it_reads_declare
         r"IF v_new_run THEN\n[\s\S]*?;\nEND IF", "", jobs["build"]
     )  # build(FALSE): an update, the build's model
     assert "DROP TABLE" not in update and "fit_model(" not in update and "TABLE `p.run`.method" not in update
-    unchanged = in_dataset(nayose.UNCHANGED, "p.run").split("@fingerprint")[
+    unchanged = in_dataset(method.UNCHANGED, "p.run").split("@fingerprint")[
         0
     ]  # every job after a build refuses a run another method built
     assert f"ELSE\n{unchanged}" in jobs["build"] and all(unchanged in jobs[j] for j in ("decide", "match"))
@@ -113,7 +114,7 @@ def test_each_job_is_a_procedure_of_its_stages_with_every_value_it_reads_declare
     assert not [
         j for j, sql in jobs.items() if re.search(r"\bLIMIT (?!\d)", CODE.sub("", sql))
     ]  # a number: no variable there
-    assert f"LIMIT {nayose.config()['fit']['fit_records']})" in jobs["build"]
+    assert f"LIMIT {method.config()['fit']['fit_records']})" in jobs["build"]
     # given no decisions: decide.sql's statements that read given aren't there at all
     assert (
         "given" not in re.findall(r"\bFROM\s+(?:`p\.run`\.)?(\w+)", CODE.sub("", jobs["build"]))
@@ -322,12 +323,12 @@ def test_the_smoke_run_makes_every_column_the_mapping_reads_and_checks_each_colu
     assert made.this.sql(dialect="bigquery") == f"`{CONSOLE_DATASET}.input_records`"  # what deploy.sql reads
     deploy = (DEPLOY.parent / "data" / "console" / "deploy.sql").read_text(encoding="utf-8")
     assert not re.search(rf"`{CONSOLE_DATASET}`\.input\b", deploy), "deploy.sql reads a table input the run lacks"
-    assert set(nayose.config()["input"]["columns"]) <= {a.alias for a in made.find_all(sqlglot.exp.Alias)}
+    assert set(method.config()["input"]["columns"]) <= {a.alias for a in made.find_all(sqlglot.exp.Alias)}
     checked = {lit.this for lit in check.find_all(sqlglot.exp.Literal) if lit.is_string}
-    read = {c.name for c in made.find_all(sqlglot.exp.Column)} - {"*", *nayose.config()["input"]["lists"]}
+    read = {c.name for c in made.find_all(sqlglot.exp.Column)} - {"*", *method.config()["input"]["lists"]}
     assert read <= checked, f"statement 1 doesn't check {read - checked}"
     assert set(re.findall(r"`(YOUR_PROJECT\.\w+)", text)) == {CONSOLE_DATASET} == {"YOUR_PROJECT.cif_dm_masked_data"}
-    assert re.findall(r"\.match\((.*?)\)", text) == [str(float(nayose.config()["score"]["keep_from"]))]  # the floor
+    assert re.findall(r"\.match\((.*?)\)", text) == [str(float(method.config()["score"]["keep_from"]))]  # the floor
 
 
 def test_data_console_holds_what_scripts_console_files_writes(tmp_path):  # docs/console.md's first test, never stale
@@ -346,13 +347,13 @@ def test_data_console_holds_what_scripts_console_files_writes(tmp_path):  # docs
         )
     full = (kept / "full_run.sql").read_text(encoding="utf-8")
     assert "LIMIT" not in full and "match(-7.0)" in full and f"SELECT * FROM `{CONSOLE_DATASET}`.matched" not in full
-    lists = set(nayose.config()["input"]["lists"])
+    lists = set(method.config()["input"]["lists"])
     for name in (
         "synthetic_first.parquet",
         "synthetic_batch.parquet",
     ):  # what the mapping reads: text, or lists of text
         schema = pq.read_schema(kept / name)
-        assert schema.names == nayose.config()["input"]["columns"]
+        assert schema.names == method.config()["input"]["columns"]
         assert {str(f.type) for f in schema if f.name not in lists} <= {"string", "large_string"}
         assert all(str(f.type.value_type) in {"string", "large_string"} for f in schema if f.name in lists)
 
@@ -506,7 +507,7 @@ class Tables(
             elif s.startswith("CALL `p.run`."):
                 if self.fails[:1] == ["changed"]:  # UNCHANGED: refused before the procedure writes anything
                     self.fails.pop(0)
-                    raise RuntimeError(f"Query error: {nayose.CHANGED}; build the run again at [1:1]")
+                    raise RuntimeError(f"Query error: {method.CHANGED}; build the run again at [1:1]")
                 if self.fails[:1] == ["refused over lines"]:  # a refusal whose message holds a line break
                     self.fails.pop(0)
                     raise RuntimeError(
@@ -705,7 +706,7 @@ def test_a_job_on_bigquery_is_all_or_nothing_and_says_how_each_way_it_ends(monke
     code, said = ends(changed, ["p.run", "update", "gs://b/y.parquet"])
     assert (
         code == 2
-        and nayose.CHANGED in said["error"]
+        and method.CHANGED in said["error"]
         and said["fix"] == nayose.build_again("update")
         and changed.tables == before
     )
@@ -766,9 +767,10 @@ def test_a_job_on_bigquery_is_all_or_nothing_and_says_how_each_way_it_ends(monke
     died = Tables(
         before, made
     )  # a job whose process died, its procedure run: the next job refuses; undo waits for it, then undoes
-    assert run.begin(run.BigQuery("p.run", client=died, bigquery=MODULE), "p.run", "build") is not None
-    died.query("CALL `p.run`.build(TRUE)", job_retry=None)
-    died.running = {"s1"}  # its procedure still running
+    with monkeypatch.context() as killed, pytest.raises(KeyboardInterrupt):
+        killed.setattr(run, "finished", interrupt)
+        run.main(build, client=died, bigquery=MODULE)
+    died.running = {died.mark["session"]}  # its procedure still running
     assert ends(died, ["p.run", "match", "8"])[0] == 75 and not [
         s for s in died.sent if s.startswith("CALL `p.run`.match")
     ]
@@ -802,7 +804,7 @@ def test_python_s_statements_on_bigquery_call_the_deploy_s_functions_and_make_no
 
 
 def test_every_function_python_calls_on_bigquery_is_one_the_deploy_makes():  # else a lookup would call one never made
-    from nayose import SQL
+    from nayose.method import SQL
 
     made = {
         re.search(r"FUNCTION `p\.run`\.(\w+)\(", s)[1] for s in procedures("p.run") if "CREATE OR REPLACE FUNCTION" in s
@@ -864,5 +866,5 @@ def test_the_sandbox_check_sends_each_dml_statement_as_ddl_that_leaves_the_same_
         "CREATE OR REPLACE TABLE t CLUSTER BY id AS"
     )
     for job in [s for s in procedures("p.run") if "CREATE OR REPLACE PROCEDURE" in s]:  # every job's, none left
-        sent = ";\n".join(check.as_ddl(x, set()) for x in nayose.statements(job + ";"))
+        sent = ";\n".join(check.as_ddl(x, set()) for x in method.statements(job + ";"))
         assert not check.DML.search(re.sub(r"--[^\n]*", "", sent)), job[:60]

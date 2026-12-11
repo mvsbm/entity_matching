@@ -25,7 +25,9 @@ import numpy as np
 import pandas as pd
 
 import nayose
-from nayose import COMPARISONS, LEAD, WRITE, Engine, InputError, values_of
+from nayose import method
+from nayose.engines import Engine
+from nayose.method import COMPARISONS, LEAD, WRITE, InputError, values_of
 
 QUERY = "￿asked"  # the ID of a record typed in: no record has it, and it sorts after every ID
 SHOWN = ("full_name", "person_name", "company_name", "address", "postal_code", "phone", "birth_date", "customer_id")
@@ -65,7 +67,7 @@ def lookup(
     whose keys listed it: at most `most` of them, else the closest record. It also gives the record as compared, and
     what each generator looked up.
     """
-    c = nayose.config()
+    c = method.config()
     at_least = float(c["lookup"]["at_least"] if at_least is None else at_least)
     most = int(c["lookup"]["most"] if most is None else most)
     if (record is None) == (values is None):
@@ -154,7 +156,7 @@ def score_asked(engine: Engine, asked: Asked, ids: set, blocks: dict, at_least: 
 
 def found(own: Engine, asked: Asked, at_least: float) -> Found:
     """Run lookup.sql on the scored temporary tables, and return what it finds."""
-    c = nayose.config()
+    c = method.config()
     nayose.stage(
         own,
         "lookup",
@@ -213,7 +215,7 @@ def temporary(sql: str, made: set) -> str | None:
         if READ_OR_TEMP.match(sql):
             return sql
         raise ValueError(f"a lookup can't tell what this statement writes, so it isn't run: {sql.strip()[:80]}")
-    verb, table = nayose.verb_of(head), head["table"]
+    verb, table = method.verb_of(head), head["table"]
     if verb == "CREATE TABLE IF NOT EXISTS" and table in made:
         return None
     if verb.startswith("CREATE"):
@@ -241,7 +243,7 @@ def score(
     """
     copy_run(own, ids, sized)
     add_asked(own, asked)
-    own.run(nayose.statement_making("fit", "compared"))  # the columns score compares: fit.sql's view
+    own.run(method.statement_making("fit", "compared"))  # the columns score compares: fit.sql's view
     nayose.stage(own, "functions")
     nayose.stage(own, "score", until=until, **(values_of("score", lookup=True) | {"outside": outside}))
 
@@ -273,20 +275,21 @@ def add_asked(own: Engine, asked: Asked) -> None:
         own.run("UPDATE records SET batch = (SELECT batch FROM this_batch) WHERE id = @id", {"id": asked.record})
         own.run("CREATE OR REPLACE TEMP TABLE redone AS SELECT * FROM records WHERE FALSE")  # no record is made again
         return
-    inputs, values = nayose.config()["input"], asked.values or {}
-    given = list(({x: values.get(x) for x in inputs["columns"]} | {inputs["id"]: QUERY}).items())
-    listed = {x.casefold() for x in inputs["lists"]}
-
-    def cell(i: int, x: str, v: object) -> str:  # a value of a list column is a list of that one item
-        one = "NULL" if v is None else f"@v{i}"
-        return f"ARRAY<STRING>[{'' if v is None else one}]" if x.casefold() in listed else f"CAST({one} AS STRING)"
-
-    cells = ", ".join(f"{cell(i, x, v)} AS `{x}`" for i, (x, v) in enumerate(given))
+    inputs, values = method.config()["input"], asked.values or {}
+    given = {x: values.get(x) for x in inputs["columns"]} | {inputs["id"]: QUERY}
+    lists = {x.casefold() for x in inputs["lists"]}
+    read = {x: f"@v{i}" if given[x] is not None else "" for i, x in enumerate(given)}  # each value's parameter, if any
+    cells = [  # a value of a list column is a list of that one item
+        (f"ARRAY<STRING>[{v}]" if x.casefold() in lists else f"CAST({v or 'NULL'} AS STRING)") + f" AS `{x}`"
+        for x, v in read.items()
+    ]
     own.run(
-        f"CREATE OR REPLACE TEMP TABLE input AS SELECT {cells}",
-        {f"v{i}": str(v) for i, (_, v) in enumerate(given) if v is not None},
+        f"CREATE OR REPLACE TEMP TABLE input AS SELECT {', '.join(cells)}",
+        {v.removeprefix("@"): str(given[x]) for x, v in read.items() if v},
     )
-    nayose.map_and_clean(own, lookup=True)
+    nayose.stage(own, "functions")
+    nayose.stage(own, "mapping", **values_of("mapping"))
+    nayose.stage(own, "records", **values_of("records", lookup=True))
     filled = f"SELECT COUNT(*) FROM records WHERE id = @id AND COALESCE({', '.join(SHOWN)}) IS NOT NULL"
     if not own.value(filled, {"id": QUERY}):
         shown = [f"{k}={v}" for k, v in values.items() if v not in (None, "")]

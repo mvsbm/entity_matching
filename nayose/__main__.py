@@ -42,8 +42,9 @@ import pyarrow.parquet as pq
 
 import nayose
 import nayose.lookup
-from nayose import InputError, reporting
+from nayose import method, reporting
 from nayose.engines import DuckDB, bigquery_literal, sql_text
+from nayose.method import InputError
 from nayose.procedures import CONSOLE_DATASET, GIVEN_MODEL
 
 RUN = "run.duckdb"
@@ -109,15 +110,21 @@ def estimate(
     DuckDB says (-1: it can't). The pace is the time the done ones took, the job's own work between statements in it,
     over their weight: on a machine twice as slow as the weights', the time left doubles.
     """
-    weight = lambda key: weights.get(key, OTHER)  # noqa: E731
     total = sum(weights.values()) + sum(OTHER for key in done if key not in weights)
-    behind = sum(weight(key) for key in done)
-    now = weight(running) if running else 0.0
-    pace = (elapsed - running_for) / behind if behind >= 0.02 * total else None
-    share = percent / 100 if percent > 0 else min(running_for / (pace * now), 0.95) if pace and now else 0.0
-    now_left = running_for * (1 - share) / share if percent >= 5 else max(pace * now - running_for, 0.0) if pace else 0
-    left = pace * max(total - behind - now, 0.0) + now_left if pace else None
-    over = bool(pace and now and percent < 5 and running_for > pace * now + 3)
+    behind = sum(weights.get(key, OTHER) for key in done)
+    now = weights.get(running, OTHER) if running else 0.0
+    if behind < 0.02 * total or elapsed <= running_for:
+        return min((behind + now * max(percent, 0.0) / 100) / total, 1.0), None, False
+    pace = (elapsed - running_for) / behind
+    expected = pace * now  # the running statement's seconds
+    if percent >= 5:
+        share = percent / 100
+        now_left = running_for * (1 - share) / share
+    else:
+        share = min(running_for / expected, 0.95) if expected else 0.0
+        now_left = max(expected - running_for, 0.0)
+    left = pace * max(total - behind - now, 0.0) + now_left
+    over = percent < 5 and running_for > expected + 3
     return min((behind + now * share) / total, 1.0), left, over
 
 
@@ -200,32 +207,31 @@ class Progress:
     def draw(self) -> None:
         """Draw the line twice a second, until the job ends."""
         while not self.stop.wait(0.5):
-            with self.lock:
-                done, (key, since) = set(self.done), self.running or (None, 0.0)
-            percent = -1.0
-            if key and key != "report":  # the report is many statements: DuckDB's share is one's
-                with contextlib.suppress(Exception):  # the statement may end as it is asked
-                    percent = self.engine.con.query_progress()
-            now = time.perf_counter()
-            running_for, elapsed = now - since if key else 0.0, now - self.began
-            share, left, over = estimate(self.weights, done, key, running_for, elapsed, percent)
-            tail = (
-                "working out the time left"
-                if left is None
-                else f"this step is past its estimate, then about {clock(left)}"
-                if over and left >= 1
-                else "this step is past its estimate"
-                if over
-                else f"about {clock(left)} left"
-            )
-            text = f"[{'#' * round(share * 20):-<20}] {share:4.0%}  {clock(elapsed)} so far | {tail}" + (
-                f" | now: {key} ({clock(running_for)})" if key else ""
-            )  # ASCII: any console's code page
-            columns = width()
+            text, columns = self.line(), width()
             with DRAWING:
                 if not self.stop.is_set():
                     sys.stderr.write("\r" + text[:columns].ljust(columns))
                     sys.stderr.flush()
+
+    def line(self) -> str:
+        """Return the line as it stands now, in ASCII, which any console's code page holds."""
+        with self.lock:
+            done, (key, since) = set(self.done), self.running or (None, 0.0)
+        percent = -1.0
+        if key and key != "report":  # the report is many statements: DuckDB's share is one's
+            with contextlib.suppress(Exception):  # the statement may end as it is asked
+                percent = self.engine.con.query_progress()
+        now = time.perf_counter()
+        running_for, elapsed = now - since if key else 0.0, now - self.began
+        share, left, over = estimate(self.weights, done, key, running_for, elapsed, percent)
+        if left is None:
+            tail = "working out the time left"
+        elif not over:
+            tail = f"about {clock(left)} left"
+        else:
+            tail = "this step is past its estimate" + (f", then about {clock(left)}" if left >= 1 else "")
+        running = f" | now: {key} ({clock(running_for)})" if key else ""
+        return f"[{'#' * round(share * 20):-<20}] {share:4.0%}  {clock(elapsed)} so far | {tail}{running}"
 
 
 def files(given: str) -> list[Path]:
@@ -432,7 +438,7 @@ def match(a: argparse.Namespace) -> dict:
     with reading(a.out) as engine:
         nayose.unchanged(engine, nayose.build_again("match", a.out))
         nayose.match(engine, a.threshold)
-        band = reporting.band_sql(nayose.values_of("report")["edges"])  # a sample: as many pairs a band, by hash
+        band = reporting.band_sql(method.values_of("report")["edges"])  # a sample: as many pairs a band, by hash
         bands = engine.con.execute(f"SELECT COUNT(DISTINCT {band}) FROM matched").fetchall()[0][0]
         spread = (
             (
@@ -461,7 +467,7 @@ def lookup(a: argparse.Namespace) -> dict:
         find = functools.partial(nayose.lookup.lookup, engine, at_least=a.at_least, most=a.most)
         if not a.file:
             return find(record=a.record, values=values or None)
-        inputs = nayose.config()["input"]
+        inputs = method.config()["input"]
         id_column, columns, out = inputs["id"], set(inputs["columns"]), []
         for rec in pq.read_table(files(a.file)[0]).to_pylist():
             asked = {k: str(v) for k, v in rec.items() if k in columns and k != id_column and v is not None}
@@ -508,7 +514,8 @@ def report(engine: DuckDB, out: Path, steps: dict, job: str) -> None:
     """Write report.txt beside the run: what it holds and how it was made. A progress line counts it a statement."""
     tell, started = nayose.ON_STATEMENT or (lambda *_: None), time.perf_counter()
     tell("report")
-    (out / "report.txt").write_text(reporting.report(engine, steps, job), encoding="utf-8")
+    nayose.stage(engine, "report", **method.values_of("report"))
+    (out / "report.txt").write_text(reporting.report_text(engine, steps, job), encoding="utf-8")
     tell("report", time.perf_counter() - started)
 
 

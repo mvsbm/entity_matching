@@ -20,7 +20,9 @@ is in the build procedure, whose v_lookup is FALSE (values_of), as
 (this_batch is the job's temporary table, so it keeps no dataset).
 """
 
+import hashlib
 import inspect
+import json
 import re
 from collections.abc import Collection
 from pathlib import Path
@@ -29,9 +31,9 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.simplify import simplify
 
-import nayose
-from nayose import TEMP_FUNCTION, WRITE, em, entities, plan
+from nayose import em, entities, method, plan
 from nayose.engines import BUILT_IN, FUNCTIONS, STRINGS, bigquery_literal, bigquery_type, qualified
+from nayose.method import TEMP_FUNCTION, WRITE
 
 
 def stubs(dataset: str) -> list[str]:
@@ -94,7 +96,7 @@ def functions(dataset: str) -> list[str]:
 # step in a session of its own (BigQuery.scratch), writing temporary tables alone.
 # To add a job, change, besides JOBS:
 #   nayose/sql/<stage>.sql   a new stage's file
-#   values_of                what a new stage reads (nayose/__init__.py); the fingerprint hashes each stage named here
+#   values_of                what a new stage reads (nayose/method.py); the fingerprint hashes each stage named here
 #   ARGUMENTS, KEPT          below: the values the procedure takes when called, and the tables a build keeps
 #   the local job and CLI    nayose/__init__.py, nayose/__main__.py
 #   deploy/run.py            call_procedure: the files it loads, the arguments it passes
@@ -127,6 +129,26 @@ UNFINISHED = "deploy: the last deploy did not finish; deploy again"  # what a jo
 KEPT = ("decisions",)  # people's decisions: a build keeps them, as the CLI's build does
 
 
+def fingerprint(mapping_file: Path | None = None) -> str:
+    """Return the hash of what every job after a build needs unchanged since it.
+
+    It covers the code of every stage file and of the input's mapping (code_of: a comment may change), config.toml's
+    values, every function the deploy makes outside the SQL files (functions: the comparisons, the hash, nfkc and the
+    Python UDFs, each its module whole, comments too), and every value the stages read as the Python makes it from
+    config.toml (values_of: the regexes, the kana maps). DuckDB's twins of the comparisons are held to them by
+    tests/test_functions.py. A build stores the hash in the table method; every other job (update, decide, match,
+    lookup) refuses a run whose hash differs. `mapping_file` is the deployment's mapping, where the deploy has one.
+    """
+    digest = hashlib.sha256()
+    for path in [*sorted(method.SQL.glob("*.sql")), mapping_file or method.mapping()]:
+        digest.update(f"{path.name}\0{method.code_of(path.read_text(encoding='utf-8'))}\0".encode())
+    digest.update("\0".join(functions("dataset.d")).encode() + b"\0")  # as the deploy makes them, any dataset alike
+    stages = [stage for job in JOBS.values() for stage, _ in job]
+    values = {"config": method.config()} | {stage: method.values_of(stage) for stage in stages}
+    digest.update(json.dumps(values, sort_keys=True, ensure_ascii=False, default=str).encode())  # the Python's part
+    return digest.hexdigest()
+
+
 def in_dataset(sql: str, dataset: str, temp: Collection[str] = ()) -> str:
     """Return a statement with each table it names written with the dataset, but a WITH's names and `temp`'s.
 
@@ -145,27 +167,19 @@ def in_dataset(sql: str, dataset: str, temp: Collection[str] = ()) -> str:
     return sql
 
 
-def stage_statements(stage: str, mapping: Path | None) -> list[str]:
-    """Return a stage's statements: its file's, or, for the stage mapping, the deployment's mapping, checked."""
-    if stage == "mapping":
-        return nayose.mapping_statements(mapping or nayose.mapping())  # the one fingerprint() hashes
-    return nayose.statements(nayose.stage_text(nayose.SQL / f"{stage}.sql"))
-
-
 def procedures(dataset: str, mapping: Path | None = None) -> list[str]:
     """Return the statements the deploy runs in `dataset` (project.dataset), after functions().
 
     First, the method's own SQL functions (sql_functions). Then one procedure a job (JOBS): its stages' statements in
-    order, with the values they read (@name, from nayose.values_of) declared at its top as v_name. `mapping` is the
+    order, with the values they read (@name, from method.values_of) declared at its top as v_name. `mapping` is the
     deployment's mapping.sql. Every call of the method's functions names the dataset, where the deploy made them.
     """
-    fingerprint = bigquery_literal(nayose.fingerprint(mapping_file=mapping))  # what each job after a build checks
+    method.check_mapping(mapping or method.mapping())
+    checked = bigquery_literal(fingerprint(mapping))  # what each job after a build checks
     out = sql_functions(dataset, mapping)
     for job, stages in JOBS.items():
         body, declared, written = job_statements(job, stages, dataset, mapping)
-        out.append(
-            procedure(job, body=body, declared=declared, written=written, dataset=dataset, fingerprint=fingerprint)
-        )
+        out.append(procedure(job, body=body, declared=declared, written=written, dataset=dataset, fingerprint=checked))
     return out
 
 
@@ -173,7 +187,7 @@ def sql_functions(dataset: str, mapping: Path | None) -> list[str]:
     """Return each stage file's CREATE TEMP FUNCTION made a function of `dataset`, in the order the jobs meet them."""
     made: dict[str, str] = {}
     for stage in dict.fromkeys(stage for stages in JOBS.values() for stage, _ in stages):
-        for sql in stage_statements(stage, mapping):
+        for sql in method.stage_statements(stage, mapping):
             if function := TEMP_FUNCTION.match(sql):
                 rest = sql[function.end() :]
                 made.setdefault(
@@ -194,10 +208,10 @@ def job_statements(job: str, stages: list, dataset: str, mapping: Path | None) -
     declared: dict = {}
     own: dict[str, list[str]] = {}
     for stage, told in stages:
-        declared |= nayose.values_of(stage, **told)
-        own[stage] = [sql for sql in stage_statements(stage, mapping) if not TEMP_FUNCTION.match(sql)]
+        declared |= method.values_of(stage, **told)
+        own[stage] = [sql for sql in method.stage_statements(stage, mapping) if not TEMP_FUNCTION.match(sql)]
     plain = [sql for statements in own.values() for sql in statements]
-    temp = {t for sql in plain for t in TEMP_TABLE.findall(nayose.NOT_CODE.sub(" ", sql))}
+    temp = {t for sql in plain for t in TEMP_TABLE.findall(method.NOT_CODE.sub(" ", sql))}
     known = {
         f"v_{k}": v
         for k, v in declared.items()
@@ -228,9 +242,9 @@ def in_procedure(sql: str, dataset: str, temp: set, known: dict | None = None) -
     """
     sql = in_dataset(VALUE_OR_NOT_CODE.sub(as_variable, sql), dataset, temp)
     # the condition is a -- comment, which in_dataset leaves: its tables get the dataset further down
-    guard: str | bool | None = nayose.when(sql)
+    guard: str | bool | None = method.when(sql)
     if isinstance(guard, str):  # the -- when: line is dropped: the IF says the condition, or the deploy has decided it
-        lead = nayose.lead_of(sql)
+        lead = method.lead_of(sql)
         sql = re.sub(r"^[ \t]*--\s*when:.*\n", "", lead, count=1, flags=re.M | re.I) + sql[len(lead) :]
         guard = folded(guard, known or {})
         if guard is False:
@@ -249,27 +263,27 @@ def queried_once(body: list[str]) -> tuple[list[str], list[str]]:
 
     BigQuery runs each IF's condition as a query of its own, about a second. So a condition is asked once where:
     - two IFs or more ask it: the same SQL once sqlglot writes it, a NOT in front counting as the same condition;
-    - no statement from the first IF's own statement up to the last IF writes a table the condition reads (writes);
-      the variable then holds what each query would have found. A statement writes() can't read (a CALL) may write
-      any, so it keeps the condition asked at each IF.
+    - no statement from the first IF's own statement up to the last IF may write a table the condition reads
+      (may_write); the variable then holds what each query would have found.
     Its first IF becomes SET v_condition_n = (condition), numbered in the job's order, and each IF reads the
     variable, or NOT it.
     """
-    places: dict[str, list[tuple[int, bool, str]]] = {}  # each condition's IFs: which, negated or not, what it runs
-    for i, sql in enumerate(body):
-        if m := IF_BLOCK.fullmatch(sql):
-            tree = sqlglot.parse_one(m[1], read="bigquery")
-            negated = isinstance(tree, exp.Not)
-            places.setdefault((tree.this if negated else tree).sql(dialect="bigquery"), []).append((i, negated, m[2]))
+    blocks = {i: block for i, sql in enumerate(body) if (block := IF_BLOCK.fullmatch(sql))}
+    places: dict[str, list[tuple[int, str]]] = {}  # each condition's IFs: which, and "NOT " where it asks the contrary
+    for i, block in blocks.items():
+        tree = sqlglot.parse_one(block[1], read="bigquery")
+        asked = tree.this if isinstance(tree, exp.Not) else tree
+        places.setdefault(asked.sql(dialect="bigquery"), []).append((i, "NOT " * (asked is not tree)))
     names: list[str] = []
     for condition, at in places.items():
+        first, last = at[0][0], at[-1][0]
         reads = {t.name for t in sqlglot.parse_one(f"SELECT {condition}", read="bigquery").find_all(exp.Table)}
-        if len(at) < 2 or any((w := writes(sql)) is None or w & reads for sql in body[at[0][0] : at[-1][0]]):
+        if len(at) < 2 or any(may_write(sql, reads) for sql in body[first:last]):
             continue
         names.append(f"condition_{len(names) + 1}")
-        for k, (i, negated, runs) in enumerate(at):
-            ask = f"SET v_{names[-1]} = ({condition});\n" if k == 0 else ""
-            body[i] = f"{ask}IF {'NOT ' * negated}v_{names[-1]} THEN\n{runs};\nEND IF"
+        for i, negation in at:
+            body[i] = f"IF {negation}v_{names[-1]} THEN\n{blocks[i][2]};\nEND IF"
+        body[first] = f"SET v_{names[-1]} = ({condition});\n{body[first]}"
     return body, names
 
 
@@ -277,23 +291,17 @@ WRITES = (exp.Create, exp.Insert, exp.Delete, exp.Update, exp.Merge, exp.Drop, e
 ASKED = re.compile(r"SET v_\w+ = \(.*\);\n")  # the SET queried_once puts before an IF: a variable written, no table
 
 
-def writes(sql: str) -> set[str] | None:
-    """Return the names of the tables a procedure's statement writes, or None for a statement this can't read (a CALL),
-    which may write any. A query, and a SET, write none."""
-    sql = sql[m.end() :] if (m := ASKED.match(sql)) else sql
-    m = IF_BLOCK.fullmatch(sql)
-    out = set()
-    for tree in sqlglot.parse(m[2] if m else sql, read="bigquery"):
+def may_write(sql: str, tables: set[str]) -> bool:
+    """Return whether a procedure's statement may write one of `tables`: a query, and a SET, write none, and a statement
+    this can't read (a CALL) may write any."""
+    sql = sql[asked.end() :] if (asked := ASKED.match(sql)) else sql
+    block = IF_BLOCK.fullmatch(sql)
+    for tree in sqlglot.parse(block[2] if block else sql, read="bigquery"):
         if tree is None or isinstance(tree, (exp.Semicolon, exp.Query, exp.Set)):  # nothing (a comment after ;), a read
             continue
-        if not isinstance(tree, WRITES):
-            return None
-        out |= {
-            t.name
-            for t in (tree.expressions if isinstance(tree, exp.TruncateTable) else [tree.find(exp.Table)])
-            if t is not None
-        }
-    return out
+        if not isinstance(tree, WRITES) or tree.find(exp.Table).name in tables:
+            return True
+    return False
 
 
 def folded(condition: str, known: dict) -> str | bool:
@@ -317,14 +325,14 @@ def folded(condition: str, known: dict) -> str | bool:
     return tree.this if isinstance(tree, exp.Boolean) else tree.sql(dialect="bigquery")
 
 
-VALUE_OR_NOT_CODE = re.compile(nayose.NOT_CODE.pattern + r"|@(\w+)", re.S)  # what isn't code, or a value it reads
+VALUE_OR_NOT_CODE = re.compile(method.NOT_CODE.pattern + r"|@(\w+)", re.S)  # what isn't code, or a value it reads
 
 
 def as_variable(part: re.Match) -> str:
     """Return a part VALUE_OR_NOT_CODE found as a procedure reads it: @name as v_name, also in a -- comment."""
     if part[1]:
         return f"v_{part[1]}"
-    return nayose.PARAMETER.sub(r"v_\1", part[0]) if part[0].startswith("--") else part[0]
+    return method.PARAMETER.sub(r"v_\1", part[0]) if part[0].startswith("--") else part[0]
 
 
 def run_table_written(sql: str) -> str | None:
@@ -332,7 +340,7 @@ def run_table_written(sql: str) -> str | None:
     head = WRITE.match(sql)
     if not head:
         return None
-    verb = nayose.verb_of(head)
+    verb = method.verb_of(head)
     return None if "VIEW" in verb or "TEMP" in verb or head["table"] in KEPT else head["table"]
 
 
@@ -364,16 +372,16 @@ def procedure(job: str, body: list[str], declared: dict, written: list[str], dat
     """
     arguments = ", ".join(f"v_{k} {kind}" for k, kind in ARGUMENTS.get(job, {}).items())
     head = [f"DECLARE v_{k} {bigquery_type(v)} DEFAULT {bigquery_literal(v)}" for k, v in declared.items()]
-    unchanged = in_dataset(nayose.UNCHANGED.replace("@fingerprint", fingerprint), dataset)
+    unchanged = in_dataset(method.UNCHANGED.replace("@fingerprint", fingerprint), dataset)
     if job == "build":
         dropped = ";\n".join(f"DROP TABLE IF EXISTS `{dataset}`.{x}" for x in written)
         head.append(f"IF v_new_run THEN\n{dropped};\nELSE\n{unchanged};\nEND IF")
-        given = in_dataset(nayose.GIVEN_FIT.replace("@fitted", f"(SELECT fitted FROM {GIVEN_MODEL})"), dataset)
+        given = in_dataset(method.GIVEN_FIT.replace("@fitted", f"(SELECT fitted FROM {GIVEN_MODEL})"), dataset)
         head.append(
             f"IF v_new_run AND EXISTS (SELECT 1 FROM `{dataset}`.INFORMATION_SCHEMA.TABLES "
             f"WHERE table_name = '{GIVEN_MODEL}') THEN\nSET v_refit = FALSE;\n{given};\nEND IF"
         )
-        stored = in_dataset(nayose.METHOD.replace("@fingerprint", fingerprint), dataset)
+        stored = in_dataset(method.METHOD.replace("@fingerprint", fingerprint), dataset)
         body = [*body, f"IF v_new_run THEN\n{stored};\nEND IF"]
     else:
         head.append(unchanged)

@@ -20,6 +20,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import nayose
+from nayose import method
 from nayose.engines import BUILT_IN, FUNCTIONS, DuckDB, compare, sql_text
 
 MB, TIB = 1e6, 2**40
@@ -131,7 +132,7 @@ def build(path: Path) -> dict[str, list[dict]]:  # stage → its statements' cos
     nayose.decide(engine, [])
     stages["decide"] = list(got)  # the build's last step: its entities, no decision given
     got.clear()
-    nayose.match(engine, float(nayose.config()["score"]["keep_from"]))
+    nayose.match(engine, float(method.config()["score"]["keep_from"]))
     stages["match"] = list(got)  # at keep_from: every pair kept, the most a match run reads
     engine.close()
     return stages

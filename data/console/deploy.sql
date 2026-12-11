@@ -277,13 +277,13 @@ def fit(counts: str, settings: str, given_fit: str | None = None) -> str:
     tables, config = json.loads(counts), json.loads(settings)
     # by comparison, then the strongest level first
     levels = sorted(tables["levels"], key=lambda lv: (lv["position"], -lv["gamma"]))
-    measures = measured(tables, config)
-    file = measures["file"]
+    sample = scope_counts(tables, "sample", float(config["fit_u_max_pairs"]))
+    file = scope_counts(tables, "file", float(config["u_max_pairs"]))
     exact = exact_u(levels, file)
     model = (
         given(json.loads(given_fit)["model"], levels)
         if given_fit is not None
-        else learn(levels, measures["sample"], tables["prior"][0], tables["patterns"] or [], config, exact)
+        else learn(levels, sample, tables["prior"][0], tables["patterns"] or [], config, exact)
     )
     sampled = sampled_u(levels, file, [x for x in comparisons(levels) if ELSE not in exact.get(x, {})])
     return fitted(model, assemble(model, file, sampled), file["n"])
@@ -331,16 +331,9 @@ def bits(m: float, u: float) -> float:
 # ---------- u: the counts made into shares ----------
 
 
-def measured(tables: dict, config: dict) -> dict[str, dict]:
-    """Return fit.sql's u counts by scope (sample, file), with each scope's max_pairs: what its sample drew from."""
-    return {
-        "sample": scope_counts(tables, "sample", float(config["fit_u_max_pairs"])),
-        "file": scope_counts(tables, "file", float(config["u_max_pairs"])),
-    }
-
-
 def scope_counts(tables: dict, scope: str, max_pairs: float) -> dict:
-    """Return one scope's u counts (measured), each table's rows by comparison and level."""
+    """Return fit.sql's u counts of one scope (sample, file), each table's rows by comparison and level, with the most
+    pairs its sample was drawn to hold."""
 
     def rows_of(table: str) -> list[dict]:
         return [r for r in tables.get(table) or [] if r["scope"] == scope]
@@ -378,14 +371,15 @@ def counted_u(name: str, counted_levels: list[dict], counts: dict) -> dict[str, 
     A level counted with no pair has no u. When some level has a u and every one does, the else level's u is the rest.
     """
     outside = float(counts["outside"][name])
+    if not outside:
+        return {}
     u_of: dict[str, float] = {}
     for lv in counted_levels:
         pairs = counts["counted"].get((name, lv["label"]), counts["one_edit"].get((name, lv["label"])))
         if pairs is None:
             break  # a level not counted: neither is any after it
-        u = float(pairs) / outside if outside else 0.0
-        if u > 0:
-            u_of[lv["label"]] = u
+        if pairs > 0:
+            u_of[lv["label"]] = float(pairs) / outside
     if not u_of or any(lv["label"] not in u_of for lv in counted_levels):
         return u_of  # no rest unless some level has a u, and every one does: the else level is sampled
     counted = 0.0
@@ -598,11 +592,6 @@ def first_m(model: dict, name: str, gamma: int, trained: dict) -> float:
     return START_M if gamma == n - 1 else (1 - START_M) / (n - 1)
 
 
-def probability(p: float) -> float:
-    """Return the chance of a match for `p` points, written so that 2^p never overflows."""
-    return 1.0 / (1.0 + 2.0**-p) if p >= 0 else 2.0**p / (1.0 + 2.0**p)
-
-
 def odds(p: float) -> float:
     """Return the odds of a chance `p`."""
     return p / (1 - p) if p != 1 else math.inf
@@ -662,7 +651,7 @@ def expect(rows: list[tuple], order: list[str], bits_at_level: dict, prior_bits:
         total = prior_bits
         for name, gamma in zip(order, gammas, strict=True):
             total = total + bits_at_level[name, gamma]
-        p = probability(total)
+        p = 1.0 / (1.0 + 2.0**-total) if total >= 0 else 2.0**total / (1.0 + 2.0**total)  # 2^total never overflows
         matches += p * count
         pairs += count
         for name, gamma in zip(order, gammas, strict=True):
@@ -786,6 +775,18 @@ em.py, as BigQuery takes a function's body of 32,768 bytes at most and the deplo
 
 import itertools
 import json
+import typing
+
+
+class Case(typing.NamedTuple):
+    """A pattern of levels that reaches the floor (one variant of it), and the keys that list its pairs."""
+
+    pattern: int  # its number
+    points: float
+    levels: tuple[str, ...]
+    surely: tuple[str, ...]  # the generators used that surely cover it, the cheapest first
+    maybe: tuple[str, ...]  # those that only likely do
+    trials: tuple[str, ...]  # the trials that surely do
 
 
 def plan(given: str) -> str:
@@ -824,34 +825,34 @@ def plan(given: str) -> str:
     trials = sorted(x["name"] for x in given_plan["generators"] if not x.get("used", True))
     alternatives = {x["name"]: [frozenset(s.split("+")) for s in x["shares"]] for x in given_plan["generators"]}
     cheapest_first = sorted(cost, key=lambda n: (cost[n], n))
-    cases = []  # (pattern, points, levels, generators used that surely cover it, those that only likely do, the trials
-    #             that surely do)
+    nothing: list[tuple[frozenset, frozenset]] = [(frozenset(), frozenset())]
+    cases = []
     for pattern, combo in enumerate(itertools.product(*levels)):
         at = list(zip(order, combo, strict=True))  # each comparison with its level in this pattern
         points = given_plan["prior_bits"] + sum(bits[c, g] for c, g in at if g >= 0)
         if points < given_plan["floor"]:
             continue
-        nothing: list[tuple[frozenset, frozenset]] = [(frozenset(), frozenset())]
+        shown = tuple(f"{c} {labels[c, g]}" for c, g in at if g >= 0)
         for variant in itertools.product(*(atoms.get((c, g), nothing) for c, g in at)):
             sure = frozenset().union(*(s for s, _ in variant))
             likely = sure.union(*(lk for _, lk in variant))
-            surely = [n for n in cheapest_first if any(alt <= sure for alt in alternatives[n])]
-            maybe = [n for n in cheapest_first if n not in surely and any(alt <= likely for alt in alternatives[n])]
-            shown = [f"{c} {labels[c, g]}" for c, g in at if g >= 0]
-            trial = [n for n in trials if any(alt <= sure for alt in alternatives[n])]
-            cases.append((pattern, round(points, 2), shown, surely, maybe, trial))
-    chosen = {(i, (s or m)[0]) for i, _, _, s, m, _ in cases if s or m}  # a pattern's variants may keep one key twice
+            surely = tuple(n for n in cheapest_first if any(alt <= sure for alt in alternatives[n]))
+            able = tuple(n for n in cheapest_first if any(alt <= likely for alt in alternatives[n]))
+            maybe = tuple(n for n in able if n not in surely)
+            tried = tuple(n for n in trials if any(alt <= sure for alt in alternatives[n]))
+            cases.append(Case(pattern, round(points, 2), shown, surely, maybe, tried))
+    listed = [(c.pattern, c.surely or c.maybe) for c in cases]
+    chosen = {(pattern, keys[0]) for pattern, keys in listed if keys}  # a pattern's variants may keep one key twice
     kept = {n for _, n in chosen}
-    no_key = sorted({(p, tuple(lv)) for _, p, lv, s, m, _ in cases if not s and not m}, key=lambda x: (-x[0], x[1]))
-    likely_only = sorted(
-        {(p, tuple(lv), tuple(m)) for _, p, lv, s, m, _ in cases if not s and m}, key=lambda x: (-x[0], x[1:])
-    )
-    gains = {n: len({i for i, _, _, s, _, t in cases if not s and n in t}) for n in trials}
+    unsure = [c for c in cases if not c.surely]
+    no_key = sorted({(c.points, c.levels) for c in unsure if not c.maybe}, key=lambda x: (-x[0], x[1]))
+    likely_only = sorted({(c.points, c.levels, c.maybe) for c in unsure if c.maybe}, key=lambda x: (-x[0], x[1:]))
+    gains = {n: len({c.pattern for c in unsure if n in c.trials}) for n in trials}
     return json.dumps(
         dict(
             kept=[x for x in given_plan["generators"] if x["name"] in kept],
             left_out=[n for n in sorted(cost, key=lambda n: (-cost[n], n)) if n not in kept],
-            patterns=len({i for i, *_ in cases}),
+            patterns=len({c.pattern for c in cases}),
             cheapest={n: sum(1 for _, x in chosen if x == n) for n in cheapest_first if n in kept},
             holes=[dict(points=p, levels=lv) for p, lv in no_key[:10]],
             likely=[dict(points=p, levels=lv, keys=m) for p, lv, m in likely_only[:10]],
@@ -1390,7 +1391,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '4ec7d800c46dd1aff9733cc59158736c4f629223761b6c6000dfdbc55a1b6da0', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '9b514f18681669cb0ff41a914eff313c9b1fa0e17e0ec08b579b685c90f8ce96', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 IF v_new_run AND EXISTS (SELECT 1 FROM `YOUR_PROJECT.cif_dm_masked_data`.INFORMATION_SCHEMA.TABLES WHERE table_name = 'given_model') THEN
 SET v_refit = FALSE;
@@ -2938,14 +2939,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.cif_dm_masked_data`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT '4ec7d800c46dd1aff9733cc59158736c4f629223761b6c6000dfdbc55a1b6da0' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT '9b514f18681669cb0ff41a914eff313c9b1fa0e17e0ec08b579b685c90f8ce96' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '4ec7d800c46dd1aff9733cc59158736c4f629223761b6c6000dfdbc55a1b6da0', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '9b514f18681669cb0ff41a914eff313c9b1fa0e17e0ec08b579b685c90f8ce96', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -3042,7 +3043,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '4ec7d800c46dd1aff9733cc59158736c4f629223761b6c6000dfdbc55a1b6da0', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '9b514f18681669cb0ff41a914eff313c9b1fa0e17e0ec08b579b685c90f8ce96', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

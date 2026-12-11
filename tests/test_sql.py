@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 import nayose
+from nayose import method
 from nayose.engines import BigQuery, DuckDB, avoided, duckdb_sql
 
 
@@ -68,9 +69,9 @@ def test_a_null_fingerprint_or_none_differs_from_the_method_s():  # NULL <> x is
     for stored in ("SELECT CAST(NULL AS STRING) AS fingerprint", "SELECT 'f' AS fingerprint WHERE FALSE"):
         duck.run(f"CREATE OR REPLACE TABLE method AS {stored}")
         with pytest.raises(Exception, match="changed since the run was built"):
-            duck.run(nayose.UNCHANGED, {"fingerprint": "f"})
+            duck.run(method.UNCHANGED, {"fingerprint": "f"})
     duck.run("CREATE OR REPLACE TABLE method AS SELECT 'f' AS fingerprint")
-    duck.run(nayose.UNCHANGED, {"fingerprint": "f"})
+    duck.run(method.UNCHANGED, {"fingerprint": "f"})
 
 
 def test_a_stage_file_splits_into_its_statements_and_each_gets_the_values_it_names(tmp_path, monkeypatch):
@@ -78,27 +79,27 @@ def test_a_stage_file_splits_into_its_statements_and_each_gets_the_values_it_nam
         "-- the first\nCREATE TABLE a AS\nSELECT @x AS x;\n\n-- the second; a comment's ; ends nothing\n"
         "/* the customer's ID */ SELECT @y + @x AS s, 'a' AS w\nFROM a;\n"
     )  # past its apostrophe, @y and @x read
-    assert [s.splitlines()[-1] for s in nayose.statements(text)] == ["SELECT @x AS x", "FROM a"]
+    assert [s.splitlines()[-1] for s in method.statements(text)] == ["SELECT @x AS x", "FROM a"]
     with pytest.raises(ValueError, match="closing"):
-        nayose.statements("SELECT 1")
+        method.statements("SELECT 1")
     (tmp_path / "s.sql").write_text(text, encoding="utf-8")
-    monkeypatch.setattr(nayose, "SQL", tmp_path)
+    monkeypatch.setattr(method, "SQL", tmp_path)
     sent = []
-    nayose.stage(SimpleNamespace(run=lambda sql, values: sent.append(values)), "s", x=1, y=2, z=3)
+    nayose.stage(SimpleNamespace(name="a test's", run=lambda sql, values: sent.append(values)), "s", x=1, y=2, z=3)
     assert sent == [{"x": 1}, {"x": 1, "y": 2}]  # z: named by neither
     with pytest.raises(ValueError, match="@y"):
-        nayose.stage(SimpleNamespace(run=lambda *a: None), "s", x=1)
+        nayose.stage(SimpleNamespace(name="a test's", run=lambda *a: None), "s", x=1)
 
 
 def test_the_fingerprint_follows_the_code_and_the_values_and_no_comment(tmp_path, monkeypatch):
     def of(sql: str, seed: str = "seed = ") -> str:
         (tmp_path / "a.sql").write_text(sql, encoding="utf-8")
-        values = (nayose.HERE / "config.toml").read_text(encoding="utf-8")
+        values = (method.HERE / "config.toml").read_text(encoding="utf-8")
         assert values.count("seed = ") == 1
         (tmp_path / "config.toml").write_text(values.replace("seed = ", seed), encoding="utf-8")
         return nayose.fingerprint()
 
-    monkeypatch.setattr(nayose, "SQL", tmp_path)
+    monkeypatch.setattr(method, "SQL", tmp_path)
     monkeypatch.setenv("NAYOSE_CONFIG", str(tmp_path / "config.toml"))
     first = of("-- one\n-- when: @a\nSELECT '--1';\n")
     assert of("/* two\nlines */\n\n-- when: @a\nSELECT '--1'; -- it's one\n", "# a comment\nseed = ") == first
@@ -118,30 +119,30 @@ def test_the_fingerprint_follows_the_functions_the_deploy_makes(monkeypatch):  #
     assert nayose.fingerprint() != before
 
 
-@pytest.mark.parametrize("path", sorted(nayose.SQL.glob("*.sql")), ids=lambda p: p.name)
+@pytest.mark.parametrize("path", sorted(method.SQL.glob("*.sql")), ids=lambda p: p.name)
 def test_every_statement_of_every_stage_parses_as_bigquery_and_translates(path):
     import sqlglot
 
-    for sql in nayose.statements(path.read_text(encoding="utf-8")):
+    for sql in method.statements(path.read_text(encoding="utf-8")):
         assert sqlglot.parse_one(sql, read="bigquery") is not None
         duckdb_sql(sql)  # refused by name if it holds a form DuckDB would answer otherwise
 
 
 def test_a_condition_is_a_line_of_the_leading_comments_outside_any_block_comment():
-    assert nayose.when("-- the first\n-- when: @a  -- why\nSELECT 1") == "@a"
+    assert method.when("-- the first\n-- when: @a  -- why\nSELECT 1") == "@a"
     assert (
-        nayose.when("/* a note */\n-- when: @b\nSELECT 1") == "@b"
-        and nayose.when("/* a */ -- when: @c\nSELECT 1") == "@c"
+        method.when("/* a note */\n-- when: @b\nSELECT 1") == "@b"
+        and method.when("/* a */ -- when: @c\nSELECT 1") == "@c"
     )
-    assert nayose.when("/* a note\n-- when: @a\n*/\nSELECT 1") is None  # a block comment's text
-    assert nayose.when("/* a */ SELECT 1 /*\n-- when: @a\n*/") is None
+    assert method.when("/* a note\n-- when: @a\n*/\nSELECT 1") is None  # a block comment's text
+    assert method.when("/* a */ SELECT 1 /*\n-- when: @a\n*/") is None
     for sql, refused in (
         ("-- when: @a\n-- when: @b\nSELECT 1", "one condition at most"),
         ("SELECT 1\n-- when: @a\nFROM t", "stands in its leading comments"),
         ("-- when: @a\nCREATE TEMP FUNCTION f(x INT64) AS (x)", "a function holds no condition"),
     ):
         with pytest.raises(ValueError, match=refused):
-            nayose.when(sql)
+            method.when(sql)
 
 
 class Recorded:  # a BigQuery client that records what it was sent
@@ -205,7 +206,7 @@ def test_the_cost_estimator_bills_the_columns_a_statement_reads_whole_and_an_upd
 def test_a_statement_s_empty_twin_makes_the_same_columns():  # a `-- when: NOT …` twin, made when its statement isn't run
     import sqlglot
 
-    from nayose import SQL, WRITE, statements, when
+    from nayose.method import SQL, WRITE, statements, when
 
     for f in SQL.glob("*.sql"):
         made = {}
@@ -222,7 +223,7 @@ def test_records_sql_names_a_record_s_fields_alike_each_time():  # UNION ALL pai
     import sqlglot
     from sqlglot import exp
 
-    from nayose import SQL, statements
+    from nayose.method import SQL, statements
 
     trees = [
         sqlglot.parse_one(s, read="bigquery") for s in statements((SQL / "records.sql").read_text(encoding="utf-8"))
@@ -242,8 +243,7 @@ def test_a_row_a_function_reads_is_of_a_narrow_table():  # BigQuery may bill a r
     import sqlglot
     from sqlglot import exp
 
-    from nayose import SQL, statements
-    from nayose.engines import TEMP_FUNCTION
+    from nayose.method import SQL, TEMP_FUNCTION, statements
 
     for f in SQL.glob("*.sql"):
         for s in statements(f.read_text(encoding="utf-8")):
@@ -266,7 +266,7 @@ def test_score_sql_names_only_the_rules_and_generators_it_lists():  # a misspelt
     import sqlglot
     from sqlglot import exp
 
-    from nayose import SQL, WRITE, statements
+    from nayose.method import SQL, WRITE, statements
 
     made = {
         m["table"]: sqlglot.parse_one(s, read="bigquery")
@@ -285,7 +285,7 @@ def test_score_sql_names_only_the_rules_and_generators_it_lists():  # a misspelt
 STRING = re.compile(r"r?'(?:[^'\\]|\\.)*'")  # a string literal: a regex in one can't be split
 
 
-@pytest.mark.parametrize("path", sorted([*nayose.SQL.glob("*.sql"), nayose.HERE / "mapping.sql"]), ids=lambda p: p.name)
+@pytest.mark.parametrize("path", sorted([*method.SQL.glob("*.sql"), method.HERE / "mapping.sql"]), ids=lambda p: p.name)
 def test_every_line_of_the_sql_is_at_most_120_characters_its_strings_aside(path):  # CONTRIBUTING.md, rule 9
     lines = path.read_text(encoding="utf-8").splitlines()
     measured = [line if line.lstrip().startswith("--") else STRING.sub("''", line) for line in lines]  # a comment whole
@@ -304,10 +304,10 @@ def test_a_regexp_extract_within_another_is_translated_too():  # NULL where noth
 
 # The stage files in the order the jobs run them, and the mapping: a table each reads is made by one before it.
 IN_ORDER = [
-    nayose.SQL / f"{name}.sql"
+    method.SQL / f"{name}.sql"
     for name in ("functions", "records", "fit", "score", "decide", "report", "match", "lookup")
 ]
-IN_ORDER.insert(1, nayose.HERE / "mapping.sql")
+IN_ORDER.insert(1, method.HERE / "mapping.sql")
 
 
 def selected(scope, tables: dict) -> set[str]:
@@ -359,7 +359,7 @@ def test_no_column_is_read_bare_where_a_from_item_of_its_name_is_in_scope():  # 
     from sqlglot import exp
     from sqlglot.optimizer.scope import Scope, build_scope, traverse_scope
 
-    c = nayose.config()
+    c = method.config()
     tables = {
         "input": set(c["input"]["columns"]),
         "given": {"id_l", "id_r", "decision", "why"},
@@ -367,7 +367,7 @@ def test_no_column_is_read_bare_where_a_from_item_of_its_name_is_in_scope():  # 
     }  # what Python makes
     clashes = []
     for path in IN_ORDER:
-        for sql in nayose.statements(path.read_text(encoding="utf-8")):
+        for sql in method.statements(path.read_text(encoding="utf-8")):
             tree = sqlglot.parse_one(sql, read="bigquery")
             tree = tree.expressions[0] if isinstance(tree, exp.Block) else tree  # a comment after its ';'
             for scope in traverse_scope(tree):
@@ -510,13 +510,13 @@ def reserved(sql: str) -> set[str]:
 
 @pytest.mark.parametrize("path", IN_ORDER, ids=lambda p: p.name)
 def test_no_name_is_a_reserved_keyword_unless_backquoted(path):
-    assert not {n for sql in nayose.statements(path.read_text(encoding="utf-8")) for n in reserved(sql)}
+    assert not {n for sql in method.statements(path.read_text(encoding="utf-8")) for n in reserved(sql)}
 
 
 def test_docs_dataflow_md_is_each_job_s_data_flow_as_its_sql_has_it():  # redrawn at each change to the flow
     import importlib.util
 
-    root = nayose.HERE.parent
+    root = method.HERE.parent
     spec = importlib.util.spec_from_file_location("dataflow", root / "scripts" / "dataflow.py")
     dataflow = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(dataflow)

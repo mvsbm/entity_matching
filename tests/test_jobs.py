@@ -16,7 +16,7 @@ import pytest
 import sqlglot
 
 import nayose
-from nayose import plan
+from nayose import method, plan
 from nayose.engines import DuckDB
 
 
@@ -43,7 +43,7 @@ def test_a_run_is_built_updated_matched_decided_and_looked_up_in_its_folder(tmp_
     assert code == 0 and said["records"] == half and (run / "run.duckdb").is_file() and "· build ·" in built
     assert "\nMISSED  (" in built and built.endswith(
         "none yet: python -m nayose match --out RUN --threshold "
-        f"{nayose.config()['score']['keep_from']:g} --sample N lists N "
+        f"{method.config()['score']['keep_from']:g} --sample N lists N "
         "pairs "
         "across the bands for people to decide; python -m nayose "
         "decide FILE --out RUN reads them back\n\n"
@@ -241,7 +241,7 @@ def test_an_update_is_refused_once_the_method_its_values_or_the_mapping_changed_
     engine = DuckDB()
     nayose.build(engine, [tmp_path / "in.parquet"])
     monkeypatch.setattr(nayose, "fingerprint", lambda *a, **k: "another")
-    with pytest.raises(nayose.InputError, match="changed since the run was built"):
+    with pytest.raises(method.InputError, match="changed since the run was built"):
         nayose.update(engine, [tmp_path / "in.parquet"])
 
 
@@ -249,7 +249,7 @@ def test_a_build_s_report_shows_what_helps_make_keys_and_the_matches_they_miss_a
     from nayose import reporting
 
     population.df.to_parquet(tmp_path / "in.parquet", index=False)
-    engine, c = DuckDB(), nayose.config()
+    engine, c = DuckDB(), method.config()
     nayose.build(engine, [tmp_path / "in.parquet"])
     sections = reporting.report_keys(engine, c)
     text = "\n".join(line for section in sections for line in section)
@@ -276,10 +276,11 @@ def test_a_build_s_report_shows_what_helps_make_keys_and_the_matches_they_miss_a
     trials = list(reporting.TRIALS)
     new = engine.value("SELECT COUNT(DISTINCT (l, r)) FROM trial_pairs WHERE points >= 6 AND named AND NOT kept")
     assert trials and all(f"\n  {name} " in text for name in trials) and new > 0
+    kinds = engine.con.execute(f"SELECT {reporting.kinds_sql('v')} FROM (SELECT '03-1234 ｱ' AS v)").fetchall()[0][0]
     assert reporting.difference("サトウ", "サトオ", "サトウ", "サトオ") == ("1 replaced, end", ("ウ", "オ"))
     assert (
         reporting.difference("ガク", "カク", "カク", "カク")[0] == "same once folded"
-        and reporting.shape("03-1234 ｱ") == "D2-D4_ｋ"
+        and reporting.runs(kinds) == "D2-D4_ｋ"
     )
 
 

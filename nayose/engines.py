@@ -10,7 +10,7 @@
                make DuckDB hold every row's columns once for each list) and row_hash (DuckDB's hash of the row: no
                JSON string a row, as BigQuery's builds).
 
-Both answer the same verbs (nayose.Engine): run (a statement, nothing back), rows, value, frame (small results only:
+Both answer the same verbs (Engine): run (a statement, nothing back), rows, value, frame (small results only:
 a step's tables stay in the engine); put (a small frame as a table, such as the model EM learns); read_parquet (input
 files as a table).
 """
@@ -18,6 +18,7 @@ files as a table).
 import contextlib
 import functools
 import importlib
+import math
 import re
 import shutil
 import tempfile
@@ -38,8 +39,33 @@ from rapidfuzz import process
 from rapidfuzz.distance import DamerauLevenshtein, Hamming, JaroWinkler, Levenshtein
 from sqlglot import exp
 
-import nayose
-from nayose import TEMP_FUNCTION, em, entities, plan
+from nayose import em, entities, method, plan
+
+Files = Sequence[str | Path]  # Parquet files: paths on DuckDB, gs:// addresses on BigQuery
+
+
+class Engine(typing.Protocol):
+    """What the jobs run SQL on, BigQuery's dialect: DuckDB or BigQuery, which answer alike."""
+
+    name: str  # "duckdb" or "bigquery"
+    MISSING: tuple[type[Exception], ...]  # what a query of a table the run lacks raises
+
+    def run(self, sql: str, values: dict | None = None) -> None: ...  # a statement, given its @values
+    def rows(self, sql: str, values: dict | None = None) -> list[tuple]: ...
+    def value(self, sql: str, values: dict | None = None) -> typing.Any: ...  # the first row's first value
+    def frame(self, sql: str, values: dict | None = None) -> pd.DataFrame: ...  # a small result only
+    def columns(self, table: str) -> list[tuple[str, str]]: ...  # a table's columns, as (name, type)
+    def put(self, table: str, frame: pd.DataFrame) -> None: ...  # a small frame made a table
+    def read_parquet(
+        self,
+        table: str,
+        files: list,
+        columns: Sequence[str] = (),  # files as a table
+        lists: Sequence[str] = (),
+    ) -> None: ...
+    def scratch(self) -> contextlib.AbstractContextManager: ...  # temporary tables that end with it
+    def close(self) -> None: ...
+
 
 STRINGS = Path(__file__).parent / "strings.js"  # the comparison functions in JavaScript, as BigQuery runs them
 
@@ -114,30 +140,17 @@ def as_bigquery(node: exp.Expr) -> exp.Expr | None:
         node.set("expressions", [exp.Add(this=exp.Paren(this=node.expressions[0]), expression=exp.Literal.number(1))])
         node.set("offset", 1)  # counted from 1 now, as DuckDB counts
         return node
-    if isinstance(node, exp.Select) and first_visit(node):
+    if isinstance(node, exp.Select):
         offsets_from_zero(node)
         return node
-    if isinstance(node, exp.IntDiv) and first_visit(node):
+    if isinstance(node, exp.IntDiv):
         translate_arguments(node)
         node.set("this", exp.Paren(this=node.this))
         node.set("expression", exp.Paren(this=node.expression))
         return exp.Paren(this=node)
-    if isinstance(node, (exp.RegexpExtract, exp.RegexpExtractAll)) and first_visit(node):
+    if isinstance(node, (exp.RegexpExtract, exp.RegexpExtractAll)):
         return regexp_as_bigquery(node)
     return node
-
-
-def first_visit(node: exp.Expr) -> bool:
-    """Return whether as_bigquery meets `node` for the first time, and mark it met.
-
-    transform never meets a node twice: it goes into no node it replaced, nor into what replaced it. The mark is a
-    guard should a tree be translated twice: a DIV wrapped twice, or a SELECT's offsets shifted twice, would answer
-    otherwise.
-    """
-    if node.args.get("bigquery"):
-        return False
-    node.set("bigquery", True)
-    return True
 
 
 def translate_arguments(node: exp.Expr) -> None:
@@ -385,16 +398,6 @@ class DuckDB:
             shutil.rmtree(self.spill, ignore_errors=True)
 
 
-def method_functions() -> set[str]:
-    """Return the names of the SQL functions nayose/sql/ makes (its CREATE TEMP FUNCTIONs)."""
-    return {
-        made["name"]
-        for f in nayose.SQL.glob("*.sql")
-        for sql in nayose.statements(f.read_text(encoding="utf-8"))
-        if (made := TEMP_FUNCTION.match(sql))
-    }
-
-
 def calls_of(names: Iterable[str], flags: int = 0) -> re.Pattern:
     """Return the regex of a call of any of these functions, by its name alone (not yet qualified with a dataset)."""
     return re.compile(r"(?<![\w.`])(" + "|".join(sorted(names, key=len, reverse=True)) + r")\s*\(", flags)
@@ -414,7 +417,12 @@ CALLS = calls_of(
     ],
     re.I,
 )
-OWN = calls_of(method_functions())  # a call of the method's SQL functions: the deploy made each in the dataset
+OWN = calls_of(  # a call of the method's SQL functions (nayose/sql/'s CREATE TEMP FUNCTIONs): the deploy made each
+    function["name"]
+    for path in method.SQL.glob("*.sql")
+    for sql in method.statements(path.read_text(encoding="utf-8"))
+    if (function := method.TEMP_FUNCTION.match(sql))
+)
 
 
 def qualified(sql: str, dataset: str) -> str:
@@ -436,15 +444,12 @@ def bigquery_type(v: object) -> str:
 
 def bigquery_literal(v: object) -> str:
     """Return a value written as BigQuery SQL; a string's characters are escaped one by one where they must be."""
-    if isinstance(v, bool):
-        return "TRUE" if v else "FALSE"
     if isinstance(v, list):
         return f"{bigquery_type(v)}[{', '.join(map(bigquery_literal, v))}]"
+    if isinstance(v, int):  # a bool too
+        return str(v).upper()
     if isinstance(v, float):
-        not_finite = v != v or v in (float("inf"), float("-inf"))
-        return f"CAST('{v!r}' AS FLOAT64)" if not_finite else f"CAST({v!r} AS FLOAT64)"
-    if isinstance(v, int):
-        return str(v)
+        return f"CAST({v!r} AS FLOAT64)" if math.isfinite(v) else f"CAST('{v!r}' AS FLOAT64)"
     escapes = {"\\": "\\\\", "'": "\\'"}
     return "'" + "".join(escapes.get(ch) or (ch if ch.isprintable() else f"\\U{ord(ch):08x}") for ch in str(v)) + "'"
 
@@ -505,7 +510,7 @@ class BigQuery:
 
     def run(self, sql: str, values: dict | None = None) -> None:
         """Run a statement in the job's session, with `values` as its @parameters; a temporary function isn't sent."""
-        if TEMP_FUNCTION.match(sql):  # the deploy made it in the dataset (procedures): no need to make it again
+        if method.TEMP_FUNCTION.match(sql):  # the deploy made it in the dataset (procedures): no need to make it again
             return
         self._job(sql, values)
 

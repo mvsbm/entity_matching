@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 import nayose
-from nayose import em, plan as plan_module
+from nayose import em, method, plan as plan_module
 from nayose.engines import DuckDB
 
 EXPECTED = Path(__file__).parent / "fixtures" / "expected.json"
@@ -37,9 +37,9 @@ def rounded(x):  # a float to 12 significant digits, in lists and dicts too: a l
 def test_the_model_is_as_recorded(tmp_path, population, monkeypatch, sizes):
     g = population
     g.df.to_parquet(tmp_path / "in.parquet", index=False)
-    c = copy.deepcopy(nayose.config())
+    c = copy.deepcopy(method.config())
     c["fit"].update(sizes)  # a sample cut from the file, and u sampled on both: the hash's draw
-    monkeypatch.setattr(nayose, "config", lambda: c)
+    monkeypatch.setattr(method, "config", lambda: c)
     engine = DuckDB()
     nayose.records(engine, [tmp_path / "in.parquet"])
     nayose.fit(engine)
@@ -74,9 +74,9 @@ def test_the_planned_keys_score_every_pair_at_the_floor_that_every_key_scores(tm
     # level_atoms): a wrong atom there loses pairs, which listing with every generator finds. A floor of 4 points leaves
     # some out on the tests' population.
     population.df.to_parquet(tmp_path / "in.parquet", index=False)
-    c = copy.deepcopy(nayose.config())
+    c = copy.deepcopy(method.config())
     c["score"].update(keep_from=4.0, search_floor=4.0)
-    monkeypatch.setattr(nayose, "config", lambda: c)
+    monkeypatch.setattr(method, "config", lambda: c)
     at_floor = "SELECT id_l, id_r, points FROM scored WHERE points >= 4 OR rule IS NOT NULL ORDER BY id_l, id_r"
     planned = DuckDB()
     nayose.build(planned, [tmp_path / "in.parquet"])
@@ -172,7 +172,7 @@ def test_each_python_udf_is_a_python_3_11_module_of_the_standard_library_alone(m
     import ast
     import sys
 
-    tree = ast.parse((nayose.HERE / module).read_text(encoding="utf-8"), feature_version=(3, 11))
+    tree = ast.parse((method.HERE / module).read_text(encoding="utf-8"), feature_version=(3, 11))
     imported = {
         a.name.split(".")[0]
         for n in ast.walk(tree)

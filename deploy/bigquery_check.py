@@ -35,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's 
 
 import nayose
 import nayose.lookup
+from nayose import method
 from nayose.engines import FUNCTIONS, BigQuery, DuckDB
 from nayose.procedures import TEMP_TABLE as TEMP
 
@@ -104,7 +105,7 @@ class Sandbox:
             self.temp = set()  # a new session: none of the old one's temporary tables
         temp = self.temp | set(TEMP.findall(sql))
         self.clusters |= dict(CLUSTERED.findall(blanked(sql)))  # each table as first made, in the SQL that makes it
-        pieces = nayose.statements(sql + ";") if DML.search(sql) else None
+        pieces = method.statements(sql + ";") if DML.search(sql) else None
         sent = ";\n".join(as_ddl(s, temp, self.clusters) for s in pieces) if pieces else sql
         if not sql.lstrip().upper().startswith("CREATE OR REPLACE PROCEDURE"):
             self.temp |= set(TEMP.findall(sql))  # a procedure's temporary tables are made when it is called
@@ -279,7 +280,7 @@ def schema_kept(bq: BigQuery) -> None:
     """Hold records' columns to records.sql's: an INSERT sent as UNION ALL would widen a type an INSERT refuses."""
     (declared,) = re.findall(
         r"CREATE TABLE IF NOT EXISTS records \(([\s\S]*?)\)\s*CLUSTER",
-        (nayose.SQL / "records.sql").read_text(encoding="utf-8"),
+        (method.SQL / "records.sql").read_text(encoding="utf-8"),
     )
     want = [tuple(c.split()) for c in " ".join(declared.split()).split(", ")]
     got = [

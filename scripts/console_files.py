@@ -24,8 +24,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's nayose and design
 
-import nayose
 from design.generate import generate, load_reference, load_spec
+from nayose import method
 from nayose.procedures import CONSOLE_DATASET
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
     spec = importlib.util.spec_from_file_location("deploy", ROOT / "deploy" / "deploy.py")
     deploy = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(deploy)
-    deploy.main([a.dataset, "--mapping", str(nayose.HERE / "mapping.sql"), "--sql", str(a.out)])
+    deploy.main([a.dataset, "--mapping", str(method.HERE / "mapping.sql"), "--sql", str(a.out)])
     made = a.out / "deploy.sql"  # each table it reads is `dataset`.name (procedures.in_dataset), input among them
     sql, n = re.subn(
         rf"`{re.escape(a.dataset)}`\.input\b", f"`{a.dataset}.{a.table}`", made.read_text(encoding="utf-8")
@@ -60,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     population = replace(load_spec(ROOT / "config" / "generator.toml")[0], entities=a.entities)
     records = generate(population, *load_reference(ROOT / "data" / "reference")).df
-    records = records.reindex(columns=nayose.config()["input"]["columns"]).astype("string")
+    records = records.reindex(columns=method.config()["input"]["columns"]).astype("string")
     later = records["CONT_ID"].map(lambda x: int(hashlib.md5(x.encode()).hexdigest(), 16) % 100 < 5)
     write(records[~later], a.out / "synthetic_first.parquet")
     write(records[later], a.out / "synthetic_batch.parquet")
@@ -109,7 +109,7 @@ def write(records, path: Path) -> None:
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    lists = set(nayose.config()["input"]["lists"])
+    lists = set(method.config()["input"]["lists"])
     plain = pa.Table.from_pandas(records.drop(columns=list(lists)), preserve_index=False)
     columns = [pa.nulls(len(records), pa.list_(pa.string())) if c in lists else plain[c] for c in records.columns]
     pq.write_table(pa.table(columns, names=list(records.columns)), path)

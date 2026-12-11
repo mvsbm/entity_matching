@@ -61,25 +61,38 @@ import re
 import sys
 import time
 import types
-import typing
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's nayose
 
 import nayose
 import nayose.lookup
+from nayose import method
 from nayose.engines import BigQuery, bigquery_literal
 from nayose.procedures import JOBS as PROCEDURES, UNFINISHED
 from nayose.reporting import report_text
 
 JOBS = (*PROCEDURES, "update")  # the jobs that call a procedure: build, decide, match, and update
 PROCEDURE = {"update": "build"}  # an update calls the build's procedure, with new_run FALSE
+LOADS = {"build": "input", "update": "input", "decide": "given"}  # the table a job's file is loaded into, for it alone
+NEEDS_INPUT = (
+    "decide",
+    "match",
+    "lookup",
+)  # given a file, a threshold or a record; a build and an update may have none
 MARK, BEFORE = "job_running", "before__"  # the running job's table, and the prefix of its clones
 # One of the SQL's own refusals (ERROR), as BigQuery says it: each names what it refuses first, given or config.toml,
 # then says what is wrong and, after the last "; ", what to do. What is wrong may quote people's values, a ; among
 # them; what to do holds none. A mistake in what the job was given: running it again won't do.
 REFUSED = re.compile(r"Query error: (?P<error>(?:given|config\.toml|deploy)\b.*?); (?P<fix>[^;]*?) at \[", re.S)
 NOT_FOUND = re.compile(r"Not found: Table (\S+)")  # a job given no file: its mapping reads a table that isn't there
+# A statement of a procedure that writes one of the run's tables: the deploy names each of them with its dataset
+# (nayose.procedures.in_dataset), and none of the job's temporary tables.
+WRITES = (
+    r"(?:CREATE(?: OR REPLACE)? TABLE(?: IF NOT EXISTS)?|INSERT INTO|DELETE FROM|UPDATE|MERGE(?: INTO)?|"
+    r"TRUNCATE TABLE|DROP TABLE(?: IF EXISTS)?)\s+`{dataset}`\.(\w+)"
+)
 SEVERITY = {0: "INFO", 75: "WARNING"}  # what an exit code says, as a log reads it: any other is an ERROR
 NO_TABLE = ""  # what the mark's tables hold for an empty dataset, never an empty array: an undo reads past it
 
@@ -88,45 +101,61 @@ class Running(Exception):
     """A query of the marked job's session still runs in BigQuery: undoing it now would race it."""
 
 
-class UndoFailed(Exception):
-    """The job failed (`stopped`), and so did its undo (`failed`): the job stays marked."""
+def main(argv: list[str] | None = None, client: Any = None, bigquery: types.ModuleType | None = None) -> int:
+    """Run the job the arguments name, and return its exit code: 0, 1 if the job failed, 2 for a mistake, 75 to try
+    again later."""
+    args = sys.argv[1:] if argv is None else argv
+    least = 3 if args[1:2] and args[1] in NEEDS_INPUT else 2  # words: the dataset, the job, what it is given
+    if len(args) < least or args[1] not in (*JOBS, "undo", "lookup"):
+        print(__doc__, file=sys.stderr)
+        return 2
+    dataset, job, given = args[0], args[1], args[2:]
+    if job == "match":
+        try:
+            nayose.check_threshold(float(given[0]))  # before any client, as the job does here
+        except ValueError as e:  # no number (float's), or a number refused (an InputError, which names its fix)
+            return say(2, error=str(e), fix=getattr(e, "fix", "give points as a number, for example 8"))
+    engine = BigQuery(dataset, client=client, bigquery=bigquery, job=job)
+    try:
+        if job == "lookup":
+            return lookup(engine, dataset, given)
+        if job == "undo":
+            return undo_marked(engine, dataset)
+        return run_job(engine, dataset, job, given)
+    finally:
+        engine.close()
 
-    def __init__(self, stopped: BaseException, failed: BaseException) -> None:
-        super().__init__(described(failed))
-        self.stopped, self.failed = stopped, failed
+
+# ---------- a job, all or nothing ----------
 
 
-def described(e: BaseException) -> str:
-    """Return what an exception says, or its type's name where it says nothing (an interrupt)."""
-    return str(e) or type(e).__name__
+def run_job(engine: BigQuery, dataset: str, job: str, given: list[str]) -> int:
+    """Run a job all or nothing, and return its exit code.
 
-
-def say(code: int, **fields: object) -> int:
-    """Print one JSON line on stderr, `fields` with the severity of the exit code `code` (SEVERITY); return `code`."""
-    print(json.dumps({"severity": SEVERITY.get(code, "ERROR"), **fields}, ensure_ascii=False), file=sys.stderr)
-    return code
-
-
-def script(engine: BigQuery, statements: list[str]) -> None:
-    """Run the statements as one script, in order: the first to fail stops it."""
-    if statements:
-        engine.run(";\n".join(statements))
-
-
-def tables(engine: BigQuery, dataset: str) -> list[str]:
-    """Return the dataset's tables the jobs write: clones too, and tables made from them."""
-    return [
-        t
-        for (t,) in engine.rows(
-            f"SELECT table_name FROM `{dataset}`.INFORMATION_SCHEMA.TABLES "
-            "WHERE table_type IN ('BASE TABLE', 'CLONE') ORDER BY 1"
+    The dataset is marked and the tables the job writes cloned, then its procedure is called. A job that fails is
+    undone (failed); one that succeeds drops its mark and clones, and prints its report (finished).
+    """
+    started = time.perf_counter()
+    try:
+        cloned = mark(engine, dataset, job)
+    except (Exception, KeyboardInterrupt) as e:  # before any mark: nothing to undo
+        return say_why(e, dataset, job, given)
+    if cloned is None:
+        return say(
+            75,
+            error=f"a job is marked running in {dataset} ({MARK})",
+            fix=f"wait for it to finish; if none runs, its process died: python deploy/run.py {dataset} undo",
         )
-    ]
+    try:
+        script(engine, [f"CREATE TABLE `{dataset}`.{BEFORE}{t} CLONE `{dataset}`.{t}" for t in cloned])
+        call_procedure(engine, dataset, job, given)
+    except BaseException as e:  # an interrupt too: no job is left half done
+        return failed(e, engine, dataset, job, given)
+    return finished(engine, dataset, job, round(time.perf_counter() - started, 1), cloned)
 
 
-def begin(engine: BigQuery, dataset: str, job: str) -> list[str] | None:
-    """Mark the dataset with the job and clone each table the job writes; return those tables, or None where another
-    job's mark is there.
+def mark(engine: BigQuery, dataset: str, job: str) -> list[str] | None:
+    """Mark the dataset with the job, and return the tables to clone; None where another job's mark is there.
 
     The mark lists every table, so an undo drops each table the job made; a table the job doesn't write is left as it
     is, so it needs no clone. The job writes what its procedure writes as deployed (written), which the code here
@@ -139,7 +168,6 @@ def begin(engine: BigQuery, dataset: str, job: str) -> list[str] | None:
     script(engine, [f"DROP TABLE `{dataset}`.{t}" for t in now if t.startswith(BEFORE)])
     held = [t for t in now if not t.startswith(BEFORE)]
     writes = written(engine, dataset, job)  # before the mark: a failure here leaves none
-    cloned = [t for t in held if writes is None or t in writes or t in LOADS.values()]
     try:
         engine.run(
             f"CREATE TABLE `{dataset}`.{MARK} AS SELECT '{job}' AS job, CURRENT_TIMESTAMP() AS started, "
@@ -151,19 +179,7 @@ def begin(engine: BigQuery, dataset: str, job: str) -> list[str] | None:
         if engine.rows(f"SELECT session, tables FROM `{dataset}`.{MARK}")[0][0] != engine.session:
             return None  # another job made the mark first: its tables, never undone here
         # this job's own mark, made though its answer was lost: the job carries on
-    try:
-        script(engine, [f"CREATE TABLE `{dataset}`.{BEFORE}{t} CLONE `{dataset}`.{t}" for t in cloned])
-    except BaseException as stopped:
-        undo_after(engine, dataset, stopped)
-    return cloned
-
-
-# A statement of a procedure that writes one of the run's tables: the deploy names each of them with its dataset
-# (nayose.procedures.in_dataset), and none of the job's temporary tables.
-WRITES = (
-    r"(?:CREATE(?: OR REPLACE)? TABLE(?: IF NOT EXISTS)?|INSERT INTO|DELETE FROM|UPDATE|MERGE(?: INTO)?|"
-    r"TRUNCATE TABLE|DROP TABLE(?: IF EXISTS)?)\s+`{dataset}`\.(\w+)"
-)
+    return [t for t in held if writes is None or t in writes or t in LOADS.values()]
 
 
 def written(engine: BigQuery, dataset: str, job: str) -> set[str] | None:
@@ -178,41 +194,121 @@ def written(engine: BigQuery, dataset: str, job: str) -> set[str] | None:
     return set(re.findall(WRITES.format(dataset=re.escape(dataset)), found[0][0], re.I))
 
 
-def undo_after(engine: BigQuery, dataset: str, stopped: BaseException) -> None:
-    """Undo the marked job that `stopped` ended, then raise `stopped` again.
+def call_procedure(engine: BigQuery, dataset: str, job: str, given: list[str]) -> None:
+    """Load the job's input, then call its procedure. A build or an update given no file loads none, and drops any
+    input an earlier job left, so that a mapping reading input is refused, not given an old batch."""
+    if job in ("build", "update") and given:
+        engine.read_parquet("input", given, method.config()["input"]["columns"], method.config()["input"]["lists"])
+    elif job in ("build", "update"):
+        engine.run(f"DROP TABLE IF EXISTS `{dataset}`.input")
+    if job == "decide":
+        engine.read_parquet("given", given, ["id_l", "id_r", "decision", "why"])  # one a file lacks: refused, exit 2
+    argument = f"{float(given[0])!r}" if job == "match" else {"build": "TRUE", "update": "FALSE"}.get(job, "")
+    engine.run(f"CALL `{dataset}`.{PROCEDURE.get(job, job)}({argument})")
 
-    Raises Running, caused by `stopped`, while a query of the job still runs, and UndoFailed where the undo fails.
+
+def failed(stopped: BaseException, engine: BigQuery, dataset: str, job: str, given: list[str]) -> int:
+    """Undo the marked job that `stopped` ended, say what stopped it, and return the exit code.
+
+    While a query or a load of the job still runs, it isn't undone, and neither is it where the undo fails: the job
+    stays marked, and the fix says to undo it.
     """
     try:
         undo(engine, dataset)
-    except Running as e:
-        raise e from stopped
+    except Running as e:  # stopped waiting mid-query or mid-load: it carries on, so its undo waits
+        return say(
+            75,
+            error=f"the job's query or load still runs in BigQuery (session {e})",
+            cause=described(stopped),
+            fix=f"undo once it ends: python deploy/run.py {dataset} undo",
+        )
     except (Exception, KeyboardInterrupt) as e:
-        raise UndoFailed(stopped, e) from e
-    raise stopped
+        return say(
+            1,
+            job=job,
+            dataset=dataset,
+            error=described(stopped),
+            undo_error=described(e),
+            fix=f"undo it (python deploy/run.py {dataset} undo), then run this job again",
+        )
+    return say_why(stopped, dataset, job, given)
 
 
-LOADS = {"build": "input", "update": "input", "decide": "given"}  # the table a job's file is loaded into, for it alone
+def say_why(stopped: BaseException, dataset: str, job: str, given: list[str]) -> int:
+    """Say what stopped a job that left nothing behind, and its fix; return the exit code: 2 for a refusal, else 1."""
+    message = str(stopped)
+    code, error, fix = 2, described(stopped), ""
+    if method.CHANGED in message:  # the procedure's check of the method's fingerprint (method.UNCHANGED)
+        fix = nayose.build_again(job)
+    elif not given and (missing := NOT_FOUND.search(message)):
+        error = f"no file given, and no table {missing[1]}"
+        fix = "give the job a file, or deploy a mapping whose FROM names your table (docs/console.md)"
+    elif refused := REFUSED.search(message):
+        error, fix = refused["error"], refused["fix"]
+    else:
+        code, fix = 1, "run this job again"
+    return say(code, job=job, dataset=dataset, error=error, fix=fix)
 
 
-def end(engine: BigQuery, dataset: str, cloned: list[str]) -> None:
-    """Rename the mark before__job_running, then drop it, the loaded files and the clones begin made (`cloned`).
+def finished(engine: BigQuery, dataset: str, job: str, seconds: float, cloned: list[str]) -> int:
+    """End a job whose procedure succeeded, print a build's or an update's report.txt, and return the exit code.
 
-    Once renamed, the mark is no mark: no job, undo or lookup finds it. A mark left by a DROP that failed would make
-    an undo take back what the job did. The loaded files (input, given) are the raw records and decisions: only a
-    job reads them, so none outlives one, whatever job left it. The next job drops what a failed DROP leaves of the
-    clones.
+    The mark is renamed before__job_running, then dropped with the loaded files and the clones. Once renamed, it is no
+    mark: no job, undo or lookup finds it. The loaded files (input, given) are the raw records and decisions: only a
+    job reads them, so none outlives one, whatever job left it.
+
+    Where a step fails, or is interrupted, the job is done all the same: it exits 1, saying so and never to run it
+    again, which would run it twice. The next job drops the renamed mark and the clones left. A mark left, where the
+    renaming failed, would make the next job refuse and offer an undo, which would take back what the job did, so the
+    fix then is to drop the mark alone.
     """
-    loaded = [f"DROP TABLE IF EXISTS `{dataset}`.{t}" for t in dict.fromkeys(LOADS.values())]
-    script(
-        engine,
-        [
-            f"ALTER TABLE `{dataset}`.{MARK} RENAME TO {BEFORE}{MARK}",
-            *loaded,  # the raw records go first
-            f"DROP TABLE `{dataset}`.{BEFORE}{MARK}",
-            *(f"DROP TABLE `{dataset}`.{BEFORE}{t}" for t in cloned),
-        ],
-    )
+    step = "ending it (the mark and the clones)"
+    try:
+        script(
+            engine,
+            [
+                f"ALTER TABLE `{dataset}`.{MARK} RENAME TO {BEFORE}{MARK}",
+                *(f"DROP TABLE IF EXISTS `{dataset}`.{t}" for t in dict.fromkeys(LOADS.values())),  # raw records first
+                f"DROP TABLE `{dataset}`.{BEFORE}{MARK}",
+                *(f"DROP TABLE `{dataset}`.{BEFORE}{t}" for t in cloned),
+            ],
+        )
+        step = "report.txt"
+        if job in ("build", "update"):
+            print(report_text(engine, {job: seconds}, job))
+    except (Exception, KeyboardInterrupt) as e:
+        try:
+            marked = MARK in tables(engine, dataset)
+        except Exception:  # unknown: said as if it stayed
+            marked = True
+        fix = (
+            f"run nothing again; drop the mark alone (DROP TABLE `{dataset}`.{MARK}), never undo: an undo would "
+            "take back what the job did"
+            if marked
+            else "run nothing again: the next job drops the clones left"
+        )
+        return say(1, job=job, dataset=dataset, finished=True, failed=step, error=described(e), fix=fix)
+    return say(0, job=job, dataset=dataset, seconds=seconds)
+
+
+# ---------- an undo ----------
+
+
+def undo_marked(engine: BigQuery, dataset: str) -> int:
+    """Undo a job whose process died, once its query has ended; return the exit code."""
+    try:
+        undid = undo(engine, dataset)
+    except Running as e:
+        return say(
+            75,
+            error=f"the marked job's query or load still runs in BigQuery (session {e})",
+            fix=f"undo once it ends: python deploy/run.py {dataset} undo",
+        )
+    except Exception as e:  # an undo stopped partway can run again
+        return say(
+            1, job="undo", dataset=dataset, error=described(e), fix=f"undo again: python deploy/run.py {dataset} undo"
+        )
+    return say(0, job="undo", dataset=dataset, undone=undid)
 
 
 def undo(engine: BigQuery, dataset: str) -> bool:
@@ -274,135 +370,7 @@ def still_running(engine: BigQuery, dataset: str, session: str) -> bool:
     return bool(running)
 
 
-def main(argv: list[str] | None = None, client: typing.Any = None, bigquery: types.ModuleType | None = None) -> int:
-    """Run the job the arguments name, and return its exit code: 0, 1 if the job failed, 2 for a mistake, 75 to try
-    again later."""
-    args = sys.argv[1:] if argv is None else argv
-    known = len(args) >= 2 and args[1] in (*JOBS, "undo", "lookup")
-    given_enough = known and (args[1] in ("undo", "build", "update") or len(args) >= 3)  # build, update: files or none
-    if not given_enough:
-        print(__doc__, file=sys.stderr)
-        return 2
-    dataset, job, given = args[0], args[1], args[2:]
-    if job == "match":
-        try:
-            nayose.check_threshold(float(given[0]))  # before any client, as the job does here
-        except nayose.InputError as e:  # before ValueError, which InputError is
-            return say(2, error=str(e), fix=e.fix)
-        except ValueError:
-            return say(2, error=f"threshold {given[0]!r} is no number", fix="give points as a number, for example 8")
-    engine = BigQuery(dataset, client=client, bigquery=bigquery, job=job)
-    try:
-        return dispatch(engine, dataset, job, given)
-    finally:
-        engine.close()
-
-
-def dispatch(engine: BigQuery, dataset: str, job: str, given: list[str]) -> int:
-    """Run a lookup, an undo, or a job all or nothing (all_or_nothing), and return its exit code: 1 if it failed."""
-    if job == "lookup":
-        return lookup(engine, dataset, given)
-    if job == "undo":
-        return undone(engine, dataset)
-    try:
-        return all_or_nothing(engine, dataset, job, given)
-    except UndoFailed as e:  # the job is still marked
-        return say(
-            1,
-            job=job,
-            dataset=dataset,
-            error=described(e.stopped),
-            undo_error=described(e.failed),
-            fix=f"undo it (python deploy/run.py {dataset} undo), then run this job again",
-        )
-    except (Exception, KeyboardInterrupt) as e:  # all_or_nothing undid the job, or never marked the dataset
-        if nayose.CHANGED in str(e):  # the procedure's check of the method's fingerprint (nayose.UNCHANGED)
-            return say(2, job=job, dataset=dataset, error=described(e), fix=nayose.build_again(job))
-        if job in ("build", "update") and not given and (missing := NOT_FOUND.search(str(e))):
-            return say(
-                2,
-                job=job,
-                dataset=dataset,
-                error=f"no file given, and no table {missing[1]}",
-                fix="give the job a file, or deploy a mapping whose FROM names your table (docs/console.md)",
-            )
-        if refused := REFUSED.search(str(e)):
-            return say(2, job=job, dataset=dataset, error=refused["error"], fix=refused["fix"])
-        return say(1, job=job, dataset=dataset, error=described(e), fix="run this job again")
-
-
-def undone(engine: BigQuery, dataset: str) -> int:
-    """Undo a job whose process died, once its query has ended; return the exit code."""
-    try:
-        undid = undo(engine, dataset)
-    except Running as e:
-        return say(
-            75,
-            error=f"the marked job's query or load still runs in BigQuery (session {e})",
-            fix=f"undo once it ends: python deploy/run.py {dataset} undo",
-        )
-    except Exception as e:  # an undo stopped partway can run again
-        return say(
-            1, job="undo", dataset=dataset, error=described(e), fix=f"undo again: python deploy/run.py {dataset} undo"
-        )
-    return say(0, job="undo", dataset=dataset, undone=undid)
-
-
-def all_or_nothing(engine: BigQuery, dataset: str, job: str, given: list[str]) -> int:
-    """Run a job all or nothing, and return its exit code.
-
-    The dataset is marked and its tables cloned (begin), the job run, and undone where it fails (undo_after); then the
-    mark and the clones are dropped (end), and a build or an update prints report.txt (finished).
-    """
-    t = time.perf_counter()
-    try:
-        if (cloned := begin(engine, dataset, job)) is None:
-            return say(
-                75,
-                error=f"a job is marked running in {dataset} ({MARK})",
-                fix=f"wait for it to finish; if none runs, its process died: python deploy/run.py {dataset} undo",
-            )
-        try:
-            call_procedure(engine, dataset, job, given)
-        except BaseException as stopped:
-            undo_after(engine, dataset, stopped)
-    except Running as e:  # stopped waiting mid-query or mid-load: it carries on, so its undo waits
-        return say(
-            75,
-            error=f"the job's query or load still runs in BigQuery (session {e})",
-            cause=described(e.__cause__ or e),
-            fix=f"undo once it ends: python deploy/run.py {dataset} undo",
-        )
-    return finished(engine, dataset, job, round(time.perf_counter() - t, 1), cloned)
-
-
-def finished(engine: BigQuery, dataset: str, job: str, seconds: float, cloned: list[str]) -> int:
-    """End a job whose procedure succeeded (end), print a build's or an update's report.txt, and return the exit code.
-
-    Where either step fails, or is interrupted, the job is done all the same: it exits 1, saying so and never to run
-    it again, which would run it twice. The next job drops the renamed mark and the clones left. A mark left, where
-    the renaming failed, would make the next job refuse and offer an undo, which would take back what the job did, so
-    the fix then is to drop the mark alone.
-    """
-    step = "ending it (the mark and the clones)"
-    try:
-        end(engine, dataset, cloned)
-        step = "report.txt"
-        if job in ("build", "update"):
-            print(report_text(engine, {job: seconds}, job))
-    except (Exception, KeyboardInterrupt) as e:
-        try:
-            marked = MARK in tables(engine, dataset)
-        except Exception:  # unknown: said as if it stayed
-            marked = True
-        fix = (
-            f"run nothing again; drop the mark alone (DROP TABLE `{dataset}`.{MARK}), never undo: an undo would "
-            "take back what the job did"
-            if marked
-            else "run nothing again: the next job drops the clones left"
-        )
-        return say(1, job=job, dataset=dataset, finished=True, failed=step, error=described(e), fix=fix)
-    return say(0, job=job, dataset=dataset, seconds=seconds)
+# ---------- a lookup ----------
 
 
 def lookup(engine: BigQuery, dataset: str, given: list[str]) -> int:
@@ -425,24 +393,42 @@ def lookup(engine: BigQuery, dataset: str, given: list[str]) -> int:
             "INSERT INTO looked_up (asked, asked_at, answer) SELECT @asked, CURRENT_TIMESTAMP(), @answer",
             {"asked": asked, "answer": json.dumps(answer, ensure_ascii=False)},
         )
-    except nayose.InputError as e:  # the method changed among them (nayose.unchanged)
+    except method.InputError as e:  # the method changed among them (nayose.unchanged)
         return say(2, error=str(e), fix=e.fix)
     except Exception as e:
         return say(1, job="lookup", dataset=dataset, error=described(e), fix="look it up again")
     return say(0, job="lookup", dataset=dataset, into=f"{dataset}.looked_up", entities=len(answer["entities"]))
 
 
-def call_procedure(engine: BigQuery, dataset: str, job: str, given: list[str]) -> None:
-    """Load the job's input, then call its procedure. A build or an update given no file loads none, and drops any
-    input an earlier job left, so that a mapping reading input is refused, not given an old batch."""
-    if job in ("build", "update") and given:
-        engine.read_parquet("input", given, nayose.config()["input"]["columns"], nayose.config()["input"]["lists"])
-    elif job in ("build", "update"):
-        engine.run(f"DROP TABLE IF EXISTS `{dataset}`.input")
-    if job == "decide":
-        engine.read_parquet("given", given, ["id_l", "id_r", "decision", "why"])  # one a file lacks: refused, exit 2
-    argument = f"{float(given[0])!r}" if job == "match" else {"build": "TRUE", "update": "FALSE"}.get(job, "")
-    engine.run(f"CALL `{dataset}`.{PROCEDURE.get(job, job)}({argument})")
+# ---------- what they share ----------
+
+
+def script(engine: BigQuery, statements: list[str]) -> None:
+    """Run the statements as one script, in order: the first to fail stops it."""
+    if statements:
+        engine.run(";\n".join(statements))
+
+
+def tables(engine: BigQuery, dataset: str) -> list[str]:
+    """Return the dataset's tables the jobs write: clones too, and tables made from them."""
+    return [
+        t
+        for (t,) in engine.rows(
+            f"SELECT table_name FROM `{dataset}`.INFORMATION_SCHEMA.TABLES "
+            "WHERE table_type IN ('BASE TABLE', 'CLONE') ORDER BY 1"
+        )
+    ]
+
+
+def say(code: int, **fields: object) -> int:
+    """Print one JSON line on stderr, `fields` with the severity of the exit code `code` (SEVERITY); return `code`."""
+    print(json.dumps({"severity": SEVERITY.get(code, "ERROR"), **fields}, ensure_ascii=False), file=sys.stderr)
+    return code
+
+
+def described(e: BaseException) -> str:
+    """Return what an exception says, or its type's name where it says nothing (an interrupt)."""
+    return str(e) or type(e).__name__
 
 
 if __name__ == "__main__":
