@@ -79,6 +79,7 @@ A pull request that changes SQL quotes BigQuery's cost before and after, as meas
 A pull request that changes the method (anything deploy.sql holds: the SQL, config.toml, the mapping, the Python
 functions) writes data/console/deploy.sql again
 (`python deploy/deploy.py YOUR_PROJECT.cif_dm_masked_data --sql data/console`), which a test holds to the code.
+One that changes which function calls which draws README.md's call tree again by hand: no test holds it.
 A check added to data/console/checks.sql comes with the fault it finds (`FAULTS` in `tests/functional/test_console.py`).
 The tests that compile the repository with Dataform are skipped on a machine without it
 (`npm install --global @dataform/cli@VERSION`, the version `workflow_settings.yaml` names), never in CI.
