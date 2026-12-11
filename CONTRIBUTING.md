@@ -78,8 +78,7 @@ A pull request that changes SQL quotes BigQuery's cost before and after, as meas
 `scripts/estimate_cost.py FILE [FILE ...]` (bytes billed and work, statement by statement, on DuckDB).
 A pull request that changes the method (anything deploy.sql holds: the SQL, config.toml, the mapping, the Python
 functions) writes data/console/deploy.sql again (`scripts/console_files.py --sql-only`), which a
-test holds to the code. One that changes which tables a statement reads or writes draws docs/dataflow.md again
-(`scripts/dataflow.py`), which a test holds to the SQL.
+test holds to the code.
 A check added to data/console/checks.sql comes with the fault it finds (`FAULTS` in `tests/functional/test_console.py`).
 The tests that compile the repository with Dataform are skipped on a machine without it
 (`npm install --global @dataform/cli@VERSION`, the version `workflow_settings.yaml` names), never in CI.
