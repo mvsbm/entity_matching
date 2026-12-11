@@ -32,8 +32,13 @@ pipeline {
         sh '''
           python3 -m venv .venv
           .venv/bin/python -m pip install --quiet -r requirements.txt
-          .venv/bin/ruff check .
-          .venv/bin/python -m pytest -n auto -q
+          export PATH="$PWD/.venv/bin:$PATH"
+          ruff format --check .
+          ruff check .
+          mypy
+          complexipy
+          sqlfluff lint nayose data/console/smoke_run.sql data/console/checks.sql
+          python -m pytest -n auto -q
         '''
       }
     }

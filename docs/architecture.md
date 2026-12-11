@@ -4,10 +4,11 @@
 
 nayose's method is SQL in BigQuery's dialect, one file per stage, in `nayose/sql/`. The files read from top to bottom.
 BigQuery runs them as written. DuckDB, on a laptop or in CI, runs them after sqlglot translates them. A run is a set of
-tables: a BigQuery dataset in prod, and a DuckDB database file here. Python does five things only:
+tables: a BigQuery dataset in prod, and a DuckDB database file here. Python does six things only:
 
 - **the jobs** (`nayose/__main__.py`, `nayose/__init__.py`, `nayose/reporting.py`), which run each stage file's
   statements in order and write report.txt;
+- **the method read** (`nayose/method.py`): the SQL files' statements, and config.toml's values as the SQL reads them;
 - **the engines** (`nayose/engines.py`), which run the SQL: on BigQuery as written, on DuckDB translated;
 - **the deploy's statements** (`nayose/procedures.py`): a stub of each job's procedure, the functions, and one
   procedure a job, made from the SQL;
@@ -77,6 +78,7 @@ flowchart TB
   stages["Stages and jobs: nayose/__init__.py, nayose/lookup.py<br/>records, fit, score, decide, match, build, update, lookup:<br/>each stage file run with its values"]
   reporting["report.txt: nayose/reporting.py<br/>report.sql run, then its tables on a page:<br/>no record's value in it"]
   engines["Engines: nayose/engines.py<br/>DuckDB: the SQL translated, the function twins<br/>BigQuery: the SQL as written, a session a job"]
+  method["The method read: nayose/method.py<br/>stage_statements: a stage's statements, in order<br/>values_of: what each reads from config.toml"]
   procedures["Deploy: nayose/procedures.py<br/>stubs(), functions(), procedures(): the SQL as BigQuery's procedures,<br/>each condition decided or asked once"]
   udfs["Python UDFs: nayose/em.py, nayose/plan.py, nayose/entities.py<br/>fit_model: EM · plan_keys: the key plan · entities_of: connected components<br/>standard library only, BigQuery's python-3.11"]
   sql[("The method: nayose/sql/*.sql, mapping.sql<br/>functions, records, fit, score, decide, match, lookup, report")]
@@ -86,30 +88,32 @@ flowchart TB
   cli -->|"report"| reporting
   deploy -->|"BigQuery"| engines
   deploy -->|"functions(), procedures()"| procedures
-  deploy -->|"values"| stages
   deploy -->|"report_text"| reporting
-  reporting -->|"stage, values_of"| stages
+  reporting -->|"runs report.sql"| stages
   tools -->|"build, on DuckDB"| stages
-  stages -->|"reads"| sql
-  stages -->|"reads"| values
+  stages -->|"statements, values"| method
+  procedures -->|"statements, values"| method
+  method -->|"reads"| sql
+  method -->|"reads"| values
   stages -->|"runs each statement on"| engines
   engines -->|"registers"| udfs
   procedures -->|"embeds"| udfs
   procedures -->|"embeds"| js
-  procedures -->|"every job's statements"| sql
 ```
 
-*python -m nayose calls the stages and jobs in nayose/__init__.py, which read the SQL files and config.toml and run
-each statement on an engine, and report.txt's code in nayose/reporting.py, which runs report.sql as a stage; the
-DuckDB engine registers the Python UDFs' twins. deploy/ makes the BigQuery functions and procedures from the same
-files (nayose/procedures.py), embedding the Python UDFs and the JavaScript comparisons.*
+*python -m nayose calls the stages and jobs in nayose/__init__.py, which take each stage's statements and values from
+nayose/method.py and run them on an engine, and report.txt's code in nayose/reporting.py, which reads report.sql's
+tables; the DuckDB engine registers the Python UDFs' twins. deploy/ makes the BigQuery functions and procedures from
+the same statements and values (nayose/procedures.py), embedding the Python UDFs and the JavaScript comparisons. No
+module imports one that imports it, and no call goes more than 10 deep: `tests/test_repository.py` holds both.*
 
 | File | Holds |
 |---|---|
 | `nayose/__main__.py` | the jobs as a machine runs them here: the arguments, the run's folder, its lock, the JSON printed, the exit code |
-| `nayose/__init__.py` | one function per stage and job (`records`, `fit`, `score`, `decide`, `match`, `build`, `update`), `values_of` (what each stage reads from `config.toml`), `stage` (a file's statements in order) and `Engine` (the verbs an engine answers) |
-| `nayose/reporting.py` | `report` and `report_text`: report.txt from report.sql's tables, with no record's value in it (the package names both too); on DuckDB, a build's sections for the keys (`report_keys`) and people's decisions by points (`report_reviewed`) |
-| `nayose/engines.py` | `DuckDB` and `BigQuery`, which answer the same verbs (`run`, `rows`, `value`, `frame`, `put`, `read_parquet`); the translation (`duckdb_sql`, `AVOID`) |
+| `nayose/__init__.py` | one function per stage and job (`records`, `fit`, `score`, `decide`, `match`, `build`, `update`), and `stage`, which runs a stage's statements in order |
+| `nayose/method.py` | the method as files: `stage_statements` (a stage's statements), `values_of` (what each stage reads from `config.toml`), what a statement says of itself (`when`, `table_made`), and `check_mapping` |
+| `nayose/reporting.py` | `report_text`: report.txt from report.sql's tables, with no record's value in it; on DuckDB, a build's sections for the keys (`report_keys`) and people's decisions by points (`report_reviewed`) |
+| `nayose/engines.py` | `Engine` (the verbs an engine answers), and `DuckDB` and `BigQuery`, which answer them alike (`run`, `rows`, `value`, `frame`, `put`, `read_parquet`); the translation (`duckdb_sql`, `AVOID`) |
 | `nayose/procedures.py` | the deploy's statements: `stubs` (a procedure a job that refuses until the deploy ends), `functions` (the comparisons, the hash, the Python UDFs) and `procedures` (each job's stages as one procedure: `in_dataset`, `folded`, `queried_once`) |
 | `nayose/sql/*.sql` | the method. Each header says what the stage does, its cost, and the tables it reads and writes |
 | `nayose/em.py`, `nayose/plan.py`, `nayose/entities.py` | `fit_model`, `plan_keys` and `entities_of`: pure functions, JSON in and JSON out |
@@ -254,8 +258,8 @@ The SQL text never changes between runs. What changes is given to it:
 
 - **`nayose/config.toml`** holds the values, one section per stage file: thresholds, seeds, lists (legal forms,
   prefectures, kana folding) and sizes. The generators and the rules are lists in
-  `score.sql` (`generators`, `rules`): deleting one's line there runs without it. `nayose.values_of` turns a section into the `@name` parameters a stage reads, together with the regexes built from the lists.
-  `run_file` gives each statement only the values it names, because BigQuery refuses a parameter that a statement
+  `score.sql` (`generators`, `rules`): deleting one's line there runs without it. `method.values_of` turns a section into the `@name` parameters a stage reads, together with the regexes built from the lists.
+  `nayose.stage` gives each statement only the values it names, because BigQuery refuses a parameter that a statement
   does not read.
 - **`nayose/mapping.sql`** maps the input's columns to the fields that `records.sql` reads. Each column is read
   through `read_value`, and each field is built from the first of its sources that is filled. Each deployment has its
@@ -263,7 +267,7 @@ The SQL text never changes between runs. What changes is given to it:
   the columns it reads, and a column the file lacks is read as missing.
 
 `report.txt` names the method the run was built by: the fingerprint its build stored in `method`
-(`nayose.fingerprint`), a hash of the stage files' and the mapping's code (their comments aside), of `config.toml`'s
+(`procedures.fingerprint`), a hash of the stage files' and the mapping's code (their comments aside), of `config.toml`'s
 values as the stages read them, and of the functions the deploy makes, so two reports show whether two runs ran the
 same method.
 
@@ -325,8 +329,7 @@ alone would score it. It reads what it touches, in three steps:
 
 Steps 1 and 3 run in temporary tables named like the run's, since a statement reads a temporary table before the
 run's table of the same name. `engine.scratch` holds them in a transaction rolled back on DuckDB, and in a session
-of their own on BigQuery. With `temp`, the lookup's temporary tables, `run_file` makes every table a statement creates a
-temporary one, and refuses a
+of their own on BigQuery. `lookup.TemporaryTables` makes every table a statement creates a temporary one, and refuses a
 statement that would change a run's table, so a lookup writes nothing. `lookup.sql` gives each entity from `[lookup] at_least` points up, or joined by a rule, with its best
 record, its points, each comparison's level and the generators whose keys listed it. With no such entity, it gives
 the closest record. It also reports, generator by generator, what was looked up and the gate's verdict on big blocks.
@@ -347,7 +350,7 @@ both.
 
 **A statement that may not need to run** says when it does, in a comment: `-- when: <condition>`, a SQL condition
 on the job's values and tables, on a `--` line of its leading comments (one within a `/* */` comment is that
-comment's text). `run_file` asks the engine and skips the statement where it is false. The deploy makes it the
+comment's text). `nayose.stage` asks the engine and skips the statement where it is false. The deploy makes it the
 procedure's `IF <condition> THEN … END IF`, and each `@name` the procedure's variable `v_name`, in the code and its
 `--` comments but never in a string. A condition on a value the procedure declares TRUE or FALSE (`@given`, FALSE for
 a build's and an update's decide stage; `@lookup`, FALSE in every procedure) is decided as the deploy makes it

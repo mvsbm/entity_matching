@@ -173,12 +173,8 @@ def test_each_python_udf_is_a_python_3_11_module_of_the_standard_library_alone(m
     import sys
 
     tree = ast.parse((method.HERE / module).read_text(encoding="utf-8"), feature_version=(3, 11))
-    imported = {
-        a.name.split(".")[0]
-        for n in ast.walk(tree)
-        if isinstance(n, (ast.Import, ast.ImportFrom))
-        for a in getattr(n, "names", [])
-    }
+    imported = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    imported |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
     assert imported <= sys.stdlib_module_names, imported - sys.stdlib_module_names
 
 

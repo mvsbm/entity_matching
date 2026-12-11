@@ -9,6 +9,8 @@ import itertools
 import json
 import typing
 
+Atoms = frozenset[str]  # what a pair shares, atom by atom
+
 
 class Case(typing.NamedTuple):
     """A pattern of levels that reaches the floor (one variant of it), and the keys that list its pairs."""
@@ -49,7 +51,7 @@ def plan(given: str) -> str:
     order = list(dict.fromkeys(lv["comparison"] for lv in given_plan["model"]))
     levels = [[-1, *sorted(g for c, g in bits if c == name)] for name in order]
     evidence = {c for (c, g), b in bits.items() if g > 0 and b > 0}  # a comparison whose agreement says something
-    atoms: dict = {}
+    atoms: dict[tuple[str, int], list[tuple[Atoms, Atoms]]] = {}  # each level's variants: sure, likely
     for a in given_plan["levels"]:
         if a["comparison"] in evidence:
             atoms.setdefault((a["comparison"], a["gamma"]), []).append((frozenset(a["sure"]), frozenset(a["likely"])))
@@ -57,7 +59,7 @@ def plan(given: str) -> str:
     trials = sorted(x["name"] for x in given_plan["generators"] if not x.get("used", True))
     alternatives = {x["name"]: [frozenset(s.split("+")) for s in x["shares"]] for x in given_plan["generators"]}
     cheapest_first = sorted(cost, key=lambda n: (cost[n], n))
-    nothing: list[tuple[frozenset, frozenset]] = [(frozenset(), frozenset())]
+    nothing: list[tuple[Atoms, Atoms]] = [(frozenset(), frozenset())]
     cases = []
     for pattern, combo in enumerate(itertools.product(*levels)):
         at = list(zip(order, combo, strict=True))  # each comparison with its level in this pattern

@@ -45,7 +45,7 @@ from typing import Any
 
 from nayose import method
 from nayose.engines import Engine, Files
-from nayose.method import InputError, values_of
+from nayose.method import InputError, Values, values_of
 from nayose.procedures import fingerprint
 
 NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")  # a column name config.toml may give
@@ -230,7 +230,7 @@ def stage(engine: Engine, name: str, until: str | None = None, **values: Any) ->
             return
 
 
-def run_statement(engine: Engine, sql: str, values: dict[str, Any], file: str) -> None:
+def run_statement(engine: Engine, sql: str, values: Values, file: str) -> None:
     """Run one statement of `file` with the values it names, unless its `-- when:` condition is false (stage)."""
     condition = method.when(sql)
     asked = set(method.PARAMETER.findall(condition or ""))

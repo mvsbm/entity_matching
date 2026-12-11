@@ -1,16 +1,16 @@
 """Evaluation against truth. Every metric is a group-by over records or pairs: O(N) or O(P), no pair enumeration.
 
 pair_metrics counts the pairs the engine's entities make, entity_metrics adds recall's interval and the false-pair
-rate's bound, and false_pairs judges single pairs (scripts/benchmark.py reads all three). Each record has its engine entity
-(the run's) and its true entity (the labels').
+rate's bound, and false_pairs judges single pairs (scripts/benchmark.py reads all three). Each record has its engine
+entity (the run's) and its true entity (the labels').
 
 Where the labels name each record's household, a pair of two people of one household is neither true nor false: it
 is counted apart (`household`), and people decide it. A false pair joins two households.
 """
 
 import math
+from typing import Any
 
-import numpy as np
 import pandas as pd
 from scipy.stats import beta
 
@@ -36,7 +36,7 @@ def fp_upper(fp: int, n: int, confidence: float = 0.95) -> float:
 
 def pair_metrics(
     engine_entity: pd.Series, true_entity: pd.Series, household: pd.Series | None = None
-) -> dict[str, float]:
+) -> dict[str, Any]:
     """Pairwise TP/FP/FN of the engine's entities vs the true ones, from engine entity × true entity counts; with
     `household` (aligned to true_entity), the pairs of one household's people counted apart."""
     tp = c2(pd.DataFrame({"c": engine_entity.to_numpy(), "e": true_entity.to_numpy()}).value_counts())
@@ -52,7 +52,7 @@ def pair_metrics(
 
 def entity_metrics(
     engine_entity: pd.Series, true_entity: pd.Series, household: pd.Series | None = None
-) -> dict[str, float]:
+) -> dict[str, Any]:
     """pair_metrics, with recall's Wilson interval and the false-pair rate's upper bound."""
     m = pair_metrics(engine_entity, true_entity, household)
     lo, hi = wilson(m["TP"], m["TP"] + m["FN"])
@@ -61,14 +61,14 @@ def entity_metrics(
 
 def false_pairs(
     left: pd.Series, right: pd.Series, true_entity: pd.Series, household: pd.Series | None = None
-) -> np.ndarray:
+) -> pd.Series:
     """Whether each pair (its uids on the left and the right) is false: two true entities, or with `household`, two
     households."""
     by = true_entity if household is None else household
-    return left.map(by).to_numpy() != right.map(by).to_numpy()
+    return left.map(by).ne(right.map(by))
 
 
-def labelled(truth: pd.DataFrame, data) -> tuple[pd.Series, pd.Series | None]:
-    """uid → true entity, and uid → household where the labels name one (data.household_id)."""
-    t = truth.set_index(data.unique_id)
-    return t[data.entity_id], t[data.household_id] if data.household_id and data.household_id in t else None
+def labelled(truth: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+    """Return each record's true entity, and its household, by its ID."""
+    t = truth.set_index("CONT_ID")
+    return t["ENTITY_ID"], t["HOUSEHOLD_ID"]

@@ -76,11 +76,7 @@ from nayose.reporting import report_text
 JOBS = (*PROCEDURES, "update")  # the jobs that call a procedure: build, decide, match, and update
 PROCEDURE = {"update": "build"}  # an update calls the build's procedure, with new_run FALSE
 LOADS = {"build": "input", "update": "input", "decide": "given"}  # the table a job's file is loaded into, for it alone
-NEEDS_INPUT = (
-    "decide",
-    "match",
-    "lookup",
-)  # given a file, a threshold or a record; a build and an update may have none
+NEEDS_INPUT = ("decide", "match", "lookup")  # a file, a threshold, a record; a build and an update may have none
 MARK, BEFORE = "job_running", "before__"  # the running job's table, and the prefix of its clones
 # One of the SQL's own refusals (ERROR), as BigQuery says it: each names what it refuses first, given or config.toml,
 # then says what is wrong and, after the last "; ", what to do. What is wrong may quote people's values, a ; among

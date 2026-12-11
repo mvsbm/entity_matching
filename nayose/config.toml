@@ -1,6 +1,6 @@
 # The values nayose's SQL reads, a section per stage file (nayose/sql/). The method itself (the fields, keys, rules and
 # comparisons) is the SQL; what is here are its numbers and lists. A change here changes the run's fingerprint, so
-# updates refuse until a build (nayose.fingerprint).
+# updates refuse until a build (procedures.fingerprint).
 
 [records]  # sql/records.sql
 kana_fold_from = "ガギグゲゴザジズゼゾダヂヅデドバビブベボパピプペポヴァィゥェォッャュョヮヵヶヲー"  # kana folding, character by character: voiced → unvoiced, small → large, ヴ/ヂ/ヅ/ヲ, ー → ウ

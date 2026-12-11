@@ -25,6 +25,8 @@ HERE = Path(__file__).parent
 SQL = HERE / "sql"
 COMPARISONS = ("name", "company", "address", "phone", "cif", "birth")  # the model's, in its order
 MAPPED = "mapped"  # the table a mapping makes, for records.sql
+Config = dict[str, Any]  # config.toml, or one section of it
+Values = dict[str, Any]  # what a statement reads as @name, by name
 
 # ---------- the statements Python writes itself ----------
 
@@ -63,12 +65,12 @@ ONE_BYTE = "".join(map(chr, range(1, 0x61)))  # one byte for each character of t
 SMALL_KANA = str.maketrans("ァィゥェォッャュョヮ", "アイウエオツヤユヨワ")  # banks write none: legal forms match both
 
 
-def config() -> dict[str, Any]:
+def config() -> Config:
     """Return config.toml, or the file NAYOSE_CONFIG names (a variant, at design time)."""
     return tomllib.loads(Path(os.environ.get("NAYOSE_CONFIG") or HERE / "config.toml").read_text(encoding="utf-8"))
 
 
-def values_of(stage: str, refit: bool = True, lookup: bool = False, given: bool = True) -> dict[str, Any]:
+def values_of(stage: str, refit: bool = True, lookup: bool = False, given: bool = True) -> Values:
     """Return the values the stage reads as @name, from config.toml.
 
     A run here passes them as query parameters; a BigQuery procedure declares them (nayose.procedures). `refit` is
@@ -134,7 +136,7 @@ def values_of(stage: str, refit: bool = True, lookup: bool = False, given: bool 
     return {}
 
 
-def legal_regex(section: dict[str, Any]) -> str:
+def legal_regex(section: Config) -> str:
     """Return the regex of a legal form, from config.toml's [records] `section`, matched on NFKC text.
 
     It matches a legal form anywhere, also with its small kana written large, or a bank's abbreviation where one

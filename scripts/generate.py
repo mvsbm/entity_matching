@@ -2,8 +2,11 @@
 by entity into config/generator.toml [split]'s datasets (records as they arrive, in the bronze layer, and labels for
 evaluation), as Parquet.
 
-    .venv/bin/python scripts/generate.py                                   # data/medallion/bronze/<dataset>.parquet, data/labels/<dataset>.parquet
-    .venv/bin/python scripts/generate.py --entities 20000 --seed 3 --out data/artifacts/s3  # another population, unsplit
+    .venv/bin/python scripts/generate.py
+    .venv/bin/python scripts/generate.py --entities 20000 --seed 3 --out data/artifacts/s3
+
+The first writes data/medallion/bronze/<dataset>.parquet and data/labels/<dataset>.parquet; the second, another
+population, unsplit.
 """
 
 import argparse
@@ -15,14 +18,12 @@ import pandas as pd
 from design.generate import check, generate, load_reference, load_spec, profile, split_by_entity
 
 ROOT = Path(__file__).resolve().parents[1]
-BRONZE, LABELS = (
-    ROOT / "data" / "medallion" / "bronze",
-    ROOT / "data" / "labels",
-)  # records as they arrive; their entities
+BRONZE = ROOT / "data" / "medallion" / "bronze"  # records as they arrive
+LABELS = ROOT / "data" / "labels"  # their entities
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("--entities", type=int, help="entities to generate (default: the spec's)")
     parser.add_argument("--seed", type=int, help="random seed (default: the spec's)")
     parser.add_argument("--out", type=Path, help="write one unsplit records.parquet and labels.parquet here instead")

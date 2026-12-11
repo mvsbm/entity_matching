@@ -19,13 +19,11 @@ Needs pydata-google-auth (pip install pydata-google-auth): a browser sign-in, ke
 """
 
 import argparse
-import importlib.util
 import io
 import json
 import re
 import sys
 import tempfile
-import types
 import typing
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass, field, replace
@@ -35,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's 
 
 import nayose
 import nayose.lookup
+from deploy import deploy as installer, run
 from nayose import method
 from nayose.engines import FUNCTIONS, BigQuery, DuckDB
 from nayose.procedures import TEMP_TABLE as TEMP
@@ -97,7 +96,7 @@ class Sandbox:
     def __init__(self, client: typing.Any) -> None:
         self.client, self.bytes, self.queries = client, 0, 0
         self.temp: set[str] = set()
-        self.calls: list = []
+        self.calls: list[typing.Any] = []
         self.clusters: dict[str, str] = {}
 
     def query(self, sql: str, job_config: object = None, job_retry: object = None) -> object:
@@ -120,7 +119,7 @@ class Sandbox:
         with Path(path).open("rb") as f:
             return self.client.load_table_from_file(f, table, job_config=job_config)
 
-    def __getattr__(self, name: str) -> object:
+    def __getattr__(self, name: str) -> typing.Any:
         return getattr(self.client, name)
 
 
@@ -146,25 +145,14 @@ class Both:
     duck: DuckDB
     bq: BigQuery
     client: Sandbox
-    run: types.ModuleType  # deploy/run.py
     folder: Path  # the jobs' files
     every_row: bool  # compare every row, or each table's count alone
-    plans: list[dict] = field(default_factory=list)  # each job's statements, as BigQuery measured them
+    plans: list[dict[str, typing.Any]] = field(default_factory=list)  # each job's statements, as BigQuery measured them
 
     def same(self, what: str, sql: str) -> None:
         """Hold a query's rows on BigQuery to DuckDB's: every row, or their count."""
         asked = sql if self.every_row else f"SELECT COUNT(*) FROM ({sql})"
         same(what + ("" if self.every_row else ", rows counted"), self.duck.rows(asked), self.bq.rows(asked))
-
-
-def script(name: str) -> types.ModuleType:
-    """Return deploy/<name>.py as a module."""
-    spec = importlib.util.spec_from_file_location(name, ROOT / "deploy" / f"{name}.py")
-    if spec is None or spec.loader is None:
-        raise ImportError(f"deploy/{name}.py can't be loaded")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def files(folder: Path, entities: int) -> tuple[dict[str, Path], str]:
@@ -208,7 +196,7 @@ def normal(v: typing.Any) -> typing.Any:
     return v
 
 
-def same(what: str, ours: list, theirs: list) -> bool:
+def same(what: str, ours: list[typing.Any], theirs: list[typing.Any]) -> bool:
     """Print PASS or FAIL for two lists of rows, compared in order, and the first that differs; return whether same."""
     a, b = [normal(r) for r in ours], [normal(r) for r in theirs]
     both = enumerate(zip(a, b, strict=False))  # as far as the shorter goes: the first row past it differs
@@ -313,7 +301,7 @@ def job(both: Both, *argv: str) -> tuple[int, str]:
     client = both.client
     out, err, calls = io.StringIO(), io.StringIO(), len(client.calls)
     with redirect_stdout(out), redirect_stderr(err):
-        code = both.run.main([both.bq.dataset, *argv], client=client)
+        code = run.main([both.bq.dataset, *argv], client=client)
     said = err.getvalue().strip().splitlines()[-1] if err.getvalue().strip() else ""
     print(f"      {argv[0]}: exit {code} {said if code else ''}", flush=True)
     for call in client.calls[calls:]:
@@ -337,7 +325,7 @@ def job(both: Both, *argv: str) -> tuple[int, str]:
     return code, out.getvalue()
 
 
-def plan_of(client: typing.Any, call: typing.Any) -> list[dict]:
+def plan_of(client: typing.Any, call: typing.Any) -> list[dict[str, typing.Any]]:
     """Return each statement a CALL ran, in order, with what BigQuery measured and its query plan's stages."""
     out = []
     for child in sorted(client.list_jobs(parent_job=call.job_id), key=lambda j: j.created):
@@ -455,14 +443,13 @@ def check_undo(both: Both) -> None:
 
 def check(client: Sandbox, dataset: str, entities: int, plans: Path | None) -> None:
     """Deploy nayose in the dataset, then run and compare every job."""
-    say("deploy", script("deploy").main([dataset], client=client) == 0)
+    say("deploy", installer.main([dataset], client=client) == 0)
     with tempfile.TemporaryDirectory(prefix="nayose_check_") as work:
         given, name = files(Path(work), entities)
         both = Both(
             duck=DuckDB(),
             bq=BigQuery(dataset, client=client.client),
             client=client,
-            run=script("run"),
             folder=Path(work),
             every_row=entities <= ROWS_UP_TO,
         )

@@ -251,6 +251,7 @@ import copy
 import json
 import math
 import statistics
+from typing import Any
 
 START_M = 0.95  # Splink's first guess of m for a comparison's first level
 UNSEEN_M = 1e-6  # the m Splink gives a level that no pair of the session reached
@@ -260,6 +261,17 @@ ELSE = "else"  # the label of each comparison's last level: none of the others
 LAMBDA_CAP = 1 - 1e-9  # the most the rescaled λ can be, a hair under 1, so that its log-odds stay finite (score.sql's)
 ANCHORS = ("birth", "phone")  # fit_prior counts pairs equal on the person's name and on each of these, exactly
 REFITS = 2  # shortcut: m from λ, then λ from m, twice (START_M only starts λ off); raise it if λ still moves
+
+# What the functions pass each other: JSON objects, and the tuples that name a level
+Row = dict[str, Any]  # a row of one of fit.sql's tables
+Level = dict[str, Any]  # a comparison's level: comparison, position, gamma, label, agreement; once fitted, m and u
+Model = dict[str, Any]  # levels, probability (λ), fit_records and notes
+Counts = dict[str, Any]  # fit.sql's u counts of one scope (scope_counts)
+Shares = dict[str, dict[str, float]]  # by comparison, then by level label: each level's u
+ByGamma = tuple[str, int]  # a level, by its comparison and its gamma
+ByLabel = tuple[str, str]  # a level, by its comparison and its label
+Pattern = tuple[Any, ...]  # each comparison's gamma in order (None: the session's field fixes it), then its pairs
+Change = list[Any]  # a limit sensible_m held: the comparison, the level's label, why, the weight it had in bits
 
 
 def fit(counts: str, settings: str, given_fit: str | None = None) -> str:
@@ -289,7 +301,7 @@ def fit(counts: str, settings: str, given_fit: str | None = None) -> str:
     return fitted(model, assemble(model, file, sampled), file["n"])
 
 
-def given(model: dict, levels: list[dict]) -> dict:
+def given(model: Model, levels: list[Level]) -> Model:
     """Return a model fitted elsewhere, refused unless its levels are the ones fit.sql compares (`levels`): a model of
     another version of nayose would weigh a level it lacks, or one renamed, as no other."""
     theirs, ours = ({(lv["comparison"], lv["gamma"], lv["label"]) for lv in lvs} for lvs in (model["levels"], levels))
@@ -301,7 +313,7 @@ def given(model: dict, levels: list[dict]) -> dict:
     return model
 
 
-def fitted(model: dict, scoring: dict, n: int) -> str:
+def fitted(model: Model, scoring: Model, n: int) -> str:
     """Return what fit gives back, as JSON: the model as scored on a file of `n` records."""
     # λ is a per-pair rate, so it is rescaled to the file's size (score.sql's level_bits rescales it the same way)
     lam = min(model["probability"] * (model["fit_records"] - 1) / max(n - 1, 1), LAMBDA_CAP)
@@ -331,11 +343,11 @@ def bits(m: float, u: float) -> float:
 # ---------- u: the counts made into shares ----------
 
 
-def scope_counts(tables: dict, scope: str, max_pairs: float) -> dict:
+def scope_counts(tables: dict[str, Any], scope: str, max_pairs: float) -> Counts:
     """Return fit.sql's u counts of one scope (sample, file), each table's rows by comparison and level, with the most
     pairs its sample was drawn to hold."""
 
-    def rows_of(table: str) -> list[dict]:
+    def rows_of(table: str) -> list[Row]:
         return [r for r in tables.get(table) or [] if r["scope"] == scope]
 
     filled = next(iter(rows_of("filled")), {"records": 0})
@@ -351,13 +363,13 @@ def scope_counts(tables: dict, scope: str, max_pairs: float) -> dict:
     )
 
 
-def exact_u(levels: list[dict], counts: dict) -> dict[str, dict[str, float]]:
+def exact_u(levels: list[Level], counts: Counts) -> Shares:
     """Return the u of each comparison's levels that fit.sql counted exactly.
 
     Each u is a share of the pairs outside the comparison's missing level. When every level is counted, the else
     level's u is the rest. A comparison with no level counted is left out.
     """
-    out: dict[str, dict[str, float]] = {}
+    out: Shares = {}
     for name in comparisons(levels):
         counted_levels = [lv for lv in levels if lv["comparison"] == name and lv["agreement"] != ELSE]
         if u_of := counted_u(name, counted_levels, counts):
@@ -365,7 +377,7 @@ def exact_u(levels: list[dict], counts: dict) -> dict[str, dict[str, float]]:
     return out
 
 
-def counted_u(name: str, counted_levels: list[dict], counts: dict) -> dict[str, float]:
+def counted_u(name: str, counted_levels: list[Level], counts: Counts) -> dict[str, float]:
     """Return the u of `counted_levels`, one comparison's levels but its else level, that fit.sql counted, in order.
 
     A level counted with no pair has no u. When some level has a u and every one does, the else level's u is the rest.
@@ -391,7 +403,7 @@ def counted_u(name: str, counted_levels: list[dict], counts: dict) -> dict[str, 
     return u_of
 
 
-def sampled_u(levels: list[dict], counts: dict, names: list[str]) -> dict[str, dict[str, float]]:
+def sampled_u(levels: list[Level], counts: Counts, names: list[str]) -> Shares:
     """Return the u of these comparisons' levels in the sampled pairs.
 
     A level's u is its pairs over the pairs with the comparison filled. A level no pair reached has none.
@@ -411,7 +423,7 @@ def sampled_u(levels: list[dict], counts: dict, names: list[str]) -> dict[str, d
     return out
 
 
-def u_bound(counts: dict, name: str) -> float:
+def u_bound(counts: Counts, name: str) -> float:
     """Return a 95% upper bound on u for a level no sampled pair reached.
 
     The bound counts zero hits among the sampled pairs where the comparison is filled, of which there are at least the
@@ -419,10 +431,11 @@ def u_bound(counts: dict, name: str) -> float:
     """
     n = counts["n"]
     filled_pairs = min(counts["max_pairs"], n * (n - 1) / 2) * (counts["filled"][name] / n if n else 0.0) ** 2
-    return 1 - 0.05 ** (1 / max(1, int(filled_pairs)))
+    bound: float = 1 - 0.05 ** (1 / max(1, int(filled_pairs)))
+    return bound
 
 
-def comparisons(levels: list[dict]) -> list[str]:
+def comparisons(levels: list[Level]) -> list[str]:
     """Return the comparisons, in the model's order."""
     return list(dict.fromkeys(lv["comparison"] for lv in levels))
 
@@ -431,13 +444,13 @@ def comparisons(levels: list[dict]) -> list[str]:
 
 
 def learn(
-    levels: list[dict],
-    counts: dict,
-    prior_counts: dict,
-    patterns: list[dict],
-    settings: dict,
-    file_exact: dict[str, dict[str, float]],
-) -> dict:
+    levels: list[Level],
+    counts: Counts,
+    prior_counts: Row,
+    patterns: list[Row],
+    settings: dict[str, Any],
+    file_exact: Shares,
+) -> Model:
     """Learn the model on the sample: u, then m by the EM sessions in order and λ from the anchors, REFITS times,
     then m once more at the λ it is given with.
 
@@ -484,7 +497,7 @@ def learn(
     )
 
 
-def sample_u(levels: list[dict], counts: dict, names: list[str]) -> tuple[dict, list[list[str]]]:
+def sample_u(levels: list[Level], counts: Counts, names: list[str]) -> tuple[Model, list[list[str]]]:
     """Return the model before EM, each level's u on the sample and its m unknown, and the levels whose u is a bound."""
     exact = exact_u(levels, counts)
     skip = {name for name, u in exact.items() if ELSE in u}
@@ -500,7 +513,7 @@ def sample_u(levels: list[dict], counts: dict, names: list[str]) -> tuple[dict, 
     return model, filled_u
 
 
-def anchor_counts(prior_counts: dict, file_exact: dict[str, dict[str, float]]) -> list[dict]:
+def anchor_counts(prior_counts: Row, file_exact: Shares) -> list[Row]:
     """Return the file's evidence for λ: the anchors with matches beyond chance, the surest first.
 
     For each anchor, the name with one of ANCHORS: the pairs equal on both, those chance gives, and the pairs that fill
@@ -535,7 +548,7 @@ def anchor_counts(prior_counts: dict, file_exact: dict[str, dict[str, float]]) -
     return sorted(found, key=lambda a: -(a["agree"] - a["chance"]) / math.sqrt(a["agree"]))
 
 
-def usable(model: dict, found: list[dict], filled_m: list[list[str]]) -> tuple[dict, list[float]]:
+def usable(model: Model, found: list[Row], filled_m: list[list[str]]) -> tuple[Row, list[float]]:
     """Return the surest of the anchors `found` whose two exact levels EM learned, with those levels' m.
 
     `filled_m` holds the levels no session learned, whose m learn_m filled as u. Raises ValueError when no anchor's
@@ -551,23 +564,23 @@ def usable(model: dict, found: list[dict], filled_m: list[list[str]]) -> tuple[d
     )
 
 
-def prior_rate(anchors: dict, m: list[float]) -> float:
+def prior_rate(anchors: Row, m: list[float]) -> float:
     """Return λ on the file: the pairs equal on both anchors beyond chance, over the share `m` of matches that are,
     over the pairs that fill both."""
-    matches = anchors["agree"] - anchors["chance"]
-    for share_of in m:
-        matches = matches / share_of
-    return matches / anchors["filled"]
+    rate: float = anchors["agree"] - anchors["chance"]
+    for share_of in [*m, anchors["filled"]]:
+        rate = rate / share_of
+    return rate
 
 
 def learn_m(
-    model: dict, with_pairs: list[dict], patterns_of: dict[str, list[tuple]], names: list[str], lam: float
-) -> tuple[dict, list[list[str]]]:
+    model: Model, with_pairs: list[Row], patterns_of: dict[str, list[Pattern]], names: list[str], lam: float
+) -> tuple[dict[str, dict[ByLabel, float]], list[list[str]]]:
     """Learn each level's m by the EM sessions `with_pairs`, in order: the median of what they learned, else its u.
 
     Returns what each session learned, and the levels whose m is their u.
     """
-    trained: dict[tuple[str, str], list[float]] = {}  # each level's m, as each session so far learned it
+    trained: dict[ByLabel, list[float]] = {}  # each level's m, as each session so far learned it
     learned = {}
     for s in with_pairs:
         learned[s["field"]] = session(model, patterns_of[s["field"]], names, s, lam, trained)
@@ -583,7 +596,7 @@ def learn_m(
     return learned, filled_m
 
 
-def first_m(model: dict, name: str, gamma: int, trained: dict) -> float:
+def first_m(model: Model, name: str, gamma: int, trained: dict[ByLabel, list[float]]) -> float:
     """Return the m a session starts a level from: the median of what earlier sessions learned, else Splink's guess."""
     lv = next(x for x in model["levels"] if x["comparison"] == name and x["gamma"] == gamma)
     if earlier := trained.get((name, lv["label"])):
@@ -598,8 +611,8 @@ def odds(p: float) -> float:
 
 
 def session(
-    model: dict, patterns: list[tuple], names: list[str], s: dict, lam: float, trained: dict
-) -> dict[tuple[str, str], float]:
+    model: Model, patterns: list[Pattern], names: list[str], s: Row, lam: float, trained: dict[ByLabel, list[float]]
+) -> dict[ByLabel, float]:
     """Run one EM session on the pairs that share its field, and return each level's m after its last iteration.
 
     `patterns` holds each pattern of levels with its count, in order; a comparison the field fixed is None. λ among
@@ -620,7 +633,7 @@ def session(
     lam_s = prior_odds / (1 + prior_odds)
     u = {(lv["comparison"], lv["gamma"]): lv["u"] for lv in model["levels"] if lv["comparison"] in order}
     label_of = {(lv["comparison"], lv["gamma"]): lv["label"] for lv in model["levels"]}
-    m: dict[tuple[str, int], float | None] = {key: first_m(model, key[0], key[1], trained) for key in u}
+    m: dict[ByGamma, float | None] = {key: first_m(model, key[0], key[1], trained) for key in u}
     # in order, as SQL's ORDER BY ALL sorts them
     rows = [(list(x[:-1]), x[-1]) for x in sorted((*(p[i] for i in learns), p[-1]) for p in patterns)]
     for _ in range(MAX_ITERATIONS):
@@ -640,12 +653,14 @@ def seen(m: float | None) -> float:
     return UNSEEN_M if m is None else m
 
 
-def expect(rows: list[tuple], order: list[str], bits_at_level: dict, prior_bits: float) -> tuple[float, int, dict]:
+def expect(
+    rows: list[tuple[list[int], int]], order: list[str], bits_at_level: dict[ByGamma, float], prior_bits: float
+) -> tuple[float, int, dict[ByGamma, float]]:
     """E: guess each pattern's chance of a match from its points, λ's bits and its levels' bits added left to right.
 
     Returns the matches expected among the pairs, the pairs, and the matches expected at each level.
     """
-    expected: dict[tuple[str, int], float] = {}
+    expected: dict[ByGamma, float] = {}
     matches, pairs = 0.0, 0
     for gammas, count in rows:  # loops, not sum(): Python 3.12+'s sum() rounds otherwise, and BigQuery runs 3.11
         total = prior_bits
@@ -659,9 +674,11 @@ def expect(rows: list[tuple], order: list[str], bits_at_level: dict, prior_bits:
     return matches, pairs, expected
 
 
-def maximise(expected: dict, m: dict, order: list[str]) -> dict[tuple[str, int], float | None]:
+def maximise(
+    expected: dict[ByGamma, float], m: dict[ByGamma, float | None], order: list[str]
+) -> dict[ByGamma, float | None]:
     """M: count each level's m from E's guesses (share); None where no pair reached it."""
-    new: dict[tuple[str, int], float | None] = {}
+    new: dict[ByGamma, float | None] = {}
     for name in order:
         filled = 0.0
         for key in sorted(k for k in expected if k[0] == name and k[1] >= 0):  # a loop, not sum(), as in expect
@@ -672,7 +689,7 @@ def maximise(expected: dict, m: dict, order: list[str]) -> dict[tuple[str, int],
     return new
 
 
-def share(expected: dict, key: tuple[str, int], filled: float, levels: int) -> float | None:
+def share(expected: dict[ByGamma, float], key: ByGamma, filled: float, levels: int) -> float | None:
     """Return a level's m: its expected matches over its comparison's `filled`; None where no pair reached it.
 
     One match more is shared out among the comparison's `levels` (add-one smoothing). Among thousands of matches it
@@ -684,7 +701,7 @@ def share(expected: dict, key: tuple[str, int], filled: float, levels: int) -> f
     return (expected[key] + 1 / levels) / (filled + 1)
 
 
-def sensible_m(model: dict, filled: set[tuple[str, str]]) -> list[list]:
+def sensible_m(model: Model, filled: set[ByLabel]) -> list[Change]:
     """Hold EM's m to two limits, each where the sample gave EM nothing to go by, and return what changed.
 
     - A fuzzy level stands for a typo in a value that matches share. Where no match agreed exactly in training (each
@@ -703,7 +720,7 @@ def sensible_m(model: dict, filled: set[tuple[str, str]]) -> list[list]:
     return out
 
 
-def fuzzy_without_exact(name: str, its_levels: list[dict], filled: set[tuple[str, str]]) -> list[list]:
+def fuzzy_without_exact(name: str, its_levels: list[Level], filled: set[ByLabel]) -> list[Change]:
     """Give a comparison's fuzzy levels m = u where each of its exact levels' m was filled as u; return what changed."""
     exact = [lv for lv in its_levels if lv["agreement"] == "exact"]
     if not exact or not all((name, lv["label"]) in filled for lv in exact):
@@ -717,7 +734,7 @@ def fuzzy_without_exact(name: str, its_levels: list[dict], filled: set[tuple[str
     return out
 
 
-def at_least_else(name: str, its_levels: list[dict]) -> list[list]:
+def at_least_else(name: str, its_levels: list[Level]) -> list[Change]:
     """Raise each level of a comparison that weighs less than its else level to that weight; return what changed."""
     other = next((lv for lv in its_levels if lv["agreement"] == ELSE), None)
     if other is None:
@@ -732,7 +749,7 @@ def at_least_else(name: str, its_levels: list[dict]) -> list[list]:
     return out
 
 
-def at_least_looser(name: str, its_levels: list[dict]) -> list[list]:
+def at_least_looser(name: str, its_levels: list[Level]) -> list[Change]:
     """Raise each level of a comparison that weighs less than a level read after it (a lower gamma, not else) to that
     weight; return what changed."""
     out, floor = [], 0.0
@@ -748,7 +765,7 @@ def at_least_looser(name: str, its_levels: list[dict]) -> list[list]:
 # ---------- u on the file to be scored ----------
 
 
-def assemble(model: dict, counts: dict, sampled: dict) -> dict:
+def assemble(model: Model, counts: Counts, sampled: Shares) -> Model:
     """Return the model with each level's u measured on the file.
 
     A level's u is counted exactly, else taken from `sampled`, else the bound on the file. A level never seen in
@@ -776,6 +793,8 @@ em.py, as BigQuery takes a function's body of 32,768 bytes at most and the deplo
 import itertools
 import json
 import typing
+
+Atoms = frozenset[str]  # what a pair shares, atom by atom
 
 
 class Case(typing.NamedTuple):
@@ -817,7 +836,7 @@ def plan(given: str) -> str:
     order = list(dict.fromkeys(lv["comparison"] for lv in given_plan["model"]))
     levels = [[-1, *sorted(g for c, g in bits if c == name)] for name in order]
     evidence = {c for (c, g), b in bits.items() if g > 0 and b > 0}  # a comparison whose agreement says something
-    atoms: dict = {}
+    atoms: dict[tuple[str, int], list[tuple[Atoms, Atoms]]] = {}  # each level's variants: sure, likely
     for a in given_plan["levels"]:
         if a["comparison"] in evidence:
             atoms.setdefault((a["comparison"], a["gamma"]), []).append((frozenset(a["sure"]), frozenset(a["likely"])))
@@ -825,7 +844,7 @@ def plan(given: str) -> str:
     trials = sorted(x["name"] for x in given_plan["generators"] if not x.get("used", True))
     alternatives = {x["name"]: [frozenset(s.split("+")) for s in x["shares"]] for x in given_plan["generators"]}
     cheapest_first = sorted(cost, key=lambda n: (cost[n], n))
-    nothing: list[tuple[frozenset, frozenset]] = [(frozenset(), frozenset())]
+    nothing: list[tuple[Atoms, Atoms]] = [(frozenset(), frozenset())]
     cases = []
     for pattern, combo in enumerate(itertools.product(*levels)):
         at = list(zip(order, combo, strict=True))  # each comparison with its level in this pattern
@@ -1391,7 +1410,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '9b514f18681669cb0ff41a914eff313c9b1fa0e17e0ec08b579b685c90f8ce96', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '282608ef54980f253f105c1df3567dd446a2449b2c0ac04db6f14e5d06c65c70', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 IF v_new_run AND EXISTS (SELECT 1 FROM `YOUR_PROJECT.cif_dm_masked_data`.INFORMATION_SCHEMA.TABLES WHERE table_name = 'given_model') THEN
 SET v_refit = FALSE;
@@ -1522,7 +1541,7 @@ FROM source;
 -- It costs O(Δ·L) for a batch of Δ records whose values are L characters long, plus O(N) to count placeholders over
 -- all N of the run's records.
 --
--- A statement that follows a `-- when: <condition>` line runs only if the condition holds: run_file checks it locally,
+-- A statement that follows a `-- when: <condition>` line runs only if the condition holds: nayose checks it locally,
 -- and the deployed procedure wraps the statement in IF … END IF.
 --
 -- Reads:
@@ -1530,7 +1549,7 @@ FROM source;
 --   the run's records and placeholders, which are empty before the run's first batch.
 -- Values: config.toml's [records], and the regexes that nayose builds from its lists (legal_regex,
 --   prefecture_regex); v_nulls, as mapping.sql reads it. In set_aside, CONT_ID stands for config.toml's [input] id,
---   which nayose writes in its place (stage_text). With v_lookup, the batch holds the records asked about
+--   which nayose writes in its place (method.py). With v_lookup, the batch holds the records asked about
 --   (nayose/lookup.py). They are prepared as the run's own records are, but none of their values becomes a placeholder,
 --   and every table is written as a temporary table.
 -- Writes:
@@ -2815,7 +2834,7 @@ WITH placed AS (
 )
 SELECT id, entity, IF(COUNT(*) OVER (PARTITION BY entity) > 1, 'review', NULL) AS resolved_by FROM placed;
 -- This file computes report.txt's numbers, which tell what the run holds and how its latest batch went. No number
--- holds a record's value. nayose.report sets them out as report.txt. O(N·F) for the fields' fill, and O(C) over the
+-- holds a record's value. reporting.py sets them out as report.txt. O(N·F) for the fields' fill, and O(C) over the
 -- batch's pairs.
 --
 -- Reads: records, this_batch, set_aside, gold, decisions, cands, batch_pairs and batch_scored (score.sql), key_blocks,
@@ -2939,14 +2958,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.cif_dm_masked_data`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT '9b514f18681669cb0ff41a914eff313c9b1fa0e17e0ec08b579b685c90f8ce96' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT '282608ef54980f253f105c1df3567dd446a2449b2c0ac04db6f14e5d06c65c70' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '9b514f18681669cb0ff41a914eff313c9b1fa0e17e0ec08b579b685c90f8ce96', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '282608ef54980f253f105c1df3567dd446a2449b2c0ac04db6f14e5d06c65c70', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -3043,7 +3062,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '9b514f18681669cb0ff41a914eff313c9b1fa0e17e0ec08b579b685c90f8ce96', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '282608ef54980f253f105c1df3567dd446a2449b2c0ac04db6f14e5d06c65c70', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

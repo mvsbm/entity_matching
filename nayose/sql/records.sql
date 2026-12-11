@@ -4,7 +4,7 @@
 -- It costs O(Δ·L) for a batch of Δ records whose values are L characters long, plus O(N) to count placeholders over
 -- all N of the run's records.
 --
--- A statement that follows a `-- when: <condition>` line runs only if the condition holds: run_file checks it locally,
+-- A statement that follows a `-- when: <condition>` line runs only if the condition holds: nayose checks it locally,
 -- and the deployed procedure wraps the statement in IF … END IF.
 --
 -- Reads:
@@ -12,7 +12,7 @@
 --   the run's records and placeholders, which are empty before the run's first batch.
 -- Values: config.toml's [records], and the regexes that nayose builds from its lists (legal_regex,
 --   prefecture_regex); @nulls, as mapping.sql reads it. In set_aside, CONT_ID stands for config.toml's [input] id,
---   which nayose writes in its place (stage_text). With @lookup, the batch holds the records asked about
+--   which nayose writes in its place (method.py). With @lookup, the batch holds the records asked about
 --   (nayose/lookup.py). They are prepared as the run's own records are, but none of their values becomes a placeholder,
 --   and every table is written as a temporary table.
 -- Writes:
