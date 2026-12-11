@@ -1,9 +1,8 @@
 # nayose: entity resolution for Japanese customer records
 
-nayose finds the customer records that belong to the same person or company. It reads names in katakana, addresses
-in any format, the last four phone digits, customer IDs and birth dates, and it needs no labels. It never merges by
-itself. It scores the pairs worth comparing, people decide the pairs above a threshold they set, and their decisions
-make the entities.
+nayose finds the customer records that belong to the same person or company. It reads names in katakana, addresses in
+any format, phones, customer IDs and birth dates, and it needs no labels. It never merges by itself. It scores the pairs
+worth comparing, people decide the pairs above a threshold they set, and their decisions make the entities.
 
 The method is BigQuery SQL, one file per stage ([nayose/sql/](nayose/sql/)). BigQuery runs it as written. DuckDB runs
 it on a laptop or in CI after sqlglot translates it. A run is a set of tables: a BigQuery dataset, or a DuckDB file.
@@ -18,68 +17,65 @@ flowchart LR
   P --> D["decide.sql<br/>entities from decisions"]
 ```
 
-## Setup
+## Run it on your own records, on a Windows PC
 
-```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install --upgrade pip
-.venv/bin/python -m pip install -r requirements.txt
-# Windows, in PowerShell: powershell -ExecutionPolicy Bypass -File setup_venv.ps1
+It needs Python 3.12 or later. In PowerShell, in this folder:
+
+```powershell
+# 1. once, and after each `git pull`: the Python packages, in .venv
+powershell -ExecutionPolicy Bypass -File setup_venv.ps1
+
+# 2. put your Parquet files in records\, then match them: the run is the folder runs\prod
+.venv\Scripts\python -m nayose build records\ --out runs\prod --compute temp_directory=runs\spill
+
+# 3. every pair the run kept, the highest first, for people to decide: runs\prod\matched\points--7.parquet
+.venv\Scripts\python -m nayose match --out runs\prod --threshold -7
+
+# 4. their decisions, read back: the same table, its column `decision` filled in with match or no_match
+.venv\Scripts\python -m nayose decide decided.parquet --out runs\prod
 ```
 
-This needs Python 3.12 or later. On Windows, write `.venv\Scripts\python` in place of `.venv/bin/python`.
+- **The files** have the columns that `nayose/config.toml` `[input]` lists; one that is missing is read as empty. They
+  are read in place, never copied, and git ignores `records\` and `runs\`.
+- **Build again** with `--overwrite` when the code or your files change. People's decisions are kept.
+- **`runs\prod\report.txt`** describes the run on a page, with counts alone and no record's value, so it can be shared.
+- **Memory:** nayose takes a quarter of the machine's, then uses the disk. `--compute memory_limit=8GB
+  temp_directory=runs\spill` gives it more ([performance](docs/performance.md#memory-and-disk-on-a-pc)).
+- **The threshold** is yours to choose. −7 points is the least a run keeps (`keep_from` in `nayose/config.toml`), and a
+  higher one lists fewer pairs. Adding `--sample N` lists N pairs of every band of points: once people decide them,
+  report.txt shows how many of each band are matches.
 
-## Data to try it on
+Two more jobs:
 
-```bash
-.venv/bin/python scripts/generate.py   # data/medallion/bronze/{train,val,test}.parquet, their entities in data/labels/
+```powershell
+# new records added to the run
+.venv\Scripts\python -m nayose update new_records.parquet --out runs\prod
+
+# the customers one record would join: a stored record, or values typed in
+.venv\Scripts\python -m nayose lookup --out runs\prod --record 1234
+.venv\Scripts\python -m nayose lookup --out runs\prod FULL_NAME_KANA=ヤマダタロウ PHONE_NUM_PHONE=0312345678
 ```
 
-The generator writes synthetic records from real names, companies and addresses, and records which entity each one
-belongs to. [nayose/mapping.sql](nayose/mapping.sql) reads its columns. For a file with other columns, write a mapping
-of your own, name it in `NAYOSE_MAPPING`, and list the columns it reads in `nayose/config.toml` `[input]`.
+Each job prints one JSON object. Exit code 2 means a mistake that people fix, and the JSON's `fix` says how. Exit code
+75 means another job is writing the run ([operations](docs/operations.md#running-on-a-pc)).
 
-## The jobs
-
-```bash
-.venv/bin/python -m nayose build data/medallion/bronze/train.parquet --out workspaces/demo  # a run's first batch
-.venv/bin/python -m nayose update data/medallion/bronze/val.parquet --out workspaces/demo    # a batch added to the run
-.venv/bin/python -m nayose match --out workspaces/demo --threshold 6     # the pairs at 6 points or more: matched/points-6.parquet
-.venv/bin/python -m nayose decide decided.parquet --out workspaces/demo  # the match table, its decisions filled in, applied
-.venv/bin/python -m nayose lookup --out workspaces/demo --record 1234    # a stored record, looked up as if it were new
-.venv/bin/python -m nayose lookup --out workspaces/demo FULL_NAME_KANA=ヤマダタロウ PHONE_NUM_4=1234
-```
-
-A run is a folder. It holds `run.duckdb` (the run's tables), `report.txt` (the run on one page, with no record's
-value in it) and `matched/`. The match table has an empty `decision` column. Reviewers fill it in with `match` or
-`no_match`, in a BigQuery table or a Sheet, and `decide` reads it back. The `gold` table gives each record its entity.
-
-Each job prints one JSON object. Exit code 2 means a mistake that people fix, and the JSON's `fix` says how. Exit
-code 75 means another job is writing the run, so try again later. On BigQuery, build, update, decide and match are
-procedures of the run's dataset, and Jenkins calls them ([operations](docs/operations.md)).
-
-## A run on your own records, and what to share
+## On Linux or macOS, with generated data
 
 ```bash
-.venv/bin/python -m nayose build records/ --out runs/prod --compute temp_directory=runs/spill
-.venv/bin/python -m nayose match --out runs/prod --threshold -7 --sample N    # N pairs from every band, for people
-.venv/bin/python -m nayose decide decided.parquet --out runs/prod             # their decisions: report.txt's REVIEWED
+python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python scripts/generate.py      # data/medallion/bronze/{train,val,test}.parquet
+.venv/bin/python -m nayose build data/medallion/bronze/train.parquet --out workspaces/demo
+.venv/bin/python -m nayose match --out workspaces/demo --threshold 6
+.venv/bin/python -m pytest -n auto        # the tests
 ```
 
-`records/` is a Parquet file or a folder of them, with the columns `nayose/config.toml` `[input]` lists
-(PERSON_ORG_CODE says whether a record's name is a person's or an organization's). The files are read in place, never
-copied. Past the memory limit (a quarter of the machine's memory, unless `--compute memory_limit=8GB` gives another) DuckDB spills to `temp_directory`, so
-leave it free space of a few times the input. `report.txt` holds counts alone, never a record's value: share it to work on
-the keys. Past the run's own sections, it gives the fields filled together, each input column's shapes, each key's
-candidates, matches and biggest blocks, the matches no key finds (a sample's records paired with every record sharing
-a postal code, phone, address code or birth date), how the two records of a match differ field by field, the
-characters confused, and how often people found each band of points a match ([performance](docs/performance.md)).
+The generator writes synthetic records from real names, companies and addresses, and knows which customer each one
+belongs to. The other jobs are as above.
 
-## Tests
+## On BigQuery
 
-```bash
-.venv/bin/python -m pytest -n auto
-```
+The same SQL, and the model is learned there too: no PC takes part. [Run it by hand in the console](docs/console.md),
+[as a Dataform workflow](docs/dataform.md), or [by Jenkins](docs/operations.md).
 
 ## The repository
 
@@ -105,12 +101,12 @@ characters confused, and how often people found each band of points a match ([pe
 
 ## The call tree
 
-Every function BigQuery runs, and what it calls. Grey is a SQL file, blue a SQL function, green Python, yellow JavaScript
-and dashed BigQuery's own. A pale box is opened elsewhere in its diagram, and a purple one in another.
+Every function BigQuery runs, and what it calls. Grey is a SQL file, blue a SQL function, green Python, yellow
+JavaScript and dashed BigQuery's own. A pale box is opened elsewhere in its diagram, and a purple one in another.
 
-**1. The three jobs.** Read it top to bottom: `build` cleans your records, learns what each agreement is worth, scores the
-likely pairs and groups the confirmed ones into entities; `match` then lists the pairs for people to review, and `decide`
-reads their answers and groups again.
+**1. The three jobs.** Read it top to bottom: `build` cleans your records, learns what each agreement is worth, scores
+the likely pairs and groups the confirmed ones into entities; `match` then lists the pairs for people to review, and
+`decide` reads their answers and groups again.
 
 ```mermaid
 %%{init: {"flowchart": {"nodeSpacing": 10, "rankSpacing": 90, "curve": "bumpX", "padding": 8}}}%%
@@ -296,8 +292,8 @@ flowchart LR
 
 | To | Read |
 |---|---|
+| understand how it matches, and why so | [guide](docs/guide.md) |
 | see how it is built: every stage, table and engine | [architecture](docs/architecture.md) |
-| understand each method, and why it is the one chosen | [the guide](docs/guide/01-entity-resolution-and-our-task.md) |
 | deploy and run it on BigQuery | [operations](docs/operations.md) |
 | run it by hand in the BigQuery console, no Python | [console](docs/console.md) |
 | run it from BigQuery Dataform | [dataform](docs/dataform.md) |
@@ -305,4 +301,3 @@ flowchart LR
 | check the numbers (synthetic data only) | [benchmark](reports/benchmark.md) |
 | know where the data comes from | [data](docs/data.md) |
 | change the code | [contributing](CONTRIBUTING.md) |
-| see what comes next | [roadmap](docs/roadmap.md) |
