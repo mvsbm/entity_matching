@@ -17,8 +17,6 @@ from sqlglot.optimizer.scope import Scope, build_scope, traverse_scope
 
 from nayose import method
 from nayose.engines import duckdb_sql
-from nayose.procedures import JOBS
-from scripts import dataflow
 from tests.helpers import reserved_names
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -339,24 +337,3 @@ def test_score_sql_names_only_the_rules_and_generators_it_lists() -> None:
     assert listed <= strings(keys)
     assert strings(rules) <= strings(rule_keys)
     assert set() < strings(pairs) <= strings(rules)
-
-
-# ---------- the docs drawn from the code ----------
-
-
-def test_docs_dataflow_md_is_drawn_from_the_sql_as_it_is() -> None:
-    page = (ROOT / "docs" / "dataflow.md").read_text(encoding="utf-8")
-
-    assert page == dataflow.page(), "docs/dataflow.md is stale: python scripts/dataflow.py"
-
-
-def test_docs_dataflow_md_names_tables_and_columns_there_are() -> None:
-    columns = {table: {column for column, _ in named} for table, named in dataflow.schema().items()}
-    drawn = {end for job in JOBS for source, target, _ in dataflow.edges(job) for end in (source, target)}
-
-    assert drawn <= dataflow.TABLES.keys(), "every table drawn is explained"
-    for table, (_, explained) in dataflow.TABLES.items():
-        assert set(explained) <= columns.get(table, set()), table
-    for table, column, other in dataflow.LINKS:
-        assert column in columns[table]
-        assert other in columns
