@@ -2,7 +2,7 @@
 -- are the ones a match job can offer people.
 --
 -- A job pairs the records of its batch with all the run's records. In a build, every record is the batch's. A lookup
--- runs this file on temporary tables that hold only its record's blocks (nayose/lookup.py).
+-- runs this file on temporary tables that hold only its record's blocks (lookup.py).
 --
 -- The steps, each under its heading below:
 --   0. The batch        which records this job pairs

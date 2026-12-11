@@ -4,7 +4,7 @@
 A procedure is its job's stages' statements in order, as the SQL files hold them, made for BigQuery: each of the
 run's tables named with its dataset (in_dataset), each @value a declared variable, each -- when: an IF, decided at
 the deploy where it reads only a declared TRUE or FALSE (folded) and asked once where IFs ask it again
-(queried_once). deploy/deploy.py runs what these return; the engines (nayose.engines) run the statements here and
+(queried_once). deploy/deploy.py runs what these return; the engines (engines.py) run the statements here and
 on DuckDB alike. For example, score.sql's
 
     -- when: NOT @lookup AND EXISTS (SELECT 1 FROM this_batch WHERE batch = 0)
@@ -73,8 +73,7 @@ def functions(dataset: str) -> list[str]:
     )
     out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.row_hash(r ANY TYPE) AS (FARM_FINGERPRINT(TO_JSON_STRING(r)))")
     out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.nfkc(x STRING) AS (NORMALIZE(x, NFKC))")
-    # each with its arguments and the module's function it runs, whose name isn't the UDF's: the deploy writes the
-    # dataset before that name wherever it is called, in the source too (engines.qualified)
+    # each with its arguments and the module's function it runs
     python_udfs = (
         ("fit_model", "counts STRING, settings STRING, given_fit STRING", "fit"),
         ("plan_keys", "given STRING", "plan"),
@@ -95,13 +94,13 @@ def functions(dataset: str) -> list[str]:
 
 # Each job BigQuery runs as a procedure of the run's dataset: its stages in order, each with what values_of() is told.
 # An update is the build's procedure called with new_run FALSE: the same statements, but NEW_RUN's stages, on the
-# run's tables as the last job left them. There is no lookup procedure: nayose/lookup.py runs its own statements, each
+# run's tables as the last job left them. There is no lookup procedure: lookup.py runs its own statements, each
 # step in a session of its own (BigQuery.scratch), writing temporary tables alone.
 # To add a job, change, besides JOBS:
-#   nayose/sql/<stage>.sql   a new stage's file
-#   values_of                what a new stage reads (nayose/method.py); the fingerprint hashes each stage named here
+#   sql/<stage>.sql          a new stage's file
+#   values_of                what a new stage reads (method.py); the fingerprint hashes each stage named here
 #   ARGUMENTS, KEPT          below: the values the procedure takes when called, and the tables a build keeps
-#   the local job and CLI    nayose/__init__.py, nayose/__main__.py
+#   the local job and CLI    __init__.py, __main__.py
 #   deploy/run.py            call_procedure: the files it loads, the arguments it passes
 #   tests/functional/test_deploy.py
 JOBS: dict[str, list[tuple[str, dict[str, bool]]]] = {
@@ -227,7 +226,7 @@ def in_procedure(sql: str, dataset: str, temp: set[str], known: dict[str, bool])
     """Return a stage's statement as its procedure runs it, or None where it never runs there.
 
     Each @name becomes v_name, in the code and in its -- comments, where a `-- when:` condition is read from, but never
-    in a string, a quoted name or a /* */ comment, which nayose.run_statement leaves as written too. Each of the run's
+    in a string, a quoted name or a /* */ comment, which run_statement leaves as written too. Each of the run's
     tables is named with its dataset (in_dataset); the job's temporary tables (`temp`) aren't.
 
     A statement with a `-- when:` condition is wrapped in IF ... END IF, its condition first given each value the

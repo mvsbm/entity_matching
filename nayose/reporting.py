@@ -1,7 +1,7 @@
 """report.txt: the run on a page, with no record's value in it, from report.sql's tables.
 
     report_text(engine, steps, job)   report.txt, after a build or an update has run report.sql
-    report_reviewed(engine)           REVIEWED, report.txt's last section, made again by a decide (nayose/__main__.py)
+    report_reviewed(engine)           REVIEWED, report.txt's last section, made again by a decide (__main__.py)
 On DuckDB a build's report.txt also shows what helps make better keys (report_keys), and every report people's
 decisions by points (report_reviewed): the records' values are read in memory, and only counts are written.
 """
@@ -307,7 +307,7 @@ def report_steps(counts: pd.Series, notes: dict[str, Any], steps: dict[str, floa
 
 
 def report_slowest() -> list[str]:
-    """Return the SLOWEST STATEMENTS section: the job's statements that took longest, from nayose.TIMES.
+    """Return the SLOWEST STATEMENTS section: the job's statements that took longest, from TIMES (__init__.py).
 
     None where the job's statements ran where its process doesn't see them (BigQuery's procedures).
     """
@@ -697,7 +697,7 @@ def pair_key(*columns: str) -> str:
 
 # TRIAL KEYS: keys no generator makes yet, tried on a build before they list a pair. Each: its key from records, in
 # BigQuery's SQL as score.sql's made_keys writes one (a key used moves there), and what two records sharing it share, as
-# score.sql's generators say it. They lean on the names, the field the real file fills most.
+# score.sql's generators say it. They lean on the names, the field filled most often.
 TRIALS = {
     "name_deletions": (deletions("person_name__kana_fold"), "name_fold_del1"),  # a typo in the name, whatever else
     "name_deletions_prefecture": (deletions("person_name__kana_fold", "prefecture"), "name_fold_del1+prefecture"),

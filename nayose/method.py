@@ -5,7 +5,7 @@
     when, table_made, ...      what one statement says of itself: its condition, the table it writes
     check_mapping              a mapping refused unless all it does is turn the input's columns into fields
 
-The jobs (nayose/__init__.py) run the statements on an engine (engines.py), and the deploy (procedures.py) makes them
+The jobs (__init__.py) run the statements on an engine (engines.py), and the deploy (procedures.py) makes them
 BigQuery procedures: both import this module, which imports none of them.
 """
 
@@ -40,7 +40,7 @@ UNCHANGED = (
     f"ERROR('{CHANGED}; build the run again'), 0)"
 )
 # the fit table holding a model fitted elsewhere (@fitted, what a fit returned), which fit.sql keeps and measures the u
-# of: nayose.fit's, given a model (scripts/benchmark.py's)
+# of: __init__.py's fit, given a model (scripts/benchmark.py's)
 GIVEN_FIT = (
     "CREATE OR REPLACE TABLE fit AS SELECT CAST(NULL AS FLOAT64) AS probability, CAST(NULL AS INT64) AS "
     "fit_records, CAST(NULL AS INT64) AS records, CAST(NULL AS FLOAT64) AS prior_bits, "
@@ -66,14 +66,14 @@ SMALL_KANA = str.maketrans("ァィゥェォッャュョヮ", "アイウエオツ
 
 
 def config() -> Config:
-    """Return config.toml, or the file NAYOSE_CONFIG names (a variant, at design time)."""
+    """Return config.toml, or the file its environment variable names (a variant, at design time)."""
     return tomllib.loads(Path(os.environ.get("NAYOSE_CONFIG") or HERE / "config.toml").read_text(encoding="utf-8"))
 
 
 def values_of(stage: str, refit: bool = True, lookup: bool = False, given: bool = True) -> Values:
     """Return the values the stage reads as @name, from config.toml.
 
-    A run here passes them as query parameters; a BigQuery procedure declares them (nayose.procedures). `refit` is
+    A run here passes them as query parameters; a BigQuery procedure declares them (procedures.py). `refit` is
     True for a build, False for a build given a model, which keeps it. With `lookup`, the batch is a record asked about.
     `given` is False for the decide stage of a build or an update, which is given no decisions. match's @threshold and
     lookup.sql's values come from their jobs.
@@ -169,7 +169,7 @@ def null_regex(nulls: list[str]) -> str:
 
 
 def mapping() -> Path:
-    """Return the path of mapping.sql, or of the file NAYOSE_MAPPING names (another input's columns)."""
+    """Return the path of mapping.sql, or of the file its environment variable names (another input's columns)."""
     return Path(os.environ.get("NAYOSE_MAPPING") or HERE / "mapping.sql")
 
 
@@ -191,11 +191,11 @@ def statements(text: str) -> list[str]:
 
 
 def stage_statements(stage: str, mapping_file: Path | None = None) -> list[str]:
-    """Return a stage's statements, in order: nayose/sql/<stage>.sql's, or for "mapping" those of `mapping_file`, else
+    """Return a stage's statements, in order: sql/<stage>.sql's, or for "mapping" those of `mapping_file`, else
     mapping().
 
-    In records.sql, given_row.CONT_ID names the input's ID column: config.toml's [input] id is written in its place, as
-    the mapping reads a record's ID from that column.
+    In records.sql, given_row's column stands for the input's ID column: config.toml's [input] id is written in its
+    place, as the mapping reads a record's ID from that column.
     """
     path = (mapping_file or mapping()) if stage == "mapping" else SQL / f"{stage}.sql"
     text = path.read_text(encoding="utf-8")
@@ -299,7 +299,7 @@ def check_mapping(path: Path) -> None:
     - a table of its own would be dropped by the next build, which makes again every table it writes;
     - a temporary table named like one of the method's would hide it, as a statement reads a temporary table first;
     - a function of its own would replace one of the method's on BigQuery, but not on DuckDB;
-    - nayose finds a statement's end past -- comments alone (statements): in a /* */ comment, a line ending in ';'
+    - a statement's end is found past -- comments alone (statements): in a /* */ comment, a line ending in ';'
       ends the statement.
     """
     try:

@@ -1,4 +1,4 @@
-"""nayose finds the customer records that are one person or one company: BigQuery SQL, run by a little Python.
+"""Find the customer records that are one person or one company: BigQuery SQL, run by a little Python.
 
 Where to start. The method is the SQL, and each file opens with what it does, reads and writes. Read them in this order:
 
@@ -14,8 +14,8 @@ Where to start. The method is the SQL, and each file opens with what it does, re
 
 A run is a set of tables: a BigQuery dataset, or a DuckDB file.
     On BigQuery, procedures.py makes these files three procedures (build, decide, match): data/console/deploy.sql.
-    On a PC and in the tests, DuckDB runs the same files, translated by engines.py, as __main__.py's commands. If you
-    only use BigQuery, skip engines.py's translation, __main__.py and lookup.py (one record looked up).
+    On a PC and in the tests, DuckDB runs the same files, translated by engines.py, as __main__.py's commands. For
+    BigQuery alone, skip engines.py's translation, __main__.py and lookup.py (one record looked up).
 This file holds the jobs (build, update, decide, match), their stages, and how a stage is run (stage). Each module
 imports only those below it: the commands (__main__.py, deploy/), then lookup.py and reporting.py, this file,
 procedures.py, engines.py, and method.py, which reads the SQL and config.toml.
@@ -210,11 +210,11 @@ def score(engine: Engine) -> None:
 
 
 def stage(engine: Engine, name: str, until: str | None = None, **values: Any) -> None:
-    """Run the stage `name` on `engine`: the statements of nayose/sql/<name>.sql, or of the mapping, in order.
+    """Run the stage `name` on `engine`: the statements of sql/<name>.sql, or of the mapping, in order.
 
     Each statement is given the values it names as @name, and only those: BigQuery refuses a parameter a statement
     doesn't read. A statement whose leading comments say `-- when: <condition>` runs only where the condition holds;
-    in a deployed procedure, the condition becomes an IF (nayose.procedures). With `until`, the stage stops after the
+    in a deployed procedure, the condition becomes an IF (procedures.py). With `until`, the stage stops after the
     statement that makes that table, whether or not it ran. On a DuckDB build, each of the stage's SPENT tables is
     dropped after the statement that names it last.
     """

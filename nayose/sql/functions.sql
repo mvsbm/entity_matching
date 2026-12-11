@@ -1,4 +1,4 @@
--- The functions that nayose's SQL calls, each written once. Every job runs this file first. It has four sections.
+-- The functions that the other SQL files call, each written once. Every job runs this file first. It has four sections.
 --
 -- 1. The intake. mapping.sql reads every input column through read_value(value, numeric, @nulls), which fixes what
 --    can be fixed without losing anything. O(bytes). It applies these fixes in order:

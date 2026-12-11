@@ -14,7 +14,7 @@ agrees by chance less often. An update scores with the model as the build left i
 building again measures u on the run as it has grown.
 
 fit() is a pure function, JSON in and JSON out, using the standard library only. fit.sql calls it as fit_model, on
-BigQuery as a Python UDF (nayose.procedures.functions) and on DuckDB alike. Cost:
+BigQuery as a Python UDF (procedures.functions) and on DuckDB alike. Cost:
 O(iterations · patterns · K) for K comparisons.
 """
 
@@ -74,7 +74,7 @@ def fit(counts: str, settings: str, given_fit: str | None = None) -> str:
 
 def given(model: Model, levels: list[Level]) -> Model:
     """Return a model fitted elsewhere, refused unless its levels are the ones fit.sql compares (`levels`): a model of
-    another version of nayose would weigh a level it lacks, or one renamed, as no other."""
+    another version of the method would weigh a level it lacks, or one renamed, as no other."""
     theirs, ours = ({(lv["comparison"], lv["gamma"], lv["label"]) for lv in lvs} for lvs in (model["levels"], levels))
     if theirs != ours:
         raise ValueError(

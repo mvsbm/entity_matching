@@ -2,7 +2,7 @@
 
     python deploy/bigquery_check.py PROJECT [--entities 400] [--plans plans.json] [--keep]
 
-It deploys nayose (deploy/deploy.py) in the dataset PROJECT.nayose_check, made anew, then runs the jobs through
+It deploys (deploy/deploy.py) into a dataset of its own, deleted and made anew, then runs the jobs through
 deploy/run.py on the tests' generated records: a build, an update, a match, people's decisions, a match again, four
 lookups, and a decide that fails and is undone. DuckDB runs the same jobs on the same files. Every table each job
 leaves (tests/helpers.py's TABLES, floats to 9 places) and each lookup's answer must be the same on both.
@@ -29,7 +29,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass, field
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's nayose and scripts
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's packages
 
 import nayose
 import nayose.lookup
@@ -411,7 +411,7 @@ def check_lookups(both: Both, name: str) -> None:
 
 
 def same_answer(both: Both, words: list[str], **asked: typing.Any) -> None:
-    """Look one record up on both engines: `asked` as nayose.lookup takes it, `words` as deploy/run.py does."""
+    """Look one record up on both engines: `asked` as lookup.py takes it, `words` as deploy/run.py does."""
     ours = nayose.lookup.lookup(both.duck, **asked)
     code, _ = job(both, "lookup", *words)
     theirs = json.loads(both.bq.value("SELECT answer FROM looked_up ORDER BY asked_at DESC LIMIT 1"))
@@ -439,7 +439,7 @@ def check_undo(both: Both) -> None:
 
 
 def check(client: Sandbox, dataset: str, entities: int, plans: Path | None) -> None:
-    """Deploy nayose in the dataset, then run and compare every job."""
+    """Deploy into the dataset, then run and compare every job."""
     say("deploy", installer.main([dataset], client=client) == 0)
     with tempfile.TemporaryDirectory(prefix="nayose_check_") as work:
         given, name = files(Path(work), entities)

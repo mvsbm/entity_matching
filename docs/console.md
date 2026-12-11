@@ -52,7 +52,7 @@ lists what is wrong with the run, so a good run answers every one with no rows.
 Once the smoke run went through, delete one line of `run.sql`, in statement 2, and run the file again the same way:
 
 ```sql
-  ORDER BY CONT_ID LIMIT 100000  -- the smoke run: delete this line for every CONT_ID
+  ORDER BY CONT_ID LIMIT 100000  -- the smoke run: delete this line for every record
 ```
 
 It then takes every `CONT_ID`, and replaces the smoke run's tables. It may keep millions of pairs: look at them in the

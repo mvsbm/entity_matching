@@ -90,7 +90,7 @@ def test_a_field_no_record_fills_weighs_nothing(population: Generated, tmp_path:
 def test_the_pairs_of_another_number_are_counted_as_they_compare(population: Generated, tmp_path: Path) -> None:
     """fit.sql counts them from each number's records, by inclusion and exclusion; gamma_phone tests a pair at a time.
 
-    The phone lists are as the real file holds them: a chain, where each record's other number is the next one's
+    The phone lists are a chain, where each record's other number is the next one's
     first, and three records of the same two numbers, one in the other order: a pair that shares both is one pair.
     """
     lists = [[f"0311{i:06d}", f"0311{i + 1:06d}"] for i in range(60)]

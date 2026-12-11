@@ -1,4 +1,4 @@
-"""The SQL the deploy makes (nayose/procedures.py): one procedure a job, from the statements of nayose/sql/, with every
+"""The SQL the deploy makes (procedures.py): one procedure a job, from the statements of sql/, with every
 value they read declared and every table and function named with its dataset. Nothing here is run: the SQL is read."""
 
 import re
@@ -32,7 +32,7 @@ def procedures() -> dict[str, str]:
 
 @pytest.fixture(scope="module")
 def sql_functions() -> dict[str, str]:
-    """Return the CREATE FUNCTION statement of each function nayose/sql/ makes, by its name."""
+    """Return the CREATE FUNCTION statement of each function sql/ makes, by its name."""
     made = [sql for sql in deployed("p.run") if "CREATE OR REPLACE FUNCTION" in sql]  # some after a comment
     return {re.findall(r"FUNCTION `p\.run`\.(\w+)\(", sql)[0]: sql for sql in made}
 
@@ -55,6 +55,14 @@ def test_every_body_is_within_bigquery_s_limit() -> None:
 def test_a_body_is_sent_as_written() -> None:
     """Naming a call with its dataset is for SQL. In a function's Python or JavaScript it would break the code."""
     assert [qualified(sql, "p.run") for sql in functions("p.run")] == functions("p.run")
+
+
+def test_a_comment_names_no_dataset() -> None:
+    """A function that a comment mentions is not a call."""
+    comments = [m[0] for sql in deployed("p.run") for m in method.NOT_CODE.finditer(sql) if m[0].startswith("--")]
+
+    assert len(comments) > 100
+    assert [c for c in comments if "p.run" in c] == []
 
 
 def test_levenshtein_is_bigquery_s_own() -> None:

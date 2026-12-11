@@ -1,4 +1,4 @@
-"""The jobs of the command line (python -m nayose, nayose/__main__.py): what each says and leaves in the run's folder,
+"""The jobs of the command line (__main__.py): what each says and leaves in the run's folder,
 and its exit code: 0 done, 2 a mistake people fix, 75 another job is writing the run.
 
 One build runs in a process of its own, as a machine runs it (`built`). Every other job runs in the test's process, on
@@ -133,7 +133,7 @@ def test_a_build_refuses_a_folder_that_holds_a_run(job: Job, built: Built, run: 
     assert (run / commands.RUN).read_bytes() == before
 
 
-@pytest.mark.parametrize("column", ["round", "batch"])  # a run built before 2026-12 names the round batch
+@pytest.mark.parametrize("column", ["round", "batch"])  # an older run names the round batch
 def test_a_build_over_a_run_keeps_people_s_decisions(job: Job, built: Built, run: Path, column: str) -> None:
     decided = "SELECT 'a' AS id_l, 'b' AS id_r, 'match' AS decision, 'seen' AS why, 1 AS round, TRUE AS latest"
     change(run, f"CREATE OR REPLACE TABLE decisions AS SELECT * EXCEPT (round), round AS {column} FROM ({decided})")

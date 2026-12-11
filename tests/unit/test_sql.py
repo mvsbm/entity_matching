@@ -1,4 +1,4 @@
-"""How nayose's SQL is read and sent (nayose/method.py, nayose/engines.py): written once, in BigQuery's dialect, run
+"""How the SQL is read and sent (method.py, engines.py): written once, in BigQuery's dialect, run
 there as written and translated for DuckDB, with the same answers on both."""
 
 import math

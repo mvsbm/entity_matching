@@ -1,13 +1,14 @@
--- nayose's run on BigQuery: the CONT_IDs of the CIF_DM tables, matched from end to end. As it is, it is a smoke run,
--- of the first 100,000. For every CONT_ID, delete the line of statement 2 that says so.
--- Before it: deploy.sql (nayose installed in cif_dm_masked_data). docs/console.md says more.
--- In the BigQuery console: replace every YOUR_PROJECT with your project ID (Replace all), paste it all, click Run.
+-- The run on BigQuery: the records of the external tables, matched from end to end. As it is, it is a smoke run, of the
+-- first 100,000. For every record, delete the line of statement 2 that says so.
+-- Before it: deploy.sql, which makes the procedures in the same dataset. docs/console.md says more.
+-- In the BigQuery console: put the project's ID in place of the placeholder before each dataset (Replace all), paste it
+-- all, click Run.
 -- Each statement's result is under Results: click View results on it.
 -- It bills about 1.5 GB for the build and match of 100,000 records, and about 11 GB for 1.27 million (docs/performance.md,
--- on generated records shaped as yours), plus statement 2's read of the columns it names of the whole external tables.
+-- on generated records), plus statement 2's read of the columns it names of the whole external tables.
 
 -- 1. Every column this file reads is in the table it reads it from. Else it stops here, naming each column missing
---    and the ext_tbl_ tables that hold it.
+--    and the external tables that hold it.
 WITH wanted AS (
   SELECT t AS table_name, c AS column_name
   FROM UNNEST([
@@ -25,7 +26,7 @@ WITH wanted AS (
 found AS (
   SELECT LOWER(table_name) AS table_name, UPPER(column_name) AS column_name
   FROM `YOUR_PROJECT.cif_dm_masked_data`.INFORMATION_SCHEMA.COLUMNS
-  WHERE STARTS_WITH(LOWER(table_name), 'ext_tbl_')  -- not nayose's own tables, which hold some of these names too
+  WHERE STARTS_WITH(LOWER(table_name), 'ext_tbl_')  -- the external tables: the run's own hold some of these names too
 ),
 holders AS (
   SELECT column_name, STRING_AGG(table_name, ', ' ORDER BY table_name) AS tables FROM found GROUP BY column_name
@@ -41,13 +42,13 @@ SELECT IF(COUNT(*) = 0, 'every column is where this file reads it',
           ERROR(CONCAT('not found: ', STRING_AGG(what, '; ')))) AS columns
 FROM missing;
 
--- 2. input_records, the table nayose reads: one row a CONT_ID. CONTACTSTD's names, birth date and
---    PERSON_ORG_CODE as they are (it holds one row a CONT_ID), the other tables' as lists (column_TABLE), each in
---    order of its rows' IDs, as the PC's file holds them.
+-- 2. input_records, the table the build reads: one row a record. The names, the birth date and the code that tells a
+--    person from an organization are plain columns, as their table holds one row a record. The other tables' columns are
+--    lists (column_TABLE), each in order of its rows' IDs.
 CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data.input_records` AS
 WITH ids AS (
   SELECT DISTINCT CONT_ID FROM `YOUR_PROJECT.cif_dm_masked_data.ext_tbl_contact`
-  ORDER BY CONT_ID LIMIT 100000  -- the smoke run: delete this line for every CONT_ID
+  ORDER BY CONT_ID LIMIT 100000  -- the smoke run: delete this line for every record
 ),
 addresses AS (
   SELECT CONT_ID,
@@ -96,7 +97,7 @@ LEFT JOIN addresses AS a USING (CONT_ID)
 LEFT JOIN phones AS p USING (CONT_ID)
 LEFT JOIN identifiers AS i USING (CONT_ID);
 
--- 3. The build: nayose's matching job, a new run from input_records. It cleans and compares the records, learns the
+-- 3. The build: the matching job, a new run from input_records. It cleans and compares the records, learns the
 --    model, makes the records' keys, scores the pairs and makes the entities.
 CALL `YOUR_PROJECT.cif_dm_masked_data`.build(TRUE);
 
@@ -107,8 +108,8 @@ SELECT * FROM report_counts;
 SELECT records, fit_records FROM `YOUR_PROJECT.cif_dm_masked_data`.fit;
 
 -- 6. Every pair the run kept, from -7 points up (config.toml's keep_from), in the table matched: both records' values
---    side by side, their CIF IDs (customer_id_l, customer_id_r) among them. To list fewer, give match a higher number:
---    it lists the pairs from that many points up.
+--    side by side, their customer IDs (customer_id_l, customer_id_r) among them. To list fewer, give match a higher
+--    number: it lists the pairs from that many points up.
 --    shortcut: the 100,000 pairs with the most points are shown here; the table matched holds every one.
 CALL `YOUR_PROJECT.cif_dm_masked_data`.match(-7.0);
 SELECT * FROM `YOUR_PROJECT.cif_dm_masked_data`.matched

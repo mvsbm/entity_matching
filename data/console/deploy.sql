@@ -13,7 +13,7 @@ BEGIN
 SELECT ERROR('deploy: the last deploy did not finish; deploy again');
 END;
 
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.cl_jaro_winkler_cut(a STRING, b STRING, threshold FLOAT64) RETURNS FLOAT64 LANGUAGE js AS r"""// The character-level comparison functions as DuckDB's twins score them (nayose/engines.py: rapidfuzz 3), for
+CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.cl_jaro_winkler_cut(a STRING, b STRING, threshold FLOAT64) RETURNS FLOAT64 LANGUAGE js AS r"""// The character-level comparison functions as DuckDB's twins score them (engines.py: rapidfuzz 3), for
 // BigQuery's JavaScript UDFs: each takes two strings (code points, not UTF-16 units). Jaro and Jaro–Winkler are float32s,
 // as rapidfuzz's cpdist returns them, the rest as it does: so the last bit of the double, which rapidfuzz's builds round
 // differently (arm64 fuses Jaro–Winkler's boost into one multiply-add), never reaches a comparison.
@@ -81,7 +81,7 @@ return a === null || b === null ? null : jaro_winkler(a, b);""";
 
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.cl_levenshtein_cut(a STRING, b STRING, threshold FLOAT64) AS (CAST(LEAST(EDIT_DISTANCE(a, b), FLOOR(threshold) + 1) AS FLOAT64));
 
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.cl_damerau_levenshtein_cut(a STRING, b STRING, threshold FLOAT64) RETURNS FLOAT64 LANGUAGE js AS r"""// The character-level comparison functions as DuckDB's twins score them (nayose/engines.py: rapidfuzz 3), for
+CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.cl_damerau_levenshtein_cut(a STRING, b STRING, threshold FLOAT64) RETURNS FLOAT64 LANGUAGE js AS r"""// The character-level comparison functions as DuckDB's twins score them (engines.py: rapidfuzz 3), for
 // BigQuery's JavaScript UDFs: each takes two strings (code points, not UTF-16 units). Jaro and Jaro–Winkler are float32s,
 // as rapidfuzz's cpdist returns them, the rest as it does: so the last bit of the double, which rapidfuzz's builds round
 // differently (arm64 fuses Jaro–Winkler's boost into one multiply-add), never reaches a comparison.
@@ -147,7 +147,7 @@ function hamming(a, b) {  // rapidfuzz pads the shorter at its end: each missing
 
 return a === null || b === null ? null : damerau_levenshtein(a, b);""";
 
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.cl_hamming_cut(a STRING, b STRING, threshold FLOAT64) RETURNS FLOAT64 LANGUAGE js AS r"""// The character-level comparison functions as DuckDB's twins score them (nayose/engines.py: rapidfuzz 3), for
+CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.cl_hamming_cut(a STRING, b STRING, threshold FLOAT64) RETURNS FLOAT64 LANGUAGE js AS r"""// The character-level comparison functions as DuckDB's twins score them (engines.py: rapidfuzz 3), for
 // BigQuery's JavaScript UDFs: each takes two strings (code points, not UTF-16 units). Jaro and Jaro–Winkler are float32s,
 // as rapidfuzz's cpdist returns them, the rest as it does: so the last bit of the double, which rapidfuzz's builds round
 // differently (arm64 fuses Jaro–Winkler's boost into one multiply-add), never reaches a comparison.
@@ -237,7 +237,7 @@ agrees by chance less often. An update scores with the model as the build left i
 building again measures u on the run as it has grown.
 
 fit() is a pure function, JSON in and JSON out, using the standard library only. fit.sql calls it as fit_model, on
-BigQuery as a Python UDF (nayose.procedures.functions) and on DuckDB alike. Cost:
+BigQuery as a Python UDF (procedures.functions) and on DuckDB alike. Cost:
 O(iterations · patterns · K) for K comparisons.
 """
 
@@ -297,7 +297,7 @@ def fit(counts: str, settings: str, given_fit: str | None = None) -> str:
 
 def given(model: Model, levels: list[Level]) -> Model:
     """Return a model fitted elsewhere, refused unless its levels are the ones fit.sql compares (`levels`): a model of
-    another version of nayose would weigh a level it lacks, or one renamed, as no other."""
+    another version of the method would weigh a level it lacks, or one renamed, as no other."""
     theirs, ours = ({(lv["comparison"], lv["gamma"], lv["label"]) for lv in lvs} for lvs in (model["levels"], levels))
     if theirs != ours:
         raise ValueError(
@@ -780,7 +780,7 @@ def assemble(model: Model, counts: Counts, sampled: Shares) -> Model:
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.plan_keys(given STRING) RETURNS STRING LANGUAGE python OPTIONS (runtime_version = 'python-3.11', entry_point = 'plan') AS r'''"""Stage 3, score: choose the generators whose keys list the pairs.
 
 plan() is a pure function, JSON in and JSON out, using the standard library only. score.sql calls it as plan_keys, on
-BigQuery as a Python UDF (nayose.procedures.functions) and on DuckDB alike. It is a module of its own, apart from
+BigQuery as a Python UDF (procedures.functions) and on DuckDB alike. It is a module of its own, apart from
 fit_model.py, as BigQuery takes a function's body of 32,768 bytes at most and the deploy sends a module whole.
 """
 
@@ -878,7 +878,7 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.entities_of(pairs S
 
 An entity is named by its smallest ID, in a string's order, so A–B and B–C make one entity even if A–C was never
 decided. of() is a pure function, JSON in and JSON out, using the standard library only. decide.sql calls it as
-entities_of, on BigQuery as a Python UDF (nayose.procedures.functions) and on DuckDB alike. O(D log D) for D pairs.
+entities_of, on BigQuery as a Python UDF (procedures.functions) and on DuckDB alike. O(D log D) for D pairs.
 """
 
 import json
@@ -904,9 +904,9 @@ def of(pairs: str) -> str:
     return json.dumps([{"id": x, "entity": root(x)} for x in parent])
 ''';
 
--- The functions that nayose's SQL calls, each written once. Every job runs this file first. It has four sections.
+-- The functions that the other SQL files call, each written once. Every job runs this file first. It has four sections.
 --
--- 1. The intake. mapping.sql reads every input column through `YOUR_PROJECT.cif_dm_masked_data`.read_value(value, numeric, @nulls), which fixes what
+-- 1. The intake. mapping.sql reads every input column through read_value(value, numeric, @nulls), which fixes what
 --    can be fixed without losing anything. O(bytes). It applies these fixes in order:
 --    - Damaged values. A value that holds U+FFFD is missing. U+FFFD means that bytes were decoded wrongly upstream,
 --      or weren't UTF-8.
@@ -944,11 +944,11 @@ def of(pairs: str) -> str:
 
 -- ---------- 1. The intake ----------
 
--- `YOUR_PROJECT.cif_dm_masked_data`.blank(v) is TRUE if v is empty or holds only spaces (SP, of any width).
+-- blank(v) is TRUE if v is empty or holds only spaces (SP, of any width).
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.blank(v STRING) AS (REGEXP_CONTAINS(v, r'^[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]*$'));
 
 
--- `YOUR_PROJECT.cif_dm_masked_data`.trimmed(v) returns v without its leading and trailing spaces (SP), as Python's str.strip removes them.
+-- trimmed(v) returns v without its leading and trailing spaces (SP), as Python's str.strip removes them.
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.trimmed(v STRING) AS (REGEXP_REPLACE(v, r'^[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]+|[\t-\r\x{1c}-\x{1f}\x{85}\p{Z}]+$', ''));
 
 
@@ -1031,7 +1031,7 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.read_value(v STRING
 
 -- ---------- 2. The comparisons ----------
 
--- `YOUR_PROJECT.cif_dm_masked_data`.cut_from(t) is a hair under a similarity's threshold t, where a cl_*_cut keeps a score (engines.py's cut twin): a
+-- cut_from(t) is a hair under a similarity's threshold t, where a cl_*_cut keeps a score (engines.py's cut twin): a
 -- bound tested against it keeps every score that passes t, as rapidfuzz's scores are float32.
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.cut_from(t FLOAT64) AS (t - CAST(0.000001 AS FLOAT64));
 
@@ -1091,7 +1091,7 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.name_jw_most(x ANY 
 -- by the folded names' Jaro–Winkler score. It takes two functions, so that Jaro–Winkler is called once a pair.
 -- name_score returns the folded names' score, exact from 0.75 up. Below 0.75 it may return 0 instead. It returns NULL
 -- if an equality settles the level. The caller computes it once, as the column s_name, and name_level then reads the
--- level from it. name_jw_most's bound is tested against `YOUR_PROJECT.cif_dm_masked_data`.cut_from(0.75), as the cl_* cut tests a score.
+-- level from it. name_jw_most's bound is tested against cut_from(0.75), as the cl_* cut tests a score.
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.name_score(x ANY TYPE, y ANY TYPE) AS (
   CASE
     WHEN x.person_name IS NULL OR y.person_name IS NULL OR x.person_name = y.person_name
@@ -1268,7 +1268,7 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.near_phone(x ANY TY
 
 -- ---------- 4. The steps that the stages share ----------
 
--- `YOUR_PROJECT.cif_dm_masked_data`.pairs_of(n) returns the number of pairs that n records make, n(n − 1)/2.
+-- pairs_of(n) returns the number of pairs that n records make, n(n − 1)/2.
 CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.pairs_of(n INT64) AS (DIV(n * (n - 1), 2));
 
 
@@ -1404,19 +1404,17 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'b9a6e38dea2cf1566a85e477efd5f47ab54893c4bf2b5ea8f4972c394ac5cc04', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '07b91821e92290307a9024aa9406949f25f74c989ddb7fc4a3c2d85089c8297c', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 -- This file maps the input's columns to the fields that records.sql reads. It reads two inputs, each column a file
 -- lacks read as missing:
--- - the real file: a wide table whose related tables' columns are lists (STD_ADDRESS_ADDRESS, PHONE_NUM_PHONE,
---   CIF_ID_IDENTIFIER, …), whose name columns hold a person's name or an organization's alike (NYS_CNV_P_NAME_KANA
---   among them), with an organization's also in NYS_CNV_O_NAME_KANA or ORG_NAME_KANA, its phones whole numbers and
---   its birth date BIRTH_DT;
--- - the generated data, whose plain columns scripts/generate.py writes (STD_ADDRESS, PHONE_NUM_4, CIF_ID, …).
--- A field takes the real file's columns first. A deployment may keep its own mapping, in the same form, in Secret
+-- - a wide file, whose related tables' columns are lists (config.toml's [input] lists) and whose phones are whole
+--   numbers. A person's name columns may hold an organization's name too, which also has columns of its own;
+-- - the generated data, whose plain columns scripts/generate.py writes.
+-- A field takes the wide file's columns first. A deployment may keep its own mapping, in the same form, in Secret
 -- Manager.
 --
--- Every column is read through `YOUR_PROJECT.cif_dm_masked_data`.read_value(functions.sql). It reads damaged values and null tokens (v_nulls, from
+-- Every column is read through read_value (functions.sql). It reads damaged values and null tokens (v_nulls, from
 -- config.toml's [input] nulls) as missing, takes the first filled item of a list written as text, and removes control
 -- characters. If its second argument is TRUE, for a column of numbers, it also reads 12345.0 as 12345 and a number cut
 -- short in E notation as missing.
@@ -1426,12 +1424,12 @@ END IF;
 -- every row's columns once for each list). A bare list[1] is refused, as BigQuery reads it as OFFSET(1), the second
 -- item.
 -- Each field takes the first of its sources, in order, whose columns are all filled. A source of two columns joins
--- them, as LAST_NAME_KANA || GIVEN_NAME_KANA does.
+-- them, as a family name and a given name.
 -- config.toml's [input] columns lists every column read here, and its id the column a record's ID is read from, as
--- `YOUR_PROJECT.cif_dm_masked_data`.read_value(<id>, TRUE, v_nulls): records.sql reads it so to find the rows it sets aside.
+-- read_value(<id>, TRUE, v_nulls): records.sql reads it so to find the rows it sets aside.
 
 -- firsts takes each list's first item, in a step of its own: read_value reads its argument in several places. It
--- also takes PHONE_NUM_PHONE's last (other_phone), as a phone list often holds two numbers.
+-- also takes the phone list's last (other_phone), as it often holds two numbers.
 -- shortcut: a list's middle numbers are not read; take them as well if lists of three numbers are common.
 CREATE OR REPLACE TEMP TABLE mapped AS
 WITH firsts AS (
@@ -1460,7 +1458,7 @@ source AS (
     `YOUR_PROJECT.cif_dm_masked_data`.read_value(NYS_CNV_P_NAME_KANA, FALSE, v_nulls) AS NYS_CNV_P_NAME_KANA,  -- a person's (P)
     `YOUR_PROJECT.cif_dm_masked_data`.read_value(NYS_CNV_O_NAME_KANA, FALSE, v_nulls) AS NYS_CNV_O_NAME_KANA,  -- an organization's (O)
     `YOUR_PROJECT.cif_dm_masked_data`.read_value(ORG_NAME_KANA, FALSE, v_nulls)       AS ORG_NAME_KANA,
-    -- the real file's lists, each its first item (firsts)
+    -- the wide file's lists, each its first item (firsts)
     `YOUR_PROJECT.cif_dm_masked_data`.read_value(STD_ADDRESS_ADDRESS, FALSE, v_nulls)        AS STD_ADDRESS_ADDRESS,
     `YOUR_PROJECT.cif_dm_masked_data`.read_value(ORIGINAL_ADDRESS_ADDRESS, FALSE, v_nulls)   AS ORIGINAL_ADDRESS_ADDRESS,
     `YOUR_PROJECT.cif_dm_masked_data`.read_value(SOURCE_ADDR_CD_ADDRESS, TRUE, v_nulls)     AS SOURCE_ADDR_CD_ADDRESS,
@@ -1488,14 +1486,14 @@ source AS (
     TRIM(`YOUR_PROJECT.cif_dm_masked_data`.nfkc(`YOUR_PROJECT.cif_dm_masked_data`.read_value(PERSON_ORG_CODE, TRUE, v_nulls))) AS PERSON_ORG_CODE  -- ２ and 2 alike
   FROM firsts
 )
--- PERSON_ORG_CODE says whose record it is (the user, 2026-12-10): 1 a person's, 2 an organization's.
--- - A person's record holds no company name. A name in its organization columns (NYS_CNV_O_NAME_KANA, ORG_NAME_KANA)
---   is the person's own, written another way, or someone else's, as a policyholder's or an employer's: it is read as
---   the person's name only where no person column holds one.
+-- The record's code says whose it is: 1 a person's, 2 an organization's.
+-- - A person's record holds no company name. A name in its organization columns is the person's own, written another
+--   way, or someone else's, as an employer's: it is read as the person's name only where no person column holds one.
 -- - An organization's record holds no person name: its name, whichever column holds it, is the company's.
--- - A record with neither code is read by its columns alone: a name only NYS_CNV_P_NAME_KANA holds is the person's or
---   the company's, and records.sql keeps it in the company field if it holds a written legal form. Where a person's
---   columns are filled, it is their name again, written its own way, and is not read as a company's.
+-- - A record with neither code is read by its columns alone: a name held only by the column of a person's converted
+--   name is the person's or the company's, and records.sql keeps it in the company field if it holds a written legal
+--   form. Where a person's columns are filled, it is their name again, written its own way, and is not read as a
+--   company's.
 SELECT
   id,
   IF(PERSON_ORG_CODE = '2', NULL, FULL_NAME_KANA) AS full_name,
@@ -1520,7 +1518,7 @@ SELECT
   COALESCE(ADDRESS_ONE_ADDRESS, ADDRESS_ONE) AS prefecture,
   COALESCE(ADDR_CD_ADDRESS, ADDR_CD) AS town_code,
   COALESCE(ADDRESS_TWO_ADDRESS, ADDRESS_TWO) AS city,
-  COALESCE(PHONE_NUM_PHONE, PHONE_NUM_4) AS phone,  -- the whole number (the real file), else its last four digits
+  COALESCE(PHONE_NUM_PHONE, PHONE_NUM_4) AS phone,  -- the whole number, else its last four digits
   PHONE_NUM_PHONE_LAST AS other_phone,  -- records.sql keeps it if it isn't phone
   COALESCE(CIF_ID_IDENTIFIER, CIF_ID) AS customer_id,
   COALESCE(BIRTH_DT, BIRTH_DATE) AS birth_date
@@ -1531,16 +1529,16 @@ FROM source;
 -- It costs O(Δ·L) for a batch of Δ records whose values are L characters long, plus O(N) to count placeholders over
 -- all N of the run's records.
 --
--- A statement that follows a `-- when: <condition>` line runs only if the condition holds: nayose checks it locally,
+-- A statement that follows a `-- when: <condition>` line runs only if the condition holds: a local run checks it,
 -- and the deployed procedure wraps the statement in IF … END IF.
 --
 -- Reads:
 --   mapped, the batch as mapping.sql maps it, and input, the batch as given, only if a row is set aside;
 --   the run's records and placeholders, which are empty before the run's first batch.
--- Values: config.toml's [records], and the regexes that nayose builds from its lists (legal_regex,
---   prefecture_regex); v_nulls, as mapping.sql reads it. In set_aside, CONT_ID stands for config.toml's [input] id,
---   which nayose writes in its place (method.py). With v_lookup, the batch holds the records asked about
---   (nayose/lookup.py). They are prepared as the run's own records are, but none of their values becomes a placeholder,
+-- Values: config.toml's [records], and the regexes that method.py builds from its lists (legal_regex,
+--   prefecture_regex); v_nulls, as mapping.sql reads it. In set_aside, given_row's column stands for config.toml's
+--   [input] id, which method.py writes in its place. With v_lookup, the batch holds the records asked about
+--   (lookup.py). They are prepared as the run's own records are, but none of their values becomes a placeholder,
 --   and every table is written as a temporary table.
 -- Writes:
 --   set_aside, the batch's rows that are set aside, each with its reason;
@@ -1649,7 +1647,7 @@ FROM admitted;
 --    as the company comparison reads it, without a legal form (v_legal_regex) once kana_fold is applied, or one of the
 --    two begins the other (a column cut short), the name is one piece of evidence. So it is when one column is mapped
 --    to both, or when an organization's record holds its name in the person columns with its legal form and in
---    NYS_CNV_O_NAME_KANA without. It is kept in the company field if that holds a written legal form, and in the
+--    its own column without. It is kept in the company field if that holds a written legal form, and in the
 --    person fields otherwise, there the longer of the two (the company's if neither is), where person_name weighs it
 --    by how many records hold it. sided holds each record once, with each name in its one field, its customer and
 --    its batch.
@@ -1850,7 +1848,7 @@ readings AS (
 ),
 lettered AS (
   -- letters is the set of katakana a name holds, as two bit masks over its one-byte copy's codes. lo covers codes
-  -- 1–63, and hi covers codes 64–96. One pass over the name makes both. `YOUR_PROJECT.cif_dm_masked_data`.name_jw_most(functions.sql) bounds the
+  -- 1–63, and hi covers codes 64–96. One pass over the name makes both. name_jw_most (functions.sql) bounds the
   -- Jaro–Winkler of two names with them.
   SELECT *, (SELECT STRUCT(COALESCE(BIT_OR(IF(UNICODE(c) < 64, CAST(1 AS INT64) << (UNICODE(c) - 1), 0)), 0) AS lo,
                            COALESCE(BIT_OR(IF(UNICODE(c) >= 64, CAST(1 AS INT64) << (UNICODE(c) - 64), 0)), 0) AS hi)
@@ -1873,7 +1871,7 @@ IF v_new_run THEN
 -- on a sample of a fixed size, so its cost doesn't grow with the file. λ comes from the file's pairs equal on a name
 -- and a birth date, or a name and a phone, beyond chance; m from EM's pairs; and u from pairs counted exactly or
 -- sampled. u is counted again on the file to be scored, because the scores use the file's u. The sample and the file
--- are the two scopes. `YOUR_PROJECT.cif_dm_masked_data`.fit_model(nayose/fit_model.py, a Python function on both engines) learns the model from the
+-- are the two scopes. fit_model (fit_model.py, a Python function on both engines) learns the model from the
 -- counts. Every count is an exact integer. The comparisons are functions.sql's. O(n + P_em·K) on the sample of n
 -- records, P_em the pairs EM learns from, and O(N + max_pairs·K) for λ and u on the file of N.
 --
@@ -2107,8 +2105,8 @@ WHERE share >= 1 OR MOD(`YOUR_PROJECT.cif_dm_masked_data`.er_hash(id || '_' || v
 -- Each pattern of levels that the drawn pairs make is counted as the pairs are made, so no pair is stored. A
 -- comparison that u_plan doesn't sample is NULL.
 -- pairs groups the pairs' IDs before they are compared, so that the comparisons are spread over many workers. u_drawn
--- holds a few thousand records, so BigQuery would otherwise make and compare all its ~10^7 pairs on one worker: on a
--- sandbox, 146 s against 21 s, the same slot time and bytes.
+-- holds a few thousand records, so BigQuery would otherwise make and compare all its ~10^7 pairs on one worker: 146 s
+-- against 21 s, measured, for the same slot time and bytes.
 CREATE OR REPLACE TEMP TABLE u_patterns AS
 WITH pairs AS (
   SELECT x.scope, x.id AS l, y.id AS r
@@ -2269,7 +2267,7 @@ END IF;
 -- are the ones a match job can offer people.
 --
 -- A job pairs the records of its batch with all the run's records. In a build, every record is the batch's. A lookup
--- runs this file on temporary tables that hold only its record's blocks (nayose/lookup.py).
+-- runs this file on temporary tables that hold only its record's blocks (lookup.py).
 --
 -- The steps, each under its heading below:
 --   0. The batch        which records this job pairs
@@ -2787,14 +2785,14 @@ INSERT INTO `YOUR_PROJECT.cif_dm_masked_data`.scored SELECT * FROM batch_scored;
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
--- (entities_of, nayose/entities_of.py), and each is named by its smallest ID. So a later no_match on a pair parts what
+-- (entities_of, entities_of.py), and each is named by its smallest ID. So a later no_match on a pair parts what
 -- only that pair joined. Nothing merges by itself, so a record that no decision joins is an entity alone. A build and
 -- an update run this file without v_given, to make their entities from the decisions the run holds: they skip
 -- sections 1 and 2, which read given. O(D + N) for D decisions.
 --
 -- Reads: given, the job's table of id_l, id_r, decision and why (with v_given alone), records, and decisions if the
 -- run has any.
--- Values: given, TRUE if the job was given decisions. A blank value is one that `YOUR_PROJECT.cif_dm_masked_data`.blank() finds (functions.sql): spaces
+-- Values: given, TRUE if the job was given decisions. A blank value is one that blank() finds (functions.sql): spaces
 -- alone, of any width.
 -- Writes: decisions (each decision that changed its pair's standing, with its round, and each pair's latest flagged)
 -- and gold (each record's entity, and what joined it). A round is one call of this job.
@@ -2949,25 +2947,25 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.cif_dm_masked_data`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT 'b9a6e38dea2cf1566a85e477efd5f47ab54893c4bf2b5ea8f4972c394ac5cc04' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT '07b91821e92290307a9024aa9406949f25f74c989ddb7fc4a3c2d85089c8297c' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'b9a6e38dea2cf1566a85e477efd5f47ab54893c4bf2b5ea8f4972c394ac5cc04', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '07b91821e92290307a9024aa9406949f25f74c989ddb7fc4a3c2d85089c8297c', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
--- (entities_of, nayose/entities_of.py), and each is named by its smallest ID. So a later no_match on a pair parts what
+-- (entities_of, entities_of.py), and each is named by its smallest ID. So a later no_match on a pair parts what
 -- only that pair joined. Nothing merges by itself, so a record that no decision joins is an entity alone. A build and
 -- an update run this file without v_given, to make their entities from the decisions the run holds: they skip
 -- sections 1 and 2, which read given. O(D + N) for D decisions.
 --
 -- Reads: given, the job's table of id_l, id_r, decision and why (with v_given alone), records, and decisions if the
 -- run has any.
--- Values: given, TRUE if the job was given decisions. A blank value is one that `YOUR_PROJECT.cif_dm_masked_data`.blank() finds (functions.sql): spaces
+-- Values: given, TRUE if the job was given decisions. A blank value is one that blank() finds (functions.sql): spaces
 -- alone, of any width.
 -- Writes: decisions (each decision that changed its pair's standing, with its round, and each pair's latest flagged)
 -- and gold (each record's entity, and what joined it). A round is one call of this job.
@@ -3053,7 +3051,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'b9a6e38dea2cf1566a85e477efd5f47ab54893c4bf2b5ea8f4972c394ac5cc04', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '07b91821e92290307a9024aa9406949f25f74c989ddb7fc4a3c2d85089c8297c', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

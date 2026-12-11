@@ -1,4 +1,4 @@
-// nayose as a Dataform workflow (docs/dataform.md). Nothing is converted or copied: each step sends SQL of data/console
+// The run as a Dataform workflow (docs/dataform.md). Nothing is converted or copied: each step sends SQL of data/console
 // as it is there, its dataset's name replaced by the one Dataform is set to, and the smoke run's line left out of a full
 // run. To change a step, change that SQL.
 //

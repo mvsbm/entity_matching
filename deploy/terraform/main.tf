@@ -46,7 +46,7 @@ resource "google_secret_manager_secret" "mapping" {
 }
 
 # The run: its tables, functions and procedures (deploy/deploy.py). The run's storage is billed by its compressed bytes (PHYSICAL), as its tables
-# compress about 5 times (a BigQuery sandbox's run: 13.0 MB logical, 2.4 MB physical) and a physical byte costs 2
+# compress about 5 times (measured: 13.0 MB logical, 2.4 MB physical) and a physical byte costs 2
 # logical ones. Physical billing also bills time travel, so it keeps 2 days, the least BigQuery keeps: every job
 # replaces some of the run's tables (gold, cands, matched). Undo needs none: it clones.
 resource "google_bigquery_dataset" "runs" {

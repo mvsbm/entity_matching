@@ -4,16 +4,16 @@
 -- It costs O(Δ·L) for a batch of Δ records whose values are L characters long, plus O(N) to count placeholders over
 -- all N of the run's records.
 --
--- A statement that follows a `-- when: <condition>` line runs only if the condition holds: nayose checks it locally,
+-- A statement that follows a `-- when: <condition>` line runs only if the condition holds: a local run checks it,
 -- and the deployed procedure wraps the statement in IF … END IF.
 --
 -- Reads:
 --   mapped, the batch as mapping.sql maps it, and input, the batch as given, only if a row is set aside;
 --   the run's records and placeholders, which are empty before the run's first batch.
--- Values: config.toml's [records], and the regexes that nayose builds from its lists (legal_regex,
---   prefecture_regex); @nulls, as mapping.sql reads it. In set_aside, CONT_ID stands for config.toml's [input] id,
---   which nayose writes in its place (method.py). With @lookup, the batch holds the records asked about
---   (nayose/lookup.py). They are prepared as the run's own records are, but none of their values becomes a placeholder,
+-- Values: config.toml's [records], and the regexes that method.py builds from its lists (legal_regex,
+--   prefecture_regex); @nulls, as mapping.sql reads it. In set_aside, given_row's column stands for config.toml's
+--   [input] id, which method.py writes in its place. With @lookup, the batch holds the records asked about
+--   (lookup.py). They are prepared as the run's own records are, but none of their values becomes a placeholder,
 --   and every table is written as a temporary table.
 -- Writes:
 --   set_aside, the batch's rows that are set aside, each with its reason;
@@ -119,7 +119,7 @@ FROM admitted;
 --    as the company comparison reads it, without a legal form (@legal_regex) once kana_fold is applied, or one of the
 --    two begins the other (a column cut short), the name is one piece of evidence. So it is when one column is mapped
 --    to both, or when an organization's record holds its name in the person columns with its legal form and in
---    NYS_CNV_O_NAME_KANA without. It is kept in the company field if that holds a written legal form, and in the
+--    its own column without. It is kept in the company field if that holds a written legal form, and in the
 --    person fields otherwise, there the longer of the two (the company's if neither is), where person_name weighs it
 --    by how many records hold it. sided holds each record once, with each name in its one field, its customer and
 --    its batch.

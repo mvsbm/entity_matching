@@ -1,8 +1,8 @@
-# This repository as a BigQuery Dataform project: docs/dataform.md. The steps are in definitions/nayose.js.
-# This file is public, so leave YOUR_PROJECT here: set your project's ID in Dataform's own settings, which override it.
+# This repository as a BigQuery Dataform project: docs/dataform.md. The steps are in definitions/.
+# This file is public, so the placeholder stays: the project's ID is set in Dataform's own settings, which override it.
 defaultProject: YOUR_PROJECT
 defaultLocation: asia-northeast1  # where the dataset is
-defaultDataset: cif_dm_masked_data  # the one dataset: the ext_tbl_ tables, nayose and its run
+defaultDataset: cif_dm_masked_data  # the one dataset: the external tables, the procedures and the run
 dataformCoreVersion: 3.2.1  # the version the tests compile with (.github/workflows/tests.yml reads it from here)
 vars:
-  run: full  # what data/console/run.sql takes: full (every CONT_ID) or smoke (the first 100,000)
+  run: full  # what data/console/run.sql takes: full (every record) or smoke (the first 100,000)

@@ -1,6 +1,6 @@
 """Every job's tables on the generated customers, held to the recorded results: each table's digest, its rows in order.
 
-A change that moves one is a change of results. Say so in its pull request, and record them anew (NAYOSE_RECORD=1).
+A change that moves one is a change of results. Say so in its pull request, and record them anew (check_recorded).
 deploy/bigquery_check.py runs the same jobs on BigQuery, and compares the same tables."""
 
 import json

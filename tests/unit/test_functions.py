@@ -1,5 +1,5 @@
-"""The functions nayose's SQL calls by name. Each has twins that must answer alike: the comparisons are rapidfuzz on
-DuckDB and JavaScript (nayose/comparisons.js) on BigQuery, and DuckDB's own where a character is a byte."""
+"""The functions the SQL calls by name. Each has twins that must answer alike: the comparisons are rapidfuzz on
+DuckDB and JavaScript (comparisons.js) on BigQuery, and DuckDB's own where a character is a byte."""
 
 import hashlib
 import json
