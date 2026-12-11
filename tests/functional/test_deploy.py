@@ -27,6 +27,7 @@ FILE = "gs://bucket/in/records.parquet"
 BEFORE = {"records": 1, "scored": 1, "decisions": 1}  # a run's tables, each at its version 1
 MAKES = {"records": 2, "scored": None, "report_steps": 2}  # a procedure's: one made again, one dropped, one new
 AFTER = {"records": 2, "decisions": 1, "report_steps": 2}
+END_OF_SESSION = "CALL BQ.ABORT_SESSION()"  # what drops a job's temporary tables
 
 
 @pytest.fixture
@@ -59,6 +60,7 @@ def test_the_deploy_sends_stubs_then_functions_then_procedures() -> None:
     assert code == 0
     assert [sql for sql in client.sent if sql in every] == every
     assert client.sent[: len(stubs("p.run"))] == stubs("p.run")
+    assert client.sent[-1] == END_OF_SESSION
 
 
 def test_a_stub_takes_its_procedure_s_arguments_and_refuses_to_run() -> None:
@@ -70,12 +72,22 @@ def test_a_stub_takes_its_procedure_s_arguments_and_refuses_to_run() -> None:
 
 
 def test_the_deploy_as_a_file_holds_every_statement_and_sends_none(tmp_path: Path) -> None:
-    code = deploy.main(["p.run", "--sql", str(tmp_path)], client=None, bigquery=None)
+    code = deploy.main(["p.run", "--sql", str(tmp_path / "new")], client=None, bigquery=None)
 
-    sql = (tmp_path / "deploy.sql").read_text(encoding="utf-8")
+    sql = (tmp_path / "new" / "deploy.sql").read_text(encoding="utf-8")
     assert code == 0
     assert sql == ";\n\n".join([*stubs("p.run"), *functions("p.run"), *procedures("p.run")]) + ";\n"
     assert len(sql.encode()) < 1024**2, "BigQuery's console takes a query of 1 MB at most"
+
+
+def test_the_deploy_takes_a_mapping_of_the_deployment_s_own(tmp_path: Path) -> None:
+    mapping = tmp_path / "mapping.sql"
+    own = (method.HERE / "mapping.sql").read_text(encoding="utf-8").replace("FROM input", "FROM our_customers")
+    mapping.write_text(own, encoding="utf-8")
+
+    deploy.main(["p.run", "--mapping", str(mapping), "--sql", str(tmp_path)], client=None, bigquery=None)
+
+    assert "FROM `p.run`.our_customers" in (tmp_path / "deploy.sql").read_text(encoding="utf-8")
 
 
 # ---------- run.py: what a job is given ----------
@@ -186,6 +198,7 @@ def test_a_job_done_leaves_what_its_procedure_made_and_nothing_of_its_own(run_jo
     assert said.keys() == {"severity", "job", "dataset", "seconds"}
     assert said["severity"] == "INFO"
     assert client.tables == AFTER, "no mark, no clone and no loaded file is left"
+    assert client.sent[-1] == END_OF_SESSION
 
 
 def test_a_job_runs_after_another_one_is_done(run_job: RunJob) -> None:
@@ -589,10 +602,13 @@ def test_a_lookup_writes_its_answer_to_looked_up_and_prints_none_of_it(capsys: p
 
     printed = capsys.readouterr()
     (insert,) = [i for i, sql in enumerate(client.sent) if sql.startswith("INSERT INTO looked_up")]
+    given = {name: json.loads(value) for name, _, value in client.configs[insert].query_parameters}
     assert code == 0
-    assert '"entities": 1' in printed.err
+    assert '"into": "p.run.looked_up", "entities": 1' in printed.err
     assert "ヤマダ" not in printed.out + printed.err + client.sent[insert]
-    assert "ヤマダ" in {name: value for name, _, value in client.configs[insert].query_parameters}["answer"]
+    assert given["asked"] == {"record": "123", "values": None}
+    assert given["answer"]["entities"] == [{"shown": "ヤマダ"}]
+    assert client.sent[insert - 1].startswith("CREATE TABLE IF NOT EXISTS looked_up (")
 
 
 @pytest.mark.usefixtures("found")
@@ -618,9 +634,10 @@ def test_a_lookup_of_a_word_without_a_column_is_refused(run_job: RunJob) -> None
 
     assert code == 2
     assert said["error"] == "give --record ID, or COLUMN=VALUE words"
+    assert said["fix"] == "for example: lookup --record 1234"
 
 
-def test_a_lookup_that_fails_says_so(run_job: RunJob, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_lookup_bigquery_fails_can_be_run_again(run_job: RunJob, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(nayose.lookup, "lookup", lambda *_, **__: failing("boom")())
 
     code, said = run_job(FakeBigQuery(BEFORE), "lookup", "--record", "1")
@@ -628,6 +645,19 @@ def test_a_lookup_that_fails_says_so(run_job: RunJob, monkeypatch: pytest.Monkey
     assert code == 1
     assert said["error"] == "boom"
     assert said["fix"] == "look it up again"
+
+
+def test_a_lookup_s_mistake_is_said_with_its_fix(run_job: RunJob, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refused(*_: object, **__: object) -> None:
+        raise method.InputError("NOPE: no field reads that column", fix="the columns a field reads: ...")
+
+    monkeypatch.setattr(nayose.lookup, "lookup", refused)
+
+    code, said = run_job(FakeBigQuery(BEFORE), "lookup", "NOPE=1")
+
+    assert code == 2
+    assert said["error"] == "NOPE: no field reads that column"
+    assert said["fix"] == "the columns a field reads: ..."
 
 
 # ---------- bigquery_check.py: its DDL for a sandbox ----------

@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from typing import Any, NoReturn
 
 from nayose.procedures import procedures
-from tests.helpers import reserved_names
+from tests.helpers import code_of, reserved_names
 
 Rows = list[dict[str, Any]]
 
@@ -72,10 +72,11 @@ class FakeBigQuery:
     def __init__(
         self,
         tables: Mapping[str, object] | None = None,
-        makes: Mapping[str, object]
-        | None = None,  # what a CALL leaves: each table's new version, None for one it drops
-        deployed: dict[str, str] | None = None,  # the bodies of procedures that aren't the deploy's, by name
+        makes: Mapping[str, object] | None = None,
+        deployed: dict[str, str] | None = None,
     ) -> None:
+        """Hold a dataset of `tables`. A CALL leaves what `makes` says: each table's new version, None for one it
+        drops. `deployed` gives the bodies of procedures that aren't the deploy's, by name."""
         self.tables, self.makes = dict(tables or {}), makes or {}
         self.deployed = deployed_procedures() | (deployed or {})
         self.clones: set[str] = set()  # the tables BigQuery lists as clones, not as base tables
@@ -120,6 +121,9 @@ class FakeBigQuery:
         """Run a script, statement by statement, and return its job: the last statement's rows, and its session."""
         assert job_retry is None, "a CALL the library sends again whole loses the batch's records"
         assert not reserved_names(sql), f"BigQuery refuses a reserved keyword as a name: {reserved_names(sql)}"
+        kinds = {name: kind for name, kind, _ in getattr(job_config, "query_parameters", [])}
+        assert kinds.keys() == set(re.findall(r"(?<!@)@(\w+)", code_of(sql))), "each @name has its value"
+        assert set(kinds.values()) <= {"STRING", "INT64", "FLOAT64", "BOOL"}
         self.sent.append(sql)
         self.configs.append(job_config)
         self.session = self.session_of(job_config)
