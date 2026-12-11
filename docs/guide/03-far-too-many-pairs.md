@@ -242,7 +242,7 @@ On train, every true pair that could reach the threshold shares a key, at its si
 - `nayose/config.toml` `[score]`: `oversized` (64), `largest_listed` (2,000), `search_floor` (-7 points), `keep_from` (-7 points: the pairs a run keeps)
 - `nayose/sql/records.sql`, 6. The copies: the fields behind the compound keys (`any_name__initial`, `postal_code__first3`, `address__address_first3`, `person_name__kana_fold_long_vowel_last3`)
 - `nayose/sql/fit.sql`: 1. The sample (`fit_sample`, whole postal areas, else names, by hash); 2. u: 2b `u_counted` (the leading exact levels, from value counts), 2c `u_one_edit` (a one-edit level after them, through one-deletion keys), 2d `u_drawn` and `u_patterns` (the rest sampled); 3. The model's `u_filled` (what bounds a level no sampled pair reached); `config.toml` `[fit]`: `fit_records`, `fit_u_max_pairs`, `u_max_pairs`
-- `nayose/em.py`: `exact_u`, `sampled_u`, `u_bound`, `assemble` (u on the file)
+- `nayose/fit_model.py`: `exact_u`, `sampled_u`, `u_bound`, `assemble` (u on the file)
 - `scripts/benchmark.py`: `cost`, whole builds on generated files from 13,000 to a million records
 
 ## Further reading

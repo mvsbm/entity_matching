@@ -262,7 +262,7 @@ DuckDB, the database engine a run uses on a laptop or in CI, has built-in simila
 
 ### Solution: character-level versions of every function
 
-The SQL calls character-level versions of each function by name: `cl_jaro_winkler_cut`, `cl_levenshtein_cut`, `cl_damerau_levenshtein_cut` and `cl_hamming_cut`, each given the threshold it is tested against, so that it can stop once the threshold can't be reached. Every rule and every model level uses them. On BigQuery they are JavaScript functions (`nayose/strings.js`), which the deploy makes, but for `cl_levenshtein_cut`: BigQuery's own `EDIT_DISTANCE`, in characters. On DuckDB, `nayose/engines.py` registers twins built on the `rapidfuzz` library, and calls DuckDB's own function only where both strings are one byte a character (the one-byte copies of katakana names that `records.sql` makes). The translation for DuckDB refuses `EDIT_DISTANCE`, which DuckDB would answer in bytes, and the tests hold the JavaScript, the twins and DuckDB's own functions to the same scores.
+The SQL calls character-level versions of each function by name: `cl_jaro_winkler_cut`, `cl_levenshtein_cut`, `cl_damerau_levenshtein_cut` and `cl_hamming_cut`, each given the threshold it is tested against, so that it can stop once the threshold can't be reached. Every rule and every model level uses them. On BigQuery they are JavaScript functions (`nayose/comparisons.js`), which the deploy makes, but for `cl_levenshtein_cut`: BigQuery's own `EDIT_DISTANCE`, in characters. On DuckDB, `nayose/engines.py` registers twins built on the `rapidfuzz` library, and calls DuckDB's own function only where both strings are one byte a character (the one-byte copies of katakana names that `records.sql` makes). The translation for DuckDB refuses `EDIT_DISTANCE`, which DuckDB would answer in bytes, and the tests hold the JavaScript, the twins and DuckDB's own functions to the same scores.
 
 ### Why it matters
 
@@ -276,7 +276,7 @@ The gap is not cosmetic. Our model treats Jaro–Winkler at or above 0.95 as "fo
 - `nayose/sql/records.sql`: 2. Each field standardized (NFKC, katakana, a birth date's one-digit parts padded, spaces and separators gone); 6. The copies the keys and comparisons read (`person_name__kana_fold`, `address__address`, `company_name__nfkc_strip_legal_form_kana_fold`, the reading `person_name__kana_fold_long_vowel`, the one-byte copy of a katakana name)
 - `nayose/config.toml` `[records]`: `kana_fold_from` and `kana_fold_to` (the folding table), `legal_forms`, `legal_front`, `legal_end`, `prefectures`; `nayose/method.py`: `legal_regex`, the legal forms where banks write them
 - `nayose/sql/functions.sql`: 2. The comparisons (`name_level(x, y, name_score(x, y))`, the name's level, `gamma_company`, `gamma_address`, `gamma_phone`, `gamma_cif`, `gamma_birth`); 3. The rules' fuzzy tests (`near_name`, `near_company`, `near_address`, `near_phone`)
-- the `cl_*` functions: `nayose/strings.js` (BigQuery), `nayose/engines.py` (DuckDB: `FUNCTIONS`, `compare`, `native`; `avoided`, the forms refused)
+- the `cl_*` functions: `nayose/comparisons.js` (BigQuery), `nayose/engines.py` (DuckDB: `FUNCTIONS`, `compare`, `native`; `avoided`, the forms refused)
 - `tests/unit/test_functions.py`: the JavaScript, the twins and DuckDB's own functions score alike; `tests/functional/test_records.py`: the intake, and the address copy
 
 ## Further reading
@@ -288,6 +288,6 @@ The gap is not cosmetic. Our model treats Jaro–Winkler at or above 0.95 as "fo
 - M. A. Jaro, "Advances in record-linkage methodology as applied to matching the 1985 census of Tampa, Florida," *Journal of the American Statistical Association* 84(406), 1989.
 - W. E. Winkler, "String comparator metrics and enhanced decision rules in the Fellegi–Sunter model of record linkage," *Proceedings of the Section on Survey Research Methods*, American Statistical Association, 1990. The prefix bonus.
 - P. Jaccard, "The distribution of the flora in the alpine zone," *New Phytologist* 11(2), 1912. The origin of the Jaccard index.
-- [rapidfuzz documentation](https://rapidfuzz.github.io/RapidFuzz/): the string metrics behind `cl_*`, which `nayose/strings.js` follows.
+- [rapidfuzz documentation](https://rapidfuzz.github.io/RapidFuzz/): the string metrics behind `cl_*`, which `nayose/comparisons.js` follows.
 
 **Next:** [3. Far too many pairs →](03-far-too-many-pairs.md)

@@ -2,7 +2,7 @@
 
 plan() is a pure function, JSON in and JSON out, using the standard library only. score.sql calls it as plan_keys, on
 BigQuery as a Python UDF (nayose.procedures.functions) and on DuckDB alike. It is a module of its own, apart from
-em.py, as BigQuery takes a function's body of 32,768 bytes at most and the deploy sends a module whole.
+fit_model.py, as BigQuery takes a function's body of 32,768 bytes at most and the deploy sends a module whole.
 """
 
 import itertools

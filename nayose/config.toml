@@ -51,7 +51,7 @@ lists = ["STD_ADDRESS_ADDRESS", "ORIGINAL_ADDRESS_ADDRESS", "SOURCE_ADDR_CD_ADDR
          "POST_CD_KANA_ADDRESS", "ADDRESS_ONE_ADDRESS", "ADDR_CD_ADDRESS", "ADDRESS_TWO_ADDRESS", "PHONE_NUM_PHONE",
          "CIF_ID_IDENTIFIER"]
 
-[fit]  # sql/fit.sql, nayose/em.py
+[fit]  # sql/fit.sql, nayose/fit_model.py
 fit_records = 125000          # the sample the model is learned on: whole postal areas (else names) by hash, the last cut
 fit_u_max_pairs = 1000000     # u sampled on the fit's sample: about this many pairs
 u_max_pairs = 10000000        # u sampled on the file to be scored: about this many pairs

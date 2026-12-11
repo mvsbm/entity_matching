@@ -1,5 +1,5 @@
 """The functions nayose's SQL calls by name. Each has twins that must answer alike: the comparisons are rapidfuzz on
-DuckDB and JavaScript (nayose/strings.js) on BigQuery, and DuckDB's own where a character is a byte."""
+DuckDB and JavaScript (nayose/comparisons.js) on BigQuery, and DuckDB's own where a character is a byte."""
 
 import hashlib
 import json
@@ -12,7 +12,7 @@ import pandas as pd
 import py_mini_racer
 import pytest
 
-from nayose.engines import BUILT_IN, FUNCTIONS, STRINGS, DuckDB
+from nayose.engines import BUILT_IN, COMPARISONS_JS, FUNCTIONS, DuckDB
 from scripts.generate import Generated
 from tests.helpers import check_recorded, customer, records_of, short_hash
 
@@ -79,11 +79,11 @@ def test_each_comparison_scores_as_recorded_to_the_last_bit(duckdb: DuckDB) -> N
 
 
 def test_javascript_scores_as_rapidfuzz_does(duckdb: DuckDB) -> None:
-    """BigQuery's own function (BUILT_IN) needs BigQuery: deploy/smoke.py compares it there."""
+    """BigQuery's own function (BUILT_IN) needs BigQuery: deploy/compare_engines.py compares it there."""
     pairs = typed_twice(20_000)
     put(duckdb, "typed", pairs)
     v8 = py_mini_racer.MiniRacer()
-    v8.eval(STRINGS.read_text(encoding="utf-8"))
+    v8.eval(COMPARISONS_JS.read_text(encoding="utf-8"))
 
     for name in FUNCTIONS.keys() - BUILT_IN.keys():
         script = f"JSON.stringify({json.dumps(pairs, ensure_ascii=False)}.map(([a, b]) => {name}(a, b)))"

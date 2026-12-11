@@ -224,7 +224,7 @@ def test_a_change_of_code_or_value_moves_the_fingerprint(one_stage: Path, file: 
 
 
 def test_a_change_of_a_deployed_function_moves_the_fingerprint(monkeypatch: pytest.MonkeyPatch) -> None:
-    """em.py, plan.py, entities.py and strings.js are code of the method too."""
+    """fit_model.py, plan_keys.py, entities_of.py and comparisons.js are code of the method too."""
     before = fingerprint()
 
     monkeypatch.setattr(nayose.procedures, "functions", lambda dataset: ["CREATE FUNCTION another"])

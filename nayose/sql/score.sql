@@ -233,8 +233,8 @@ SELECT person_name, COUNT(*) AS n FROM records WHERE person_name IS NOT NULL GRO
 -- OFFSET(γ + 1), so a missing side (level -1) is at OFFSET(0) and weighs 0. fit.sql's model has every level from 0 up.
 CREATE OR REPLACE TEMP TABLE level_bits AS
 WITH size AS (SELECT COUNT(*) + @outside AS run_records, (SELECT SUM(n) FROM name_counts) AS named FROM records),
-rate AS (  -- λ is a per-pair rate, so it is rescaled to the run's size, as em.fitted rescales it, and held a hair
-           -- under 1, so that its log-odds stay finite (em.py's LAMBDA_CAP)
+rate AS (  -- λ is a per-pair rate, so it is rescaled to the run's size, as fit_model.py's fitted() does, and held a hair
+           -- under 1, so that its log-odds stay finite (fit_model.py's LAMBDA_CAP)
   SELECT LEAST(f.probability * (f.fit_records - 1) / GREATEST(size.run_records - 1, 1),
                1 - CAST(0.000000001 AS FLOAT64)) AS rate
   FROM fit AS f, size
@@ -282,7 +282,7 @@ CREATE OR REPLACE TEMP FUNCTION probability_of(points FLOAT64) AS (
 
 
 -- ==================== 4. The key plan ====================
--- Listing the pairs of every generator would list most pairs many times. The plan (plan.py) takes each pattern of
+-- Listing the pairs of every generator would list most pairs many times. The plan (plan_keys.py) takes each pattern of
 -- levels, one a comparison, that reaches @keep_from at the run's size, and keeps the cheapest generator whose keys
 -- surely list its pairs, else the cheapest that likely does. A generator's cost is the pairs its blocks hold with the
 -- batch. The others list nothing: whatever they would find at @keep_from, a kept one finds.

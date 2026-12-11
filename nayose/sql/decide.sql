@@ -1,7 +1,7 @@
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
--- (entities_of, nayose/entities.py), and each is named by its smallest ID. So a later no_match on a pair parts what
+-- (entities_of, nayose/entities_of.py), and each is named by its smallest ID. So a later no_match on a pair parts what
 -- only that pair joined. Nothing merges by itself, so a record that no decision joins is an entity alone. A build and
 -- an update run this file without @given, to make their entities from the decisions the run holds: they skip
 -- sections 1 and 2, which read given. O(D + N) for D decisions.

@@ -61,5 +61,3 @@ function hamming(a, b) {  // rapidfuzz pads the shorter at its end: each missing
   for (let i = 0; i < n; i++) if (i >= x.length || i >= y.length || x[i] !== y[i]) dist++;
   return dist;
 }
-
-if (typeof module !== "undefined") module.exports = {jaro, jaro_winkler, damerau_levenshtein, hamming};

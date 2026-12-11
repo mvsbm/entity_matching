@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 import nayose
-from nayose import method, plan
+from nayose import method, plan_keys
 from nayose.engines import DuckDB
 from scripts.generate import Generated
 from tests.helpers import check_recorded, short_hash
@@ -172,12 +172,12 @@ def test_the_names_weights_average_to_the_level_s(population_file: Path) -> None
 def test_the_keys_chosen_miss_no_pair_that_every_key_would_list(
     population_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """plan.py leaves a key out only where a cheaper one surely lists its pairs. A wrong claim of what two records
+    """plan_keys.py leaves a key out only where a cheaper one surely lists its pairs. A wrong claim of what two records
     share (score.sql's generators and level_atoms) loses pairs, which listing by every key finds."""
     configure(monkeypatch, "score", keep_from=4.0, search_floor=4.0)  # a floor that leaves some keys out, on this file
     at_the_floor = "SELECT id_l, id_r, points FROM scored WHERE points >= 4 OR rule IS NOT NULL ORDER BY id_l, id_r"
     chosen = built(population_file)
-    monkeypatch.setattr(plan, "plan", lambda given: json.dumps(dict(kept=json.loads(given)["generators"])))
+    monkeypatch.setattr(plan_keys, "plan", lambda given: json.dumps(dict(kept=json.loads(given)["generators"])))
 
     every = built(population_file)
 
@@ -234,7 +234,7 @@ def test_an_update_leaves_the_key_index_of_a_build_of_every_record(
     def the_same_keys(given: str) -> str:
         return json.dumps(dict(kept=[key for key in json.loads(given)["generators"] if key["g"] in chosen]))
 
-    monkeypatch.setattr(plan, "plan", the_same_keys)
+    monkeypatch.setattr(plan_keys, "plan", the_same_keys)
 
     whole = built(updated.every_record)
 

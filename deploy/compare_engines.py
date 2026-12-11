@@ -3,7 +3,7 @@ and here by DuckDB (python -m nayose build), the two runs' scored pairs and enti
 9 places). The same answer means the functions, the procedures, the account and the dataset all work, and give what
 the repository gives.
 
-    python deploy/smoke.py PROJECT.DATASET gs://BUCKET/in/smoke.parquet LOCAL.parquet
+    python deploy/compare_engines.py PROJECT.DATASET gs://BUCKET/in/smoke.parquet LOCAL.parquet
 """
 
 import subprocess

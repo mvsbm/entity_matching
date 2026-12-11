@@ -590,7 +590,7 @@ def utf8_output() -> None:
 
 
 def refusal(e: duckdb.InvalidInputException) -> tuple[str, str]:
-    """Return what is wrong and its fix, from a refusal the SQL raised (ERROR(...)) or the fit's (em.py's ValueError).
+    """Return what is wrong and its fix, from a refusal the SQL raised (ERROR(...)) or fit_model.py's (a ValueError).
 
     Its words are "<what is wrong>; <the fix>"; without a "; ", each is the whole of them.
     """

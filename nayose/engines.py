@@ -11,8 +11,7 @@
                JSON string a row, as BigQuery's builds).
 
 Both answer the same verbs (Engine): run (a statement, nothing back), rows, value, frame (small results only:
-a step's tables stay in the engine); put (a small frame as a table, such as the model EM learns); read_parquet (input
-files as a table).
+a step's tables stay in the engine); read_parquet (input files as a table).
 """
 
 import contextlib
@@ -39,7 +38,7 @@ from rapidfuzz import process
 from rapidfuzz.distance import DamerauLevenshtein, Hamming, JaroWinkler, Levenshtein
 from sqlglot import exp
 
-from nayose import em, entities, method, plan
+from nayose import entities_of, fit_model, method, plan_keys
 from nayose.method import Values
 
 Files = Sequence[str | Path]  # Parquet files: paths on DuckDB, gs:// addresses on BigQuery
@@ -57,7 +56,6 @@ class Engine(typing.Protocol):
     def value(self, sql: str, values: Values | None = None) -> typing.Any: ...  # the first row's first value
     def frame(self, sql: str, values: Values | None = None) -> pd.DataFrame: ...  # a small result only
     def columns(self, table: str) -> list[tuple[str, str]]: ...  # a table's columns, as (name, type)
-    def put(self, table: str, frame: pd.DataFrame) -> None: ...  # a small frame made a table
 
     # files as a table, with each of `columns` they lack, and each of `lists` as a list of text
     def read_parquet(
@@ -68,7 +66,7 @@ class Engine(typing.Protocol):
     def close(self) -> None: ...
 
 
-STRINGS = Path(__file__).parent / "strings.js"  # the comparison functions in JavaScript, as BigQuery runs them
+COMPARISONS_JS = Path(__file__).parent / "comparisons.js"  # the comparison functions as BigQuery runs them
 
 # each character-level comparison the SQL calls, as cl_<name>_cut(a, b, threshold)
 FUNCTIONS: dict[str, tuple[bool, Callable[..., float]]] = {
@@ -312,10 +310,10 @@ class DuckDB:
         self.con.create_function("nfkc", nfkc, ["VARCHAR"], "VARCHAR", type=ARROW)
         # EM and decide's components: the same Python as BigQuery's Python UDFs
         self.con.create_function(
-            "fit_model", em.fit, ["VARCHAR", "VARCHAR", "VARCHAR"], "VARCHAR", null_handling=SPECIAL
+            "fit_model", fit_model.fit, ["VARCHAR", "VARCHAR", "VARCHAR"], "VARCHAR", null_handling=SPECIAL
         )
-        self.con.create_function("entities_of", entities.of, ["VARCHAR"], "VARCHAR")
-        self.con.create_function("plan_keys", plan.plan, ["VARCHAR"], "VARCHAR")
+        self.con.create_function("entities_of", entities_of.of, ["VARCHAR"], "VARCHAR")
+        self.con.create_function("plan_keys", plan_keys.plan, ["VARCHAR"], "VARCHAR")
 
     def run(self, sql: str, values: Values | None = None) -> None:
         """Run a statement, translated (duckdb_sql), with `values` as its @parameters."""
@@ -336,14 +334,6 @@ class DuckDB:
     def columns(self, table: str) -> list[tuple[str, str]]:
         """Return a table's columns, as (name, type)."""
         return [(r[0], r[1]) for r in self.con.execute(f'DESCRIBE "{table}"').fetchall()]
-
-    def put(self, table: str, frame: pd.DataFrame) -> None:
-        """Make a small frame the table `table`, replacing it."""
-        self.con.register("nayose_put", frame)
-        try:
-            self.con.execute(f'CREATE OR REPLACE TABLE "{table}" AS SELECT * FROM nayose_put')
-        finally:
-            self.con.unregister("nayose_put")
 
     def read_parquet(self, table: str, files: Files, columns: Sequence[str] = (), lists: Sequence[str] = ()) -> None:
         """Make Parquet files the temporary view `table`, their columns joined by name.
@@ -531,11 +521,6 @@ class BigQuery:
         """Return a table's columns, as (name, type); a repeated column's type ends in []."""
         schema = self.client.get_table(f"{self.dataset}.{table}").schema
         return [(f.name, f.field_type + ("[]" if f.mode == "REPEATED" else "")) for f in schema]
-
-    def put(self, table: str, frame: pd.DataFrame) -> None:
-        """Make a small frame the dataset's table `table`, by a load job."""
-        config = self.bigquery.LoadJobConfig(write_disposition="WRITE_TRUNCATE", labels=self.labels)
-        self.client.load_table_from_dataframe(frame, f"{self.dataset}.{table}", job_config=config).result()
 
     def read_parquet(self, table: str, files: Files, columns: Sequence[str] = (), lists: Sequence[str] = ()) -> None:
         """Load Parquet files in Cloud Storage (gs://…) as the dataset's table, adding each of `columns` they lack.

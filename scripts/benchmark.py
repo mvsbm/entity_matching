@@ -31,7 +31,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's nayose and scripts
 
 import nayose
-from nayose import entities, method
+from nayose import entities_of, method
 from nayose.engines import DuckDB
 from scripts.generate import Spec, generate, load_reference, load_spec, split_by_entity
 
@@ -65,9 +65,9 @@ def accepted(engine: DuckDB) -> tuple[pd.Series, pd.Series, pd.DataFrame]:
 
 def closure(edges: pd.DataFrame, ids: pd.Series) -> pd.Series:
     """Return each record of `ids` with its entity, the pairs `edges` (id_l, id_r) taken, by transitive closure
-    (nayose.entities)."""
+    (nayose.entities_of)."""
     pairs = [dict(l=left, r=right) for left, right in edges[["id_l", "id_r"]].itertuples(index=False)]
-    joined = {x["id"]: x["entity"] for x in json.loads(entities.of(json.dumps({"pairs": pairs})))}
+    joined = {x["id"]: x["entity"] for x in json.loads(entities_of.of(json.dumps({"pairs": pairs})))}
     return pd.Series([joined.get(x, x) for x in ids], index=ids.to_numpy())
 
 

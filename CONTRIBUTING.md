@@ -42,7 +42,7 @@ Some checks need a real BigQuery, or minutes, so people run them:
 | Check | What it holds |
 |---|---|
 | `data/console/checks.sql` | a finished run on BigQuery is sound. Dataform runs each check as an assertion of its name |
-| `deploy/smoke.py` | one file gives the same scores and entities on a deployed dataset as on DuckDB |
+| `deploy/compare_engines.py` | one file gives the same scores and entities on a deployed dataset as on DuckDB |
 | `deploy/bigquery_check.py` | every job leaves the same tables on a free BigQuery sandbox as on DuckDB |
 | `scripts/benchmark.py` | how many true pairs are found, how many found are true, and how long it takes |
 | `scripts/estimate_cost.py` | what each statement costs BigQuery, on a file of any size |

@@ -1,12 +1,12 @@
-"""The two modules of plain arithmetic: the model's weights (nayose/em.py) and the choice of keys (nayose/plan.py).
-What they give on a whole run is in tests/functional/test_fit_and_score.py."""
+"""The two modules of plain arithmetic: the model's weights (nayose/fit_model.py) and the choice of keys
+(nayose/plan_keys.py). What they give on a whole run is in tests/functional/test_fit_and_score.py."""
 
 import json
 from typing import Any
 
 import pytest
 
-from nayose import em, plan
+from nayose import fit_model, plan_keys
 
 PHONE_LEVELS = [
     dict(position=4, comparison="phone", gamma=2, label="exact"),
@@ -18,7 +18,7 @@ PHONE_LEVELS = [
 def test_a_model_given_is_kept_as_it_is() -> None:
     model = dict(levels=[level | dict(m=0.5, u=0.1) for level in PHONE_LEVELS])
 
-    assert em.given(model, PHONE_LEVELS) is model
+    assert fit_model.given(model, PHONE_LEVELS) is model
 
 
 def test_a_model_given_without_one_of_the_levels_is_refused_by_the_level_s_name() -> None:
@@ -26,7 +26,7 @@ def test_a_model_given_without_one_of_the_levels_is_refused_by_the_level_s_name(
     model = dict(levels=[level | dict(m=0.5, u=0.1) for level in PHONE_LEVELS if level["gamma"] != 1])
 
     with pytest.raises(ValueError, match="one digit off"):
-        em.given(model, PHONE_LEVELS)
+        fit_model.given(model, PHONE_LEVELS)
 
 
 def test_a_closer_agreement_never_weighs_less_than_a_looser_one() -> None:
@@ -38,7 +38,7 @@ def test_a_closer_agreement_never_weighs_less_than_a_looser_one() -> None:
         dict(gamma=0, label="else", agreement="else", m=0.0069, u=1.0),
     ]
 
-    changed = em.at_least_looser("address", levels)
+    changed = fit_model.at_least_looser("address", levels)
 
     same_address, close, same_postal, other = (level["m"] / level["u"] for level in levels)
     assert [label for _, label, *_ in changed] == ["address close", "same address"]
@@ -48,7 +48,7 @@ def test_a_closer_agreement_never_weighs_less_than_a_looser_one() -> None:
 
 
 def planned(cif_bits: float) -> dict[str, Any]:
-    """Return plan.py's choice between a key on the whole name and one on a CIF a digit off, where a CIF that agrees
+    """Return plan()'s choice between a key on the whole name and one on a CIF a digit off, where a CIF that agrees
     weighs `cif_bits`."""
     weights = {"name": [-5.0, 2.0, 10.0], "cif": [0.0, cif_bits, cif_bits]}
     given = dict(
@@ -69,7 +69,7 @@ def planned(cif_bits: float) -> dict[str, Any]:
             dict(comparison="cif", gamma=1, variant=0, sure=["cif_del1"], likely=[]),
         ],
     )
-    choice: dict[str, Any] = json.loads(plan.plan(json.dumps(given)))
+    choice: dict[str, Any] = json.loads(plan_keys.plan(json.dumps(given)))
     return choice
 
 

@@ -2,7 +2,8 @@
 // (.github/workflows/); this pipeline ships what main holds, the same commit from staging to prod:
 //   Checks    every push: the lint and every test
 //   Staging   main: nayose made in staging's dataset (deploy/deploy.py: its functions and procedures); then
-//             the smoke test (deploy/smoke.py): a generated file built by BigQuery there and by DuckDB here, compared
+//             the smoke test (deploy/compare_engines.py): a generated file built by BigQuery there and by DuckDB
+//             here, compared
 //   Approve   a person promotes the commit; nothing reaches prod without one
 //   Prod      the same commit made in prod's dataset, with prod's column mapping (the secret nayose-mapping)
 //   Run       a build with JOB set does only this: one job in prod (deploy/run.py), with ARGS
@@ -59,7 +60,7 @@ pipeline {
             gcloud auth login --cred-file="$GOOGLE_APPLICATION_CREDENTIALS" --quiet
             .venv/bin/python scripts/generate.py --entities 2000 --seed 7 --out smoke
             gcloud storage cp smoke/records.parquet "gs://$STAGING_BUCKET/in/smoke.parquet" --project="$STAGING_PROJECT"
-            .venv/bin/python deploy/smoke.py "$STAGING_PROJECT.$DATASET" "gs://$STAGING_BUCKET/in/smoke.parquet" smoke/records.parquet
+            .venv/bin/python deploy/compare_engines.py "$STAGING_PROJECT.$DATASET" "gs://$STAGING_BUCKET/in/smoke.parquet" smoke/records.parquet
           '''
         }
       }
