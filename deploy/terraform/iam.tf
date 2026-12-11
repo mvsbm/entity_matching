@@ -1,7 +1,7 @@
 # Who does what, each with the least it needs (both are Jenkins', deploy/Jenkinsfile):
-#   nayose-runtime    the jobs (deploy/run.py): reads the bucket's inputs, writes the run's tables, calls its procedures,
-#                     reads the column mapping (a lookup's)
-#   nayose-deployer   the deploy (deploy/deploy.py): makes the run's functions and procedures, reads the column mapping
+#   runtime    the jobs (deploy/run.py): reads the bucket's inputs, writes the run's tables, calls its procedures,
+#              reads the column mapping (a lookup's)
+#   deployer   the deploy (deploy/deploy.py): makes the run's functions and procedures, reads the column mapping
 
 resource "google_service_account" "runtime" {
   account_id   = "nayose-runtime"

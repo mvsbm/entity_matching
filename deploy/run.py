@@ -1,5 +1,5 @@
 """Run a job on BigQuery: load its input into the run's dataset, call its procedure (deploy/deploy.py made it), and
-say what it did. A build and an update print report.txt (nayose.reporting.report_text, from the job's temporary
+say what it did. A build and an update print report.txt (reporting.report_text, from the job's temporary
 report_ tables).
 
     python deploy/run.py PROJECT.DATASET build gs://BUCKET/in/records.parquet [...]   a run's first batch
@@ -9,11 +9,11 @@ report_ tables).
     python deploy/run.py PROJECT.DATASET undo                                         a job that never ended, undone
     python deploy/run.py PROJECT.DATASET lookup --record ID | COLUMN=VALUE ...        a lookup, answered in looked_up
 
-A build or an update given no file reads the records the deployed mapping reads: a table of yours, where the
+A build or an update given no file reads the records the deployed mapping reads: a table of the dataset, where the
 mapping's FROM names one (docs/console.md). A mapping that reads the table input then has none, and is refused. A file
 given to it is loaded, unread and dropped. A lookup by values reads the table input, so it needs a mapping that does.
 
-It runs as nayose-runtime (deploy/Jenkinsfile's Run stage, from main).
+It runs as the runtime account (deploy/Jenkinsfile's Run stage, from main).
 
 A job is all or nothing, though BigQuery takes no DDL in a transaction:
 - It first makes the table job_running (the mark), holding the job and the dataset's tables. A second job finds it
@@ -40,7 +40,7 @@ Each run ends with one JSON line on stderr. Its outcomes, their exit codes and t
     refused, as another method built the run (error)         2     build again, or run it with the build's code
     refused, as what it was given is wrong (error, fix)      2     the fix it names (the SQL's own words)
     no file given, and no table X                            2     give the job a file, or deploy a mapping whose
-                                                                   FROM names your table
+                                                                   FROM names its table
     refused, as the last deploy didn't finish                2     deploy again
     failed, and its undo failed too (error, undo_error)      1     undo, then run it again
     done, but ending it or report.txt failed (finished)      1     run nothing again; drop a mark left, never undo
@@ -64,7 +64,7 @@ import types
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's nayose
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's package
 
 import nayose
 import nayose.lookup
@@ -84,7 +84,7 @@ MARK, BEFORE = "job_running", "before__"  # the running job's table, and the pre
 REFUSED = re.compile(r"Query error: (?P<error>(?:given|config\.toml|deploy)\b.*?); (?P<fix>[^;]*?) at \[", re.S)
 NOT_FOUND = re.compile(r"Not found: Table (\S+)")  # a job given no file: its mapping reads a table that isn't there
 # A statement of a procedure that writes one of the run's tables: the deploy names each of them with its dataset
-# (nayose.procedures.in_dataset), and none of the job's temporary tables.
+# (procedures.in_dataset), and none of the job's temporary tables.
 WRITES = (
     r"(?:CREATE(?: OR REPLACE)? TABLE(?: IF NOT EXISTS)?|INSERT INTO|DELETE FROM|UPDATE|MERGE(?: INTO)?|"
     r"TRUNCATE TABLE|DROP TABLE(?: IF EXISTS)?)\s+`{dataset}`\.(\w+)"
@@ -389,7 +389,7 @@ def lookup(engine: BigQuery, dataset: str, given: list[str]) -> int:
             "INSERT INTO looked_up (asked, asked_at, answer) SELECT @asked, CURRENT_TIMESTAMP(), @answer",
             {"asked": asked, "answer": json.dumps(answer, ensure_ascii=False)},
         )
-    except method.InputError as e:  # the method changed among them (nayose.unchanged)
+    except method.InputError as e:  # the method changed among them (__init__.py's unchanged)
         return say(2, error=str(e), fix=e.fix)
     except Exception as e:
         return say(1, job="lookup", dataset=dataset, error=described(e), fix="look it up again")

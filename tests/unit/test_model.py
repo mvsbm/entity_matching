@@ -1,5 +1,5 @@
-"""The two modules of plain arithmetic: the model's weights (nayose/fit_model.py) and the choice of keys
-(nayose/plan_keys.py). What they give on a whole run is in tests/functional/test_fit_and_score.py."""
+"""The two modules of plain arithmetic: the model's weights (fit_model.py) and the choice of keys
+(plan_keys.py). What they give on a whole run is in tests/functional/test_fit_and_score.py."""
 
 import json
 from typing import Any
@@ -22,7 +22,7 @@ def test_a_model_given_is_kept_as_it_is() -> None:
 
 
 def test_a_model_given_without_one_of_the_levels_is_refused_by_the_level_s_name() -> None:
-    """It comes from another version of nayose."""
+    """It comes from another version of the method."""
     model = dict(levels=[level | dict(m=0.5, u=0.1) for level in PHONE_LEVELS if level["gamma"] != 1])
 
     with pytest.raises(ValueError, match="one digit off"):
@@ -30,7 +30,7 @@ def test_a_model_given_without_one_of_the_levels_is_refused_by_the_level_s_name(
 
 
 def test_a_closer_agreement_never_weighs_less_than_a_looser_one() -> None:
-    """The weights are those of a real report of 2026-12-09, where "same postal" weighed more than "same address"."""
+    """Left as they were counted, "same postal" would weigh more than "same address"."""
     levels: list[dict[str, Any]] = [
         dict(gamma=3, label="same address", agreement="exact", m=0.3396, u=7.65e-5),
         dict(gamma=2, label="address close", agreement="fuzzy", m=0.0024, u=1.57e-4),
@@ -48,8 +48,8 @@ def test_a_closer_agreement_never_weighs_less_than_a_looser_one() -> None:
 
 
 def planned(cif_bits: float) -> dict[str, Any]:
-    """Return plan()'s choice between a key on the whole name and one on a CIF a digit off, where a CIF that agrees
-    weighs `cif_bits`."""
+    """Return plan()'s choice between a key on the whole name and one on a customer ID a digit off, where one that
+    agrees weighs `cif_bits`."""
     weights = {"name": [-5.0, 2.0, 10.0], "cif": [0.0, cif_bits, cif_bits]}
     given = dict(
         model=[
@@ -82,8 +82,8 @@ def test_a_key_on_a_field_that_weighs_something_is_kept() -> None:
 
 
 def test_a_key_on_a_field_that_weighs_nothing_is_left_out() -> None:
-    """Where CIFs are handed out in sequence, a digit off is a neighbour's: in prod this key listed 102M pairs that
-    agreed by chance."""
+    """Where customer IDs are handed out in sequence, a digit off is a neighbour's, and the key lists pairs that agree
+    by chance."""
     choice = planned(cif_bits=0.0)
 
     assert [key["name"] for key in choice["kept"]] == ["person_name"]

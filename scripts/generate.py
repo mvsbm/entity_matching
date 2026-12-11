@@ -68,11 +68,11 @@ class Spec:
     seed: int
     entities: int
     company_share: float
-    dup_lambda: float  # extra CONT_IDs per entity, Poisson
+    dup_lambda: float  # extra records per entity, Poisson
     # per attribute (phone, address, name): extra values per entity, Poisson
     multi_lambda: Mapping[str, Mapping[Kind, float]]
-    cif_keep: float  # chance a duplicate record reuses the entity's CIF_ID
-    cif_typo_rate: float  # per reused CIF_ID: one wrong digit
+    cif_keep: float  # chance a duplicate record reuses the entity's customer ID
+    cif_typo_rate: float  # per reused customer ID: one wrong digit
     birth_typo_rate: float  # per record: one wrong digit of the birth date
     rate_start: float
     rate_end: float
@@ -87,7 +87,7 @@ class Spec:
     legal_prefix_share: float  # 株式会社〇〇 vs 〇〇株式会社, per company name
     branch_rate: float  # per company record: a branch written after the name
     branches: tuple[str, ...]
-    space_rate: float  # per person record: a space between surname and given name in FULL_NAME_KANA
+    space_rate: float  # per person record: a space between surname and given name in the full name
     halfwidth_rate: float  # per record: every name column in half-width katakana
     name_typo_rate: float  # per record and name part (surname, given name, company name)
     kana_confusions: tuple[tuple[str, str], ...]  # swapped both ways; a dropped character when none applies
@@ -97,8 +97,8 @@ class Spec:
     # year; siblings: of them, the share that are siblings (else a spouse or a parent); alike: of the siblings, the
     # share whose given name starts as theirs; phone: of them all, the share that share the phones
     households: Mapping[str, float] = field(default_factory=dict)
-    phone_typo_rate: float  # per record: one wrong PHONE_NUM_4 digit
-    address_typo_rate: float  # per record: one wrong digit (else a dropped character) in ORIGINAL_ADDRESS
+    phone_typo_rate: float  # per record: one wrong digit of the phone
+    address_typo_rate: float  # per record: one wrong digit (else a dropped character) in the original address
     nesting: Mapping[str, float]  # per group: 1 = fully nested missingness, 0 = independent
     buildings: tuple[str, ...]
     original_address_formats: tuple[AddressFormat, ...]
@@ -183,7 +183,7 @@ class Address:
     town: dict[str, Any]  # the town's row of the reference
     ban: int
     go: int
-    code: str  # SOURCE_ADDR_CD
+    code: str  # the address code
 
     @property
     def five(self) -> str:
@@ -220,7 +220,7 @@ class Generated:
 
     df: pd.DataFrame  # pipeline columns, with missing cells
     clean: pd.DataFrame  # pipeline columns before blanking
-    with_truth: pd.DataFrame  # clean + ENTITY_ID, KIND
+    with_truth: pd.DataFrame  # clean, with each record's entity and kind
     truth: pd.DataFrame
     applies: dict[str, pd.Series]
     typos: dict[str, int]
@@ -592,7 +592,7 @@ def check(spec: Spec, g: Generated) -> None:
             for before, c in itertools.pairwise(group):
                 assert not (g.df[c.name].notna() & g.df[before.name].isna()).any(), (before.name, c.name)
     assert g.df["CONT_ID"].is_unique  # the key a user's input is joined back by
-    assert g.with_truth.groupby("CIF_ID")["ENTITY_ID"].nunique().max() == 1  # no CIF_ID shared by two entities
+    assert g.with_truth.groupby("CIF_ID")["ENTITY_ID"].nunique().max() == 1  # no customer ID shared by two entities
     assert g.with_truth.groupby("SOURCE_ADDR_CD")["STD_ADDRESS"].nunique().max() == 1
     assert g.with_truth.groupby("STD_ADDRESS")["SOURCE_ADDR_CD"].nunique().max() == 1
 
@@ -612,7 +612,7 @@ def check_column(c: Column, g: Generated, rate: float) -> None:
 
 def profile(g: Generated) -> pd.Series:
     """How hard the population is: the share of true pairs (two records of one entity) that share each field exactly;
-    the direct share (the same CIF_ID and name, or the same name, address code and phone), what exact rules settle;
+    the direct share (the same customer ID and name, or the same name, address code and phone), what exact rules settle;
     and the share with nothing in common: no field equal and names not even close (Jaro–Winkler under 0.75 after
     NFKC, spaces dropped), the pairs no method can find. O(pairs)."""
     d = g.df.merge(g.truth[["CONT_ID", "ENTITY_ID"]], on="CONT_ID")

@@ -18,7 +18,7 @@ Each job prints one JSON object on stdout, and each stage, as it ends, one JSON 
 and an update also keep a progress line on stderr: how much is done, the time so far and the time left, and the
 statement running (Progress). Exit codes: 0; 2 for a
 mistake people fix, where the JSON says what is wrong and the fix; 75 when another job is writing the run, to try
-again later. The method is nayose/sql/, its values nayose/config.toml, and the input's columns mapping.sql.
+again later. The method is sql/, its values config.toml, and the input's columns mapping.sql.
 """
 
 import argparse
@@ -61,7 +61,7 @@ class NothingNew(Exception):
 
 
 # The progress line's first guess at each statement's weight, before a job has run in its folder: its seconds in a
-# build of the 1.27M-record prod-shaped file, and the report's (any other statement OTHER: the rest of the 180 took
+# build of a 1.27M-record file, and the report's (any other statement OTHER: the rest of the 180 took
 # 0.7 s together). The job's own seconds, kept in the folder's timings.json, replace them the next time.
 PROFILE = {
     "report": 7.19,
@@ -191,7 +191,7 @@ class Progress:
                 self.path.write_text(json.dumps(self.kept, ensure_ascii=False, indent=1), encoding="utf-8")
 
     def told(self, label: str, seconds: float | None = None) -> None:
-        """Take a statement's start (no `seconds`) or its end (nayose.ON_STATEMENT, report)."""
+        """Take a statement's start (no `seconds`) or its end (ON_STATEMENT, report)."""
         with self.lock:
             if self.running and self.running[0] == "report" and label != "report":
                 return  # one of the report's own

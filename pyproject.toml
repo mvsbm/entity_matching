@@ -18,7 +18,7 @@ include = ["nayose*"]
 src = ["."]  # this repository's own modules, for the order of imports
 line-length = 120  # CONTRIBUTING.md rule 9
 
-[tool.ruff.per-file-target-version]  # BigQuery's Python UDFs run Python 3.11 (nayose.procedures.functions)
+[tool.ruff.per-file-target-version]  # BigQuery's Python UDFs run Python 3.11 (procedures.functions)
 "nayose/fit_model.py" = "py311"
 "nayose/plan_keys.py" = "py311"
 "nayose/entities_of.py" = "py311"
@@ -67,6 +67,6 @@ RF01,RF03,RF07,ST01,ST02,ST03,ST04,ST08,ST10,ST11,ST12"""
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."]  # this checkout's nayose, whichever one the venv was installed from
+pythonpath = ["."]  # this checkout's package, whichever one the venv was installed from
 addopts = "-ra --strict-markers --durations=10"
 faulthandler_timeout = 300  # a test still running after 5 minutes prints every thread's stack: a hang says where it is

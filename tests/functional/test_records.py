@@ -348,8 +348,8 @@ def test_a_batch_given_twice_changes_nothing(tmp_path: Path) -> None:
 
 
 def test_a_phone_s_records_are_counted_by_customer_id_also_once_the_id_is_blanked(tmp_path: Path) -> None:
-    """100 records of the phone 5555 share a CIF, so they are one customer's, and 5555 is no placeholder. The CIF is
-    one itself, and is stored as missing: the same batch again must still read the records as one customer's."""
+    """100 records of the phone 5555 share a customer ID, so they are one customer's, and 5555 is no placeholder. The ID
+    is one itself, and is stored as missing: the same batch again must still read the records as one customer's."""
     dummy = [row | {"CIF_ID": "99999999"} for row in [*phones(range(100), "5555"), *phones(range(100, 3000))]]
     rest = [row | {"CIF_ID": f"{i:08d}"} for i, row in enumerate(phones(range(3000, 6000)), start=3000)]
     engine = records_of(tmp_path, dummy + rest)
@@ -412,7 +412,7 @@ def test_a_field_with_nothing_to_compare_is_missing_not_a_disagreement(tmp_path:
 
 @pytest.fixture(scope="module")
 def as_prod_writes_it(tmp_path_factory: pytest.TempPathFactory) -> DuckDB:
-    """Return the run of a file like the real one: phones and CIFs are lists, and most columns are lacking."""
+    """Return the run of a wide file: phones and customer IDs are lists, and most columns are lacking."""
     path = tmp_path_factory.mktemp("lists") / "real.parquet"
     pd.DataFrame(
         {
@@ -455,7 +455,7 @@ def test_a_list_s_number_is_read_as_text_and_a_plain_value_as_a_list_of_one(as_p
 
 
 def test_a_name_goes_to_its_own_field_whichever_column_holds_it(as_prod_writes_it: DuckDB) -> None:
-    """Prod's column for a person's converted name holds organizations' too, written with their legal form."""
+    """The column for a person's converted name holds organizations' too, written with their legal form."""
     assert fields_of(as_prod_writes_it, "person_name", "company_name") == {
         "1": ("ヤマダタロウ", None),
         "2": (None, "ヤマダショウジ"),

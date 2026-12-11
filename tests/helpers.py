@@ -51,8 +51,8 @@ def fields_of(engine: DuckDB, *fields: str) -> dict[str, tuple[Any, ...]]:
 def check_recorded(name: str, got: object) -> None:
     """Check a result against the one recorded.json holds under `name`.
 
-    One that moved is a change of results: say so in the pull request, and record it anew with NAYOSE_RECORD=1, in one
-    process (no -n), as each test writes the whole file.
+    One that moved is a change of results: say so in the pull request, and record it anew with the variable below
+    set, in one process (no -n), as each test writes the whole file.
     """
     recorded = json.loads(RECORDED.read_text(encoding="utf-8"))
     if os.environ.get("NAYOSE_RECORD"):

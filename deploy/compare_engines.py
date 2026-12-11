@@ -1,5 +1,5 @@
 """The deploy's smoke test in staging: one generated file built by BigQuery (deploy/run.py, in the staging dataset)
-and here by DuckDB (python -m nayose build), the two runs' scored pairs and entities compared row for row (floats to
+and here by DuckDB (the command line's build), the two runs' scored pairs and entities compared row for row (floats to
 9 places). The same answer means the functions, the procedures, the account and the dataset all work, and give what
 the repository gives.
 

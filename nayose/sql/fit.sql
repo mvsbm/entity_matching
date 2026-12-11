@@ -2,7 +2,7 @@
 -- on a sample of a fixed size, so its cost doesn't grow with the file. λ comes from the file's pairs equal on a name
 -- and a birth date, or a name and a phone, beyond chance; m from EM's pairs; and u from pairs counted exactly or
 -- sampled. u is counted again on the file to be scored, because the scores use the file's u. The sample and the file
--- are the two scopes. fit_model (nayose/fit_model.py, a Python function on both engines) learns the model from the
+-- are the two scopes. fit_model (fit_model.py, a Python function on both engines) learns the model from the
 -- counts. Every count is an exact integer. The comparisons are functions.sql's. O(n + P_em·K) on the sample of n
 -- records, P_em the pairs EM learns from, and O(N + max_pairs·K) for λ and u on the file of N.
 --
@@ -242,8 +242,8 @@ WHERE share >= 1 OR MOD(er_hash(id || '_' || @seed), 1000000000) < GREATEST(1, R
 -- Each pattern of levels that the drawn pairs make is counted as the pairs are made, so no pair is stored. A
 -- comparison that u_plan doesn't sample is NULL.
 -- pairs groups the pairs' IDs before they are compared, so that the comparisons are spread over many workers. u_drawn
--- holds a few thousand records, so BigQuery would otherwise make and compare all its ~10^7 pairs on one worker: on a
--- sandbox, 146 s against 21 s, the same slot time and bytes.
+-- holds a few thousand records, so BigQuery would otherwise make and compare all its ~10^7 pairs on one worker: 146 s
+-- against 21 s, measured, for the same slot time and bytes.
 CREATE OR REPLACE TEMP TABLE u_patterns AS
 WITH pairs AS (
   SELECT x.scope, x.id AS l, y.id AS r

@@ -1,5 +1,5 @@
-"""Benchmark the method (nayose/sql/, nayose/config.toml) as it runs on real files: nayose's build, without labels, on
-DuckDB. Writes reports/benchmark.md. Nothing is re-tuned.
+"""Benchmark the method (its SQL and config.toml) as it runs on a file: a build, without labels, on DuckDB. Writes
+reports/benchmark.md. Nothing is re-tuned.
 
     .venv/bin/python scripts/benchmark.py                 # scenarios and the cost curve up to 60,000 entities
     .venv/bin/python scripts/benchmark.py --entities 10000 800000 --memory-limit 8GB     # up to a million records
@@ -9,7 +9,7 @@ The report starts with the command that wrote it.
 Quality: each scenario generates a population with scripts/generate.py (config/generator.toml, varied), fits λ and m on
 its train split without labels, resolves its test split with u measured on it, and compares the entities at the
 method's design threshold (accepted) with the truth.
-Cost: populations of growing size, each resolved by `python -m nayose build` in a process of its own, so the peak memory
+Cost: populations of growing size, each resolved by the command line's build in a process of its own, so the peak memory
 is that run's alone. Past the memory limit (--memory-limit) DuckDB spills to disk.
 """
 
@@ -28,7 +28,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's nayose and scripts
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's packages
 
 import nayose
 from nayose import entities_of, method
@@ -65,7 +65,7 @@ def accepted(engine: DuckDB) -> tuple[pd.Series, pd.Series, pd.DataFrame]:
 
 def closure(edges: pd.DataFrame, ids: pd.Series) -> pd.Series:
     """Return each record of `ids` with its entity, the pairs `edges` (id_l, id_r) taken, by transitive closure
-    (nayose.entities_of)."""
+    (entities_of.py)."""
     pairs = [dict(l=left, r=right) for left, right in edges[["id_l", "id_r"]].itertuples(index=False)]
     joined = {x["id"]: x["entity"] for x in json.loads(entities_of.of(json.dumps({"pairs": pairs})))}
     return pd.Series([joined.get(x, x) for x in ids], index=ids.to_numpy())
@@ -220,7 +220,7 @@ def scenarios() -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 def cost(entities: list[int], memory_limit: str) -> pd.DataFrame:
-    """Return what a build of each population costs, its model fitted on the file itself, as a real run's is."""
+    """Return what a build of each population costs, its model fitted on the file itself, as any run's is."""
     rows = []
     for n in entities:
         records, truth = population(replace(SPEC, entities=n))
@@ -235,7 +235,7 @@ def cost(entities: list[int], memory_limit: str) -> pd.DataFrame:
 
 
 def one_build(folder: Path, truth: pd.DataFrame | None, memory_limit: str) -> dict[str, Any]:
-    """Build the folder's records.parquet with `python -m nayose build`, in a process of its own, so that the peak
+    """Build the folder's records.parquet with the command line's build, in a process of its own, so that the peak
     memory is the build's; return its seconds, that peak, and its quality where the labels are given."""
     shutil.rmtree(folder / "run", ignore_errors=True)  # a fresh folder: the run measured whole
     command = [sys.executable, "-m", "nayose", "build", str(folder / "records.parquet"), "--out", str(folder / "run")]

@@ -1,17 +1,17 @@
-// Delivery of nayose to BigQuery, as docs/operations.md sets it up. GitHub Actions gates every pull request
+// Delivery to BigQuery, as docs/operations.md sets it up. GitHub Actions gates every pull request
 // (.github/workflows/); this pipeline ships what main holds, the same commit from staging to prod:
 //   Checks    every push: the lint and every test
-//   Staging   main: nayose made in staging's dataset (deploy/deploy.py: its functions and procedures); then
+//   Staging   main: the functions and procedures made in staging's dataset (deploy/deploy.py); then
 //             the smoke test (deploy/compare_engines.py): a generated file built by BigQuery there and by DuckDB
 //             here, compared
 //   Approve   a person promotes the commit; nothing reaches prod without one
-//   Prod      the same commit made in prod's dataset, with prod's column mapping (the secret nayose-mapping)
+//   Prod      the same commit made in prod's dataset, with prod's column mapping (its secret)
 //   Run       a build with JOB set does only this: one job in prod (deploy/run.py), with ARGS
-// Every call runs as an account of the project it touches: nayose-deployer to make, nayose-runtime to run. Each
+// Every call runs as an account of the project it touches: the deployer to make, the runtime account to run. Each
 // credential is a Jenkins file credential: a Workload Identity Federation configuration where this Jenkins can issue
 // OIDC tokens, else a service account key (docs/operations.md). Jenkins provides, as environment: STAGING_PROJECT,
 // PROD_PROJECT, and APPROVERS (who may promote to prod); and, where Terraform's dataset and bucket variables were set,
-// NAYOSE_DATASET (nayose otherwise) and NAYOSE_STAGING_BUCKET (STAGING_PROJECT-nayose-runs otherwise).
+// the two that `environment` reads below.
 pipeline {
   agent none
   options {

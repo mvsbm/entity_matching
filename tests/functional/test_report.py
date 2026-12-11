@@ -1,4 +1,4 @@
-"""report.txt (nayose/reporting.py): whose method built the run, and the sections that help make better keys, which are
+"""report.txt (reporting.py): whose method built the run, and the sections that help make better keys, which are
 read from the records in memory and show counts alone."""
 
 from pathlib import Path

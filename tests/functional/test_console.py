@@ -1,5 +1,5 @@
 """data/console's SQL, for people to run by hand in the BigQuery console (docs/console.md), and the repository as a
-Dataform project, which sends the same SQL (definitions/nayose.js, docs/dataform.md)."""
+Dataform project, which sends the same SQL (definitions/, docs/dataform.md)."""
 
 import json
 import os
@@ -35,8 +35,8 @@ def text_of(name: str) -> str:
 
 
 def full_run() -> str:
-    """Return run.sql for every CONT_ID, as it is run by hand: without the line that says it is the smoke run's."""
-    (smoke_line,) = re.findall(r"^.*-- the smoke run: delete this line for every CONT_ID\n", text_of("run.sql"), re.M)
+    """Return run.sql for every record, as it is run by hand: without the line that says it is the smoke run's."""
+    (smoke_line,) = re.findall(r"^.*-- the smoke run: delete this line for every record\n", text_of("run.sql"), re.M)
     return text_of("run.sql").replace(smoke_line, "")
 
 

@@ -46,7 +46,7 @@ CHECKS = ("deploy.compare_engines", "deploy.bigquery_check")
 
 
 def code_of_each_module(*folders: str) -> dict[str, ast.Module]:
-    """Return each module's code by its name: nayose (its __init__.py), nayose.method, deploy.run, ..."""
+    """Return each module's code by its dotted name, a package's __init__.py by the package's alone."""
     return {
         ".".join(path.relative_to(ROOT).with_suffix("").parts).removesuffix(".__init__"): ast.parse(
             path.read_text(encoding="utf-8")
@@ -112,7 +112,7 @@ def module_of(name: str) -> str | None:
 
 
 def calls_of_each_function() -> dict[str, set[str]]:
-    """Return each function of nayose/ and deploy/, by its full name, with those of them it calls, or hands to a call.
+    """Return each function of the package and of deploy/, by its full name, with those it calls, or hands to a call.
 
     A method is found where it is called on self, and a class's __init__ where the class is called. A call on any other
     object (engine.run) isn't followed: what it reaches is behind that object's own few names.

@@ -1,5 +1,5 @@
 """A stand-in for BigQuery, so that the tests need no account: a dataset in memory, and a client that answers the
-statements nayose.engines.BigQuery and deploy/ send it.
+statements engines.BigQuery and deploy/ send it.
 
     client = FakeBigQuery({"records": "old"}, makes={"records": "new"})    the dataset's tables; what a CALL leaves
     client.before("CALL", failing("boom"))                                 what happens just before a statement ...
@@ -35,7 +35,7 @@ class LoadJobConfig(SimpleNamespace):
         self.__dict__["given_options"] = SimpleNamespace(**vars(options))
 
 
-LIBRARY: Any = SimpleNamespace(  # what nayose uses of the module google.cloud.bigquery
+LIBRARY: Any = SimpleNamespace(  # what the code uses of the module google.cloud.bigquery
     QueryJobConfig=SimpleNamespace,
     ConnectionProperty=lambda key, value: SimpleNamespace(key=key, value=value),
     LoadJobConfig=LoadJobConfig,

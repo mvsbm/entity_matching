@@ -1,6 +1,7 @@
 -- The checks of a finished run. Each lists what is wrong, so a good run answers every one with no rows. They read the
--- run and change nothing. In the BigQuery console: replace every YOUR_PROJECT with your project ID, paste it all, click
--- Run, after run.sql. In Dataform (docs/dataform.md) each is an assertion of its name.
+-- run and change nothing. In the BigQuery console: put the project's ID in place of the placeholder before each dataset
+-- (Replace all), paste it all, click Run, after run.sql. In Dataform (docs/dataform.md) each is an assertion of its
+-- name.
 -- A check starts with its name, a colon and what must hold, and ends at its first semicolon.
 
 -- check_run_holds_pairs: the run has records, and pairs it kept. An empty run would pass every other check.
@@ -9,7 +10,7 @@ FROM (SELECT COUNT(*) AS records FROM `YOUR_PROJECT.cif_dm_masked_data`.records)
      (SELECT COUNT(*) AS pairs FROM `YOUR_PROJECT.cif_dm_masked_data`.scored)
 WHERE records = 0 OR pairs = 0;
 
--- check_no_record_is_lost: every CONT_ID of input_records is a record of the run, or set aside with its reason.
+-- check_no_record_is_lost: every ID of input_records is a record of the run, or set aside with its reason.
 SELECT given, kept, set_aside
 FROM (SELECT COUNT(DISTINCT CONT_ID) AS given FROM `YOUR_PROJECT.cif_dm_masked_data`.input_records),
      (SELECT COUNT(*) AS kept FROM `YOUR_PROJECT.cif_dm_masked_data`.records),
@@ -17,7 +18,7 @@ FROM (SELECT COUNT(DISTINCT CONT_ID) AS given FROM `YOUR_PROJECT.cif_dm_masked_d
 WHERE given > kept + set_aside;
 
 -- check_every_field_is_filled: each field the model compares has a value in some record. One with none was read from
--- the wrong column, or its table's rows joined no CONT_ID, and the run matched without it.
+-- the wrong column, or its table's rows joined no record, and the run matched without it.
 SELECT f.field
 FROM (SELECT COUNT(person_name) AS person_name, COUNT(company_name) AS company_name, COUNT(address) AS address,
              COUNT(phone) AS phone, COUNT(customer_id) AS customer_id, COUNT(birth_date) AS birth_date

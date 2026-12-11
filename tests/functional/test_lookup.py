@@ -1,4 +1,4 @@
-"""The lookup (nayose/lookup.py) writes nothing to the run. Its answers are in test_results.py, its command line in
+"""The lookup (lookup.py) writes nothing to the run. Its answers are in test_results.py, its command line in
 test_jobs.py."""
 
 import contextlib

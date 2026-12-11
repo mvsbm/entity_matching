@@ -1,8 +1,8 @@
-"""Where nayose's SQL runs. The SQL is BigQuery's (nayose/sql/), and the two engines differ only here:
+"""Where the SQL runs. The SQL is BigQuery's (sql/), and the two engines differ only here:
 
     BigQuery   runs it as written, in a session of the job's own. A run's tables are in its dataset, and so are the
                functions it calls by name (cl_*_cut, er_hash, first_item, row_hash, nfkc, and the Python UDFs
-               fit_model, plan_keys and entities_of), which the deploy makes there (nayose.procedures).
+               fit_model, plan_keys and entities_of), which the deploy makes there (procedures.py).
     DuckDB     translates it first (sqlglot, BigQuery → DuckDB), refusing a form whose translation changes what it
                gives (AVOID, avoided()). It calls twins of the same functions: for cl_*_cut, DuckDB's own where both
                strings are one byte a character (native), else rapidfuzz; Arrow's utf8_normalize for nfkc; macros for
@@ -23,7 +23,7 @@ import shutil
 import tempfile
 import types
 import typing
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 
 import duckdb
@@ -267,7 +267,7 @@ def quoted(name: str) -> str:
 
 
 class DuckDB:
-    """Run nayose's SQL on DuckDB, in process, after translating it (duckdb_sql), with twins of BigQuery's functions.
+    """Run the SQL on DuckDB, in process, after translating it (duckdb_sql), with twins of BigQuery's functions.
 
     A run's tables are in the database file at `path`, or in memory with a spill folder of its own when `path` is
     None. `compute` holds DuckDB's settings (threads, memory_limit, temp_directory). memory_limit is MEMORY_LIMIT
@@ -389,39 +389,25 @@ class DuckDB:
             shutil.rmtree(self.spill, ignore_errors=True)
 
 
-def calls_of(names: Iterable[str], flags: int = 0) -> re.Pattern[str]:
-    """Return the regex of a call of any of these functions, by its name alone (not yet qualified with a dataset)."""
-    return re.compile(r"(?<![\w.`])(" + "|".join(sorted(names, key=len, reverse=True)) + r")\s*\(", flags)
-
-
-# a call of the method's JavaScript, Python and portable functions, which functions() makes
-CALLS = calls_of(
-    [
-        *(f"cl_{n}_cut" for n in FUNCTIONS),
-        "er_hash",
-        "first_item",
-        "row_hash",
-        "nfkc",
-        "fit_model",
-        "plan_keys",
-        "entities_of",
-    ],
-    re.I,
-)
-OWN = calls_of(  # a call of the method's SQL functions (nayose/sql/'s CREATE TEMP FUNCTIONs): the deploy made each
-    function["name"]
-    for path in method.SQL.glob("*.sql")
-    for sql in method.statements(path.read_text(encoding="utf-8"))
-    if (function := method.TEMP_FUNCTION.match(sql))
+MADE = [  # the functions the deploy makes: procedures.functions()'s, then sql/'s CREATE TEMP FUNCTIONs
+    *(f"cl_{n}_cut" for n in FUNCTIONS),
+    *("er_hash", "first_item", "row_hash", "nfkc", "fit_model", "plan_keys", "entities_of"),
+    *(
+        function["name"]
+        for path in method.SQL.glob("*.sql")
+        for sql in method.statements(path.read_text(encoding="utf-8"))
+        if (function := method.TEMP_FUNCTION.match(sql))
+    ),
+]
+# a call of one of them by its name alone, or a comment or a string, where a name is no call
+CALL_OR_NOT_CODE = re.compile(
+    rf"{method.NOT_CODE.pattern}|(?<![\w.`])(?P<call>{'|'.join(sorted(MADE, key=len, reverse=True))})\s*\(", re.I | re.S
 )
 
 
 def qualified(sql: str, dataset: str) -> str:
-    """Return `sql` with each call of the method's functions named with `dataset`, where the deploy made them.
-
-    That is its SQL functions (OWN), and its JavaScript and Python ones (CALLS).
-    """
-    return OWN.sub(lambda m: f"`{dataset}`.{m[1]}(", CALLS.sub(lambda m: f"`{dataset}`.{m[1]}(", sql))
+    """Return `sql` with each call of the method's functions (MADE) named with `dataset`, where the deploy made them."""
+    return CALL_OR_NOT_CODE.sub(lambda m: f"`{dataset}`.{m['call']}(" if m["call"] else m[0], sql)
 
 
 def bigquery_type(v: object) -> str:
@@ -446,12 +432,12 @@ def bigquery_literal(v: object) -> str:
 
 
 class BigQuery:
-    """Run nayose's SQL on BigQuery as written, in one session of the job's own, whose temporary tables die with it.
+    """Run the SQL on BigQuery as written, in one session of the job's own, whose temporary tables die with it.
 
     A run's tables are in `dataset` (project.dataset), so a statement names them alone; so are the functions it calls,
     which the deploy made (functions(), procedures()). `client` is a google.cloud.bigquery.Client, made when not
     given; `bigquery` is the module its job configurations come from, imported when not given. With `job`, each query
-    and load is labelled nayose_job=<job>, so INFORMATION_SCHEMA.JOBS gives each job's cost.
+    and load is labelled with it, so INFORMATION_SCHEMA.JOBS gives each job's cost.
     """
 
     name = "bigquery"

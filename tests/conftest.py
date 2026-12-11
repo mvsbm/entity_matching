@@ -10,7 +10,7 @@ from scripts import generate
 pytest.register_assert_rewrite("tests.helpers", "tests.fake_bigquery")  # their asserts say what differs, as a test's do
 
 ROOT = Path(__file__).resolve().parents[1]
-# a process a test starts imports this checkout's nayose: the venv's install names the checkout it was made from
+# a process a test starts imports this checkout's package: the venv's install names the checkout it was made from
 os.environ["PYTHONPATH"] = os.pathsep.join([str(ROOT), *filter(None, [os.environ.get("PYTHONPATH")])])
 
 

@@ -144,7 +144,7 @@ def test_a_decide_adds_each_column_its_file_lacks(run_job: RunJob) -> None:
 
 
 def test_a_build_without_a_file_drops_an_old_input_first(run_job: RunJob) -> None:
-    """Its mapping reads a table of yours. One that reads input must find none, not an earlier job's batch."""
+    """Its mapping reads a table of the dataset. One that reads input must find none, not an earlier job's batch."""
     client = FakeBigQuery(BEFORE | {"input": "an earlier job's"}, MAKES)
 
     code, _ = run_job(client, "build")
