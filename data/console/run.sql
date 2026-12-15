@@ -116,9 +116,6 @@ SELECT records, fit_records FROM `aig-sonpo-data-x.cif_dm_masked_data`.fit;
 
 -- 6. Every pair the run kept, from -7 points up (config.toml's keep_from), in the table matched: both
 --    records' values side by side, their customer IDs (customer_id_l, customer_id_r) among them. To list fewer, give
---    match a higher number: it lists the pairs from that many points up.
---    shortcut: the 100,000 pairs with the most points are shown here; the table matched holds every one.
+--    match a higher number: it lists the pairs from that many points up. To look at the pairs, open matched's Preview
+--    tab, which bills nothing. A query of matched bills each column it reads, whatever its LIMIT.
 CALL `aig-sonpo-data-x.cif_dm_masked_data`.match(-7.0);
-SELECT * FROM `aig-sonpo-data-x.cif_dm_masked_data`.matched
-ORDER BY points DESC, id_l, id_r
-LIMIT 100000;

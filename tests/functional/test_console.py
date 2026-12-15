@@ -114,11 +114,18 @@ def test_the_run_matches_from_the_lowest_points_a_run_keeps() -> None:
     assert re.findall(r"\.match\((.*?)\)", text_of("run.sql")) == [str(KEEP_FROM)]
 
 
-def test_the_full_run_takes_every_record_and_shows_no_table_of_millions() -> None:
-    _, made, *_, shown = [tree for tree in sqlglot.parse(full_run(), read="bigquery") if tree]
+def test_the_full_run_takes_every_record() -> None:
+    _, made, *_ = [tree for tree in sqlglot.parse(full_run(), read="bigquery") if tree]
 
     assert made.find(exp.Limit) is None
-    assert shown.find(exp.Limit) is not None
+
+
+def test_the_run_shows_no_pair_by_a_query_that_bills_all_of_matched() -> None:
+    """A LIMIT doesn't cut the bytes that a query bills, and matched's Preview tab bills nothing."""
+    trees = [tree for tree in sqlglot.parse(text_of("run.sql"), read="bigquery") if tree]
+
+    read = {table.name for tree in trees if isinstance(tree, exp.Select) for table in tree.find_all(exp.Table)}
+    assert "matched" not in read
 
 
 # ---------- the Dataform project ----------

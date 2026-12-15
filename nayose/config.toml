@@ -103,7 +103,6 @@ project = "aig-sonpo-data-x"
 dataset = "cif_dm_masked_data"  # the one dataset: the source tables, the procedures and the run's tables
 location = "asia-northeast1"    # where the dataset is, and in the planned Jenkins setup the bucket too
 smoke_records = 100000  # records: run.sql as written is a smoke run, of the first this many IDs
-pairs_shown = 100000    # shortcut: run.sql shows this many pairs, those with the most points; matched holds every one
 ids = "ext_tbl_contact"  # the source table that holds every record's ID, in [input]'s id column
 dataform_core_version = "3.2.1"  # the Dataform version that the tests compile with (.github/workflows/tests.yml)
 

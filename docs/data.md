@@ -33,7 +33,6 @@ the run's fingerprint leaves this section out.
 | `project`, `dataset` | the project, and the one dataset that holds the source tables, the procedures and the run's tables |
 | `location` | where the dataset is, and in the planned Jenkins setup the bucket too |
 | `smoke_records` | how many IDs the smoke run of `run.sql` takes |
-| `pairs_shown` | how many pairs `run.sql` shows: those with the most points |
 | `ids` | the source table that holds every record's ID, in the column `id` of `[input]` |
 | `sources` | the other source tables, each with its `table` and `columns`. In a table with `order`, a record has several rows, and each column becomes a list named `COLUMN_SUFFIX`. A table with `via` is joined through that table, on the column `on`. `dates` cuts a column to a date |
 | `dataform_core_version` | the version of Dataform that `workflow_settings.yaml` names |

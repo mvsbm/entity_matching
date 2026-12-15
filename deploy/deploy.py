@@ -110,12 +110,9 @@ SELECT records, fit_records FROM `{dataset}`.fit;
 
 -- 6. Every pair the run kept, from {keep_from:g} points up (config.toml's keep_from), in the table matched: both
 --    records' values side by side, their customer IDs (customer_id_l, customer_id_r) among them. To list fewer, give
---    match a higher number: it lists the pairs from that many points up.
---    shortcut: the {shown:,} pairs with the most points are shown here; the table matched holds every one.
+--    match a higher number: it lists the pairs from that many points up. To look at the pairs, open matched's Preview
+--    tab, which bills nothing. A query of matched bills each column it reads, whatever its LIMIT.
 CALL `{dataset}`.match({keep_from});
-SELECT * FROM `{dataset}`.matched
-ORDER BY points DESC, id_l, id_r
-LIMIT {shown};
 """
 
 CHECKS = """\
@@ -328,7 +325,6 @@ def run_sql(dataset: str) -> str:
         id=key,
         ids=b["ids"],
         smoke=b["smoke_records"],
-        shown=b["pairs_shown"],
         keep_from=float(c["score"]["keep_from"]),
         wanted=",\n".join(structs),
         tables=packed([repr(t.lower()) for t, _ in wanted], "    ", "    "),

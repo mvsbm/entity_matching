@@ -1001,7 +1001,6 @@ sequenceDiagram
   scripts-->>user: Statements 4 and 5 return the run summary
   scripts->>procedures: Statement 6 calls match with keep_from [BigQuery SQL]
   procedures->>run: Writes every kept pair to matched [BigQuery SQL]
-  scripts-->>user: Statement 6 returns the kept pairs with the highest scores
   user->>scripts: Pastes checks.sql and executes it [BigQuery console]
   scripts-->>user: Returns the rows of each check, which are none for a run without errors
 ```
