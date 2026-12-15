@@ -37,7 +37,7 @@ READ_OR_TEMP = re.compile(
     rf"^{LEAD}(SELECT|WITH|CREATE\s+(?:OR\s+REPLACE\s+)?TEMP(?:ORARY)?\s+(?:FUNCTION|TABLE))\b", re.I | re.S
 )
 
-Key = tuple[int, str]  # a generator's position, or a rule's, and the key's text
+Key = tuple[int, int | str]  # a generator's position and its key's hash, or a rule's position and its key's text
 Blocks = dict[Key, tuple[int, set[str]]]  # a key's block: its size, and the IDs read of it
 Answer = dict[str, typing.Any]  # docs/data.md, "A lookup's answer"
 # what step 3 finds: the record as compared, and lookup.sql's candidates, entities and checked
@@ -237,7 +237,7 @@ def score(
     ids: list[str],
     until: str | None = None,
     outside: int = 0,
-    sized: Sequence[tuple[int, str, int]] = (),
+    sized: Sequence[tuple[int, int | str, int]] = (),
 ) -> None:
     """Score the record asked about against the records `ids`, in temporary tables, with score.sql.
 
@@ -251,7 +251,7 @@ def score(
     nayose.stage(own, "score", until=until, **(values_of("score", lookup=True) | {"outside": outside}))
 
 
-def copy_run(own: Engine, ids: list[str], sized: Sequence[tuple[int, str, int]]) -> None:
+def copy_run(own: Engine, ids: list[str], sized: Sequence[tuple[int, int | str, int]]) -> None:
     """Copy the run's tables a lookup reads: records and gold hold `ids` alone, each read by ID (on BigQuery, from its
     clustering's blocks); placeholders is copied whole; block_size holds `sized`."""
     if sized:  # three arrays, as a parameter is an array of values on both engines
@@ -261,7 +261,7 @@ def copy_run(own: Engine, ids: list[str], sized: Sequence[tuple[int, str, int]])
             {"g": [g for g, _, _ in sized], "key": [key for _, key, _ in sized], "n": [n for _, _, n in sized]},
         )
     else:
-        own.run("CREATE OR REPLACE TEMP TABLE block_size (g INT64, key STRING, n INT64)")
+        own.run("CREATE OR REPLACE TEMP TABLE block_size (g INT64, key INT64, n INT64)")
     for table in ("records", "gold"):
         own.run(f"CREATE OR REPLACE TEMP TABLE {table} AS SELECT * FROM {table} WHERE id IN UNNEST(@ids)", {"ids": ids})
     own.run("CREATE OR REPLACE TEMP TABLE placeholders AS SELECT * FROM placeholders")

@@ -183,7 +183,10 @@ keys AS (
   FROM typed, UNNEST(GENERATE_ARRAY(1, LENGTH(x) + 1)) AS i
   WHERE i = 1 OR i > LENGTH(x) OR SUBSTR(x, i - 1, 1) <> SUBSTR(x, i, 1)
 )
-SELECT generators.g, key, id FROM keys JOIN generators USING (name)
+-- A key is kept as er_hash of its text, an INT64, because every join and GROUP BY below moves the keys, and an INT64
+-- is smaller than most texts. Two texts with the same hash put their two blocks together. That block lists more pairs
+-- for the model to score, and if it reaches @oversized records, the gate treats it as it treats any such block.
+SELECT generators.g, er_hash(key) AS key, id FROM keys JOIN generators USING (name)
 WHERE key IS NOT NULL AND generators.used;
 
 -- every_key is the index: every record's keys. An update writes its batch's here. The build does once it has its plan
@@ -197,7 +200,7 @@ DELETE FROM every_key WHERE id IN (SELECT id FROM redone);
 INSERT INTO every_key SELECT g, key, id FROM made_keys;
 
 -- block_size gives the whole size of a block that a lookup read only a part of. In any other job it is empty.
-CREATE TEMP TABLE IF NOT EXISTS block_size (g INT64, key STRING, n INT64);
+CREATE TEMP TABLE IF NOT EXISTS block_size (g INT64, key INT64, n INT64);
 
 -- key_blocks holds every record of each block that the batch is in, and n, the block's size in the run. A block of one
 -- makes no pair, so it is left out, but a lookup keeps its own record's. The build makes this in step 4.

@@ -291,7 +291,7 @@ With `every_key`, the index that updates and lookups read by key.
 | Column | Type | Holds |
 |---|---|---|
 | `g` | INT64 | the generator, by its number in `score.sql`'s `generators` |
-| `key` | STRING | the key the generator makes of the record |
+| `key` | INT64 | the key the generator makes of the record, as `er_hash` of its text |
 | `id` | STRING | the record's ID |
 
 ### `planned_keys`

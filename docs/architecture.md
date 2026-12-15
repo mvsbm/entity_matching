@@ -778,7 +778,7 @@ erDiagram
   }
   every_key {
     INT64 g FK
-    STRING key
+    INT64 key
     STRING id FK
   }
   rule_keys {
