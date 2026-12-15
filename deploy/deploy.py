@@ -1,7 +1,7 @@
 """Deploy into one BigQuery dataset, the run's. It makes, in this order:
 - a stub of each job's procedure, which refuses (procedures.stubs);
 - the functions (procedures.functions): the comparisons, in JavaScript or over BigQuery's own EDIT_DISTANCE;
-  EM and the entities, in Python; the hash;
+  EM and the key plan, in Python; the hash;
 - the method's SQL functions, and one procedure a job, declaring the values config.toml gives
   (procedures.procedures), in place of the stubs.
 Each statement is CREATE OR REPLACE, so a deploy run again makes the same. A deploy stopped partway leaves the stubs,

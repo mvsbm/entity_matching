@@ -152,7 +152,7 @@ how many true pairs nayose finds. The other jobs work as on a Windows PC.
 | `nayose/method.py` | The code that reads the statements of the SQL files and the values of config.toml. |
 | `nayose/engines.py` | DuckDB and BigQuery: the translation of the SQL, and DuckDB's twins of the functions. |
 | `nayose/procedures.py` | The statements of the deploy: the functions, and one procedure per job. |
-| `nayose/fit_model.py`, `plan_keys.py`, `entities_of.py`, `comparisons.js` | The Python functions that BigQuery calls (the learning of the model, the key plan and the linking), and the comparisons in JavaScript. |
+| `nayose/fit_model.py`, `plan_keys.py`, `comparisons.js` | The Python functions that BigQuery calls (the learning of the model and the key plan), and the comparisons in JavaScript. |
 | `config/generator.toml` | The settings of the generated records. |
 | `deploy/` | The deploy to BigQuery. It also holds the Jenkinsfile, the job runner and the Terraform of the planned Jenkins setup. |
 | `scripts/` | The tools for development: generate (generated records), benchmark, estimate_cost and design (the design document of each setup). |

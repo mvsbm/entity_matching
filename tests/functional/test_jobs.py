@@ -244,6 +244,19 @@ def test_a_decide_joins_the_pairs_people_call_matches(
     assert [entity[left] for left in decided["id_l"]] == [entity[right] for right in decided["id_r"]]
 
 
+def test_a_chain_of_matches_is_one_entity_named_by_its_smallest_id(job: Job, run: Path, tmp_path: Path) -> None:
+    """Each record of the chain is a match of the next, and the smallest ID stands at the far end. Each pass of
+    decide.sql's linking moves an entity at least one link, so the chain takes several passes."""
+    ids = [i for (i,) in query(run, "SELECT id FROM gold ORDER BY id DESC LIMIT 9")]
+    chain = pd.DataFrame({"id_l": ids[:-1], "id_r": ids[1:], "decision": "match"})
+    chain.to_parquet(tmp_path / "chain.parquet", index=False)
+
+    job("decide", tmp_path / "chain.parquet", "--out", run)
+
+    entity = dict(query(run, "SELECT id, entity FROM gold"))
+    assert {entity[i] for i in ids} == {min(ids)}
+
+
 @pytest.mark.usefixtures("decided")
 def test_a_decide_makes_the_report_s_last_section_again_and_no_other(job: Job, run: Path, tmp_path: Path) -> None:
     before = page(run)

@@ -874,36 +874,6 @@ def plan(given: str) -> str:
     )
 ''';
 
-CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.entities_of(pairs STRING) RETURNS STRING LANGUAGE python OPTIONS (runtime_version = 'python-3.11', entry_point = 'of') AS r'''"""decide's connected components (decide.sql): turn the pairs people said match into each record's entity.
-
-An entity is named by its smallest ID, in a string's order, so A–B and B–C make one entity even if A–C was never
-decided. of() is a pure function, JSON in and JSON out, using the standard library only. decide.sql calls it as
-entities_of, on BigQuery as a Python UDF (procedures.functions) and on DuckDB alike. O(D log D) for D pairs.
-"""
-
-import json
-
-
-def of(pairs: str) -> str:
-    """Return each ID the pairs name, with its entity's smallest ID.
-
-    `pairs` is {"pairs": [{"l": id, "r": id}, ...]}, or {"pairs": null} for none. The result is
-    [{"id": id, "entity": id}, ...].
-    """
-    parent: dict[str, str] = {}  # union–find: each ID's parent; a root is its entity's smallest ID
-
-    def root(x: str) -> str:
-        while parent.setdefault(x, x) != x:
-            parent[x] = parent[parent[x]]  # path halving: the next walk is shorter
-            x = parent[x]
-        return x
-
-    for p in json.loads(pairs)["pairs"] or []:
-        a, b = root(p["l"]), root(p["r"])
-        parent[max(a, b)] = min(a, b)  # of two roots, the smaller stays one
-    return json.dumps([{"id": x, "entity": root(x)} for x in parent])
-''';
-
 -- The functions that the other SQL files call, each written once. Every job runs this file first. It has four sections.
 --
 -- 1. The intake. mapping.sql reads every input column through read_value(value, numeric, @nulls), which fixes what
@@ -1406,7 +1376,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'fd5749907266546a474d52f57be34e16a746d08a280123420557beb4b3282f33', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'a327596ae61933fc66a39ca3e12e45613c6fe1f13e76ec6b62f8cff4409b1ace', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 -- This file maps the input's columns to the fields that records.sql reads. It reads two inputs, each column a file
 -- lacks read as missing:
@@ -2786,10 +2756,10 @@ INSERT INTO `YOUR_PROJECT.cif_dm_masked_data`.scored SELECT * FROM batch_scored;
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
--- (entities_of, entities_of.py), and each is named by its smallest ID. So a later no_match on a pair parts what
--- only that pair joined. Nothing merges by itself, so a record that no decision joins is an entity alone. A build and
--- an update run this file without v_given, to make their entities from the decisions the run holds: they skip
--- sections 1 and 2, which read given. O(D + N) for D decisions.
+-- (section 3), and each is named by its smallest ID. So a later no_match on a pair parts what only that pair joined.
+-- Nothing merges by itself, so a record that no decision joins is an entity alone. A build and an update run this file
+-- without v_given, to make their entities from the decisions the run holds: they skip sections 1 and 2, which read
+-- given. O(R·D + N) for D decisions and R passes of section 3.
 --
 -- Reads: given, the job's table of id_l, id_r, decision and why (with v_given alone), records, and decisions if the
 -- run has any.
@@ -2804,19 +2774,31 @@ CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.cif_dm_masked_data`.decisions (id_l STR
 -- 3. Each record is its own entity until the pairs whose latest decision is match join it to others. Only pairs of
 --    this run's records join, because a decision kept from an earlier run may name records the run no longer holds.
 --    resolved_by is review if people's decisions put the record with another record.
--- shortcut: entities_of takes every match decision in one call, a few MB for each 100,000 decisions. Past millions of
--- decisions, compute the components by label propagation in SQL.
 
--- joined is a table, not a WITH in gold: gold reads placed twice, and BigQuery runs a WITH once each time it is read.
-CREATE OR REPLACE TEMP TABLE joined AS  -- each record that a match decision joins, with its entity
--- asked holds what entities_of is asked, as one JSON text: the pairs whose latest decision is match, both of whose
--- records the run holds.
-WITH asked AS (
-  SELECT TO_JSON_STRING(STRUCT(ARRAY_AGG(STRUCT(d.id_l AS l, d.id_r AS r)) AS pairs)) AS pairs FROM `YOUR_PROJECT.cif_dm_masked_data`.decisions AS d
-  WHERE d.latest AND d.decision = 'match' AND d.id_l IN (SELECT id FROM `YOUR_PROJECT.cif_dm_masked_data`.records) AND d.id_r IN (SELECT id FROM `YOUR_PROJECT.cif_dm_masked_data`.records)
+-- links holds each of those pairs both ways, so that a record finds all its neighbours in one column.
+CREATE OR REPLACE TEMP TABLE links AS
+SELECT IF(way, d.id_l, d.id_r) AS id, IF(way, d.id_r, d.id_l) AS other
+FROM `YOUR_PROJECT.cif_dm_masked_data`.decisions AS d, UNNEST([TRUE, FALSE]) AS way
+WHERE d.latest AND d.decision = 'match' AND d.id_l IN (SELECT id FROM `YOUR_PROJECT.cif_dm_masked_data`.records) AND d.id_r IN (SELECT id FROM `YOUR_PROJECT.cif_dm_masked_data`.records);
+
+-- joined starts with each record that links names as its own entity. moved says that the last pass changed it.
+CREATE OR REPLACE TEMP TABLE joined AS SELECT DISTINCT id, id AS entity, TRUE AS moved FROM links;
+WHILE EXISTS (SELECT 1 FROM joined WHERE moved) DO
+
+-- In each pass, a record takes the smallest entity among its own and its neighbours'. It then takes the entity that
+-- the record of that ID held, which shortens a long chain. The passes stop when no entity moves, and each record then
+-- holds its component's smallest ID. Every pass is a join and a GROUP BY, which BigQuery spreads over its slots. The
+-- passes are at most one more than the longest of the shortest paths between two records of one entity, in links.
+CREATE OR REPLACE TEMP TABLE joined AS
+WITH nearest AS (  -- the smallest entity among a record's neighbours
+  SELECT l.id, MIN(n.entity) AS entity FROM links AS l JOIN joined AS n ON l.other = n.id GROUP BY l.id
+),
+hooked AS (
+  SELECT o.id, o.entity AS was, LEAST(o.entity, m.entity) AS entity FROM joined AS o JOIN nearest AS m ON o.id = m.id
 )
-SELECT JSON_VALUE(e, '$.id') AS id, JSON_VALUE(e, '$.entity') AS entity
-FROM asked, UNNEST(JSON_QUERY_ARRAY(`YOUR_PROJECT.cif_dm_masked_data`.entities_of(asked.pairs))) AS e;
+SELECT h.id, LEAST(h.entity, j.entity) AS entity, LEAST(h.entity, j.entity) < h.was AS moved
+FROM hooked AS h JOIN joined AS j ON h.entity = j.id;
+END WHILE;
 
 CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.gold CLUSTER BY id AS  -- a lookup reads gold by its records' IDs
 WITH placed AS (
@@ -2948,21 +2930,21 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.cif_dm_masked_data`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT 'fd5749907266546a474d52f57be34e16a746d08a280123420557beb4b3282f33' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT 'a327596ae61933fc66a39ca3e12e45613c6fe1f13e76ec6b62f8cff4409b1ace' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'fd5749907266546a474d52f57be34e16a746d08a280123420557beb4b3282f33', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'a327596ae61933fc66a39ca3e12e45613c6fe1f13e76ec6b62f8cff4409b1ace', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
--- (entities_of, entities_of.py), and each is named by its smallest ID. So a later no_match on a pair parts what
--- only that pair joined. Nothing merges by itself, so a record that no decision joins is an entity alone. A build and
--- an update run this file without v_given, to make their entities from the decisions the run holds: they skip
--- sections 1 and 2, which read given. O(D + N) for D decisions.
+-- (section 3), and each is named by its smallest ID. So a later no_match on a pair parts what only that pair joined.
+-- Nothing merges by itself, so a record that no decision joins is an entity alone. A build and an update run this file
+-- without v_given, to make their entities from the decisions the run holds: they skip sections 1 and 2, which read
+-- given. O(R·D + N) for D decisions and R passes of section 3.
 --
 -- Reads: given, the job's table of id_l, id_r, decision and why (with v_given alone), records, and decisions if the
 -- run has any.
@@ -3029,19 +3011,31 @@ SELECT *, ROW_NUMBER() OVER (PARTITION BY id_l, id_r ORDER BY round DESC) = 1 AS
 -- 3. Each record is its own entity until the pairs whose latest decision is match join it to others. Only pairs of
 --    this run's records join, because a decision kept from an earlier run may name records the run no longer holds.
 --    resolved_by is review if people's decisions put the record with another record.
--- shortcut: entities_of takes every match decision in one call, a few MB for each 100,000 decisions. Past millions of
--- decisions, compute the components by label propagation in SQL.
 
--- joined is a table, not a WITH in gold: gold reads placed twice, and BigQuery runs a WITH once each time it is read.
-CREATE OR REPLACE TEMP TABLE joined AS  -- each record that a match decision joins, with its entity
--- asked holds what entities_of is asked, as one JSON text: the pairs whose latest decision is match, both of whose
--- records the run holds.
-WITH asked AS (
-  SELECT TO_JSON_STRING(STRUCT(ARRAY_AGG(STRUCT(d.id_l AS l, d.id_r AS r)) AS pairs)) AS pairs FROM `YOUR_PROJECT.cif_dm_masked_data`.decisions AS d
-  WHERE d.latest AND d.decision = 'match' AND d.id_l IN (SELECT id FROM `YOUR_PROJECT.cif_dm_masked_data`.records) AND d.id_r IN (SELECT id FROM `YOUR_PROJECT.cif_dm_masked_data`.records)
+-- links holds each of those pairs both ways, so that a record finds all its neighbours in one column.
+CREATE OR REPLACE TEMP TABLE links AS
+SELECT IF(way, d.id_l, d.id_r) AS id, IF(way, d.id_r, d.id_l) AS other
+FROM `YOUR_PROJECT.cif_dm_masked_data`.decisions AS d, UNNEST([TRUE, FALSE]) AS way
+WHERE d.latest AND d.decision = 'match' AND d.id_l IN (SELECT id FROM `YOUR_PROJECT.cif_dm_masked_data`.records) AND d.id_r IN (SELECT id FROM `YOUR_PROJECT.cif_dm_masked_data`.records);
+
+-- joined starts with each record that links names as its own entity. moved says that the last pass changed it.
+CREATE OR REPLACE TEMP TABLE joined AS SELECT DISTINCT id, id AS entity, TRUE AS moved FROM links;
+WHILE EXISTS (SELECT 1 FROM joined WHERE moved) DO
+
+-- In each pass, a record takes the smallest entity among its own and its neighbours'. It then takes the entity that
+-- the record of that ID held, which shortens a long chain. The passes stop when no entity moves, and each record then
+-- holds its component's smallest ID. Every pass is a join and a GROUP BY, which BigQuery spreads over its slots. The
+-- passes are at most one more than the longest of the shortest paths between two records of one entity, in links.
+CREATE OR REPLACE TEMP TABLE joined AS
+WITH nearest AS (  -- the smallest entity among a record's neighbours
+  SELECT l.id, MIN(n.entity) AS entity FROM links AS l JOIN joined AS n ON l.other = n.id GROUP BY l.id
+),
+hooked AS (
+  SELECT o.id, o.entity AS was, LEAST(o.entity, m.entity) AS entity FROM joined AS o JOIN nearest AS m ON o.id = m.id
 )
-SELECT JSON_VALUE(e, '$.id') AS id, JSON_VALUE(e, '$.entity') AS entity
-FROM asked, UNNEST(JSON_QUERY_ARRAY(`YOUR_PROJECT.cif_dm_masked_data`.entities_of(asked.pairs))) AS e;
+SELECT h.id, LEAST(h.entity, j.entity) AS entity, LEAST(h.entity, j.entity) < h.was AS moved
+FROM hooked AS h JOIN joined AS j ON h.entity = j.id;
+END WHILE;
 
 CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.gold CLUSTER BY id AS  -- a lookup reads gold by its records' IDs
 WITH placed AS (
@@ -3052,7 +3046,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'fd5749907266546a474d52f57be34e16a746d08a280123420557beb4b3282f33', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'a327596ae61933fc66a39ca3e12e45613c6fe1f13e76ec6b62f8cff4409b1ace', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

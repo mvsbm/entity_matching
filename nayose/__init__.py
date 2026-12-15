@@ -7,9 +7,9 @@ Where to start. The method is the SQL, and each file opens with what it does, re
     sql/records.sql      stage 1: every record cleaned, with the copies of its fields that keys and comparisons read
     sql/fit.sql          stage 2: how much each agreement is worth, learned without labels (fit_model.py)
     sql/score.sql        stage 3: the pairs worth comparing (the keys chosen: plan_keys.py), and each one's points
-    sql/decide.sql       people's decisions, and the entities they make (entities_of.py)
+    sql/decide.sql       people's decisions, and the entities they make
     sql/report.sql       the run's numbers, as counts alone
-    sql/match.sql        the pairs, best first, for people to decide
+    sql/match.sql        the pairs, for people to decide
     config.toml          every number and list the SQL reads as @name
 
 A run is a set of tables: a BigQuery dataset, or a DuckDB file.
@@ -213,8 +213,9 @@ def stage(engine: Engine, name: str, until: str | None = None, **values: Any) ->
     """Run the stage `name` on `engine`: the statements of sql/<name>.sql, or of the mapping, in order.
 
     Each statement is given the values it names as @name, and only those: BigQuery refuses a parameter a statement
-    doesn't read. A statement whose leading comments say `-- when: <condition>` runs only where the condition holds;
-    in a deployed procedure, the condition becomes an IF (procedures.py). With `until`, the stage stops after the
+    doesn't read. A statement whose leading comments say `-- when: <condition>` runs only where the condition holds,
+    and one with `-- while: <condition>` runs again for as long as it holds; in a deployed procedure, the condition
+    becomes an IF or a WHILE (procedures.py). With `until`, the stage stops after the
     statement that makes that table, whether or not it ran. On a DuckDB build, each of the stage's SPENT tables is
     dropped after the statement that names it last.
     """
@@ -231,19 +232,26 @@ def stage(engine: Engine, name: str, until: str | None = None, **values: Any) ->
 
 
 def run_statement(engine: Engine, sql: str, values: Values, file: str) -> None:
-    """Run one statement of `file` with the values it names, unless its `-- when:` condition is false (stage)."""
+    """Run one statement of `file` with the values it names, unless its `-- when:` condition is false (stage). A
+    statement with a `-- while:` condition runs again for as long as the condition holds."""
     condition = method.when(sql)
     asked = set(method.PARAMETER.findall(condition or ""))
     parameters = set(method.PARAMETER.findall(method.NOT_CODE.sub("", sql)))
     if missing := (parameters | asked) - set(values):
         raise ValueError(f"{file} names @{', @'.join(sorted(missing))}, which no value gives")
-    if condition and not engine.value(f"SELECT {condition}", {k: values[k] for k in asked}):
+
+    def holds() -> bool:
+        return not condition or bool(engine.value(f"SELECT {condition}", {k: values[k] for k in asked}))
+
+    if not holds():
         return
     label = f"{file}: {method.table_made(sql) or '(no table)'}"
     if ON_STATEMENT:
         ON_STATEMENT(label)
     started = time.perf_counter()
     engine.run(sql, {k: values[k] for k in parameters})
+    while method.repeats(sql) and holds():
+        engine.run(sql, {k: values[k] for k in parameters})
     seconds = time.perf_counter() - started
     TIMES[label] = TIMES.get(label, 0.0) + seconds
     if ON_STATEMENT:

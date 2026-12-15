@@ -2,7 +2,7 @@
 
     BigQuery   runs it as written, in a session of the job's own. A run's tables are in its dataset, and so are the
                functions it calls by name (cl_*_cut, er_hash, first_item, row_hash, nfkc, and the Python UDFs
-               fit_model, plan_keys and entities_of), which the deploy makes there (procedures.py).
+               fit_model and plan_keys), which the deploy makes there (procedures.py).
     DuckDB     translates it first (sqlglot, BigQuery → DuckDB), refusing a form whose translation changes what it
                gives (AVOID, avoided()). It calls twins of the same functions: for cl_*_cut, DuckDB's own where both
                strings are one byte a character (native), else rapidfuzz; Arrow's utf8_normalize for nfkc; macros for
@@ -38,7 +38,7 @@ from rapidfuzz import process
 from rapidfuzz.distance import DamerauLevenshtein, Hamming, JaroWinkler, Levenshtein
 from sqlglot import exp
 
-from nayose import entities_of, fit_model, method, plan_keys
+from nayose import fit_model, method, plan_keys
 from nayose.method import Values
 
 Files = Sequence[str | Path]  # Parquet files: paths on DuckDB, gs:// addresses on BigQuery
@@ -312,7 +312,6 @@ class DuckDB:
         self.con.create_function(
             "fit_model", fit_model.fit, ["VARCHAR", "VARCHAR", "VARCHAR"], "VARCHAR", null_handling=SPECIAL
         )
-        self.con.create_function("entities_of", entities_of.of, ["VARCHAR"], "VARCHAR")
         self.con.create_function("plan_keys", plan_keys.plan, ["VARCHAR"], "VARCHAR")
 
     def run(self, sql: str, values: Values | None = None) -> None:
@@ -391,7 +390,7 @@ class DuckDB:
 
 MADE = [  # the functions the deploy makes: procedures.functions()'s, then sql/'s CREATE TEMP FUNCTIONs
     *(f"cl_{n}_cut" for n in FUNCTIONS),
-    *("er_hash", "first_item", "row_hash", "nfkc", "fit_model", "plan_keys", "entities_of"),
+    *("er_hash", "first_item", "row_hash", "nfkc", "fit_model", "plan_keys"),
     *(
         function["name"]
         for path in method.SQL.glob("*.sql")

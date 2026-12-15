@@ -14,7 +14,6 @@ limit (--memory-limit) DuckDB spills to disk.
 """
 
 import argparse
-import json
 import math
 import shlex
 import shutil
@@ -29,7 +28,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's packages
 
 import nayose
-from nayose import entities_of, method
+from nayose import method
 from nayose.engines import DuckDB
 from scripts.generate import Spec, generate, load_reference, load_spec, split_by_entity
 
@@ -62,11 +61,22 @@ def accepted(engine: DuckDB) -> tuple[pd.Series, pd.Series, pd.DataFrame]:
 
 
 def closure(edges: pd.DataFrame, ids: pd.Series) -> pd.Series:
-    """Return each record of `ids` with its entity, the pairs `edges` (id_l, id_r) taken, by transitive closure
-    (entities_of.py)."""
-    pairs = [dict(l=left, r=right) for left, right in edges[["id_l", "id_r"]].itertuples(index=False)]
-    joined = {x["id"]: x["entity"] for x in json.loads(entities_of.of(json.dumps({"pairs": pairs})))}
-    return pd.Series([joined.get(x, x) for x in ids], index=ids.to_numpy())
+    """Return each record of `ids` with its entity, the pairs `edges` (id_l, id_r) taken, by transitive closure.
+
+    An entity is named by its smallest ID, as decide.sql names it.
+    """
+    parent: dict[str, str] = {}  # union-find: each ID's parent; a root is its entity's smallest ID
+
+    def root(x: str) -> str:
+        while parent.setdefault(x, x) != x:
+            parent[x] = parent[parent[x]]  # path halving: the next walk is shorter
+            x = parent[x]
+        return x
+
+    for left, right in edges[["id_l", "id_r"]].itertuples(index=False):
+        a, b = root(left), root(right)
+        parent[max(a, b)] = min(a, b)  # of two roots, the smaller stays one
+    return pd.Series([root(x) if x in parent else x for x in ids], index=ids.to_numpy())
 
 
 THRESHOLDS = (0, 2, 4, 6, 8, 10, 12)  # points: match runs from keep_from up
