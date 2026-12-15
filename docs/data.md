@@ -131,7 +131,7 @@ is one. A row without a decision is skipped. The file is refused for:
 - rows given, but none decided;
 - a decision other than `match` or `no_match`;
 - a pair decided both ways;
-- an ID that names no record of the run (a spreadsheet may have read `0000000151` as `151`).
+- an ID that names no record of the run, for example `151` for `0000000151`.
 
 The table `decisions` keeps each decision that changed its pair's standing, the latest flagged (`latest`), with its
 `round`: one call of the decide job. It outlives a build. A decision on a record the run no longer holds joins nothing.
