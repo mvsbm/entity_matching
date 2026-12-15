@@ -72,6 +72,14 @@ def test_levenshtein_is_bigquery_s_own() -> None:
     assert "LANGUAGE js" not in levenshtein
 
 
+def test_damerau_levenshtein_calls_its_javascript_only_from_a_threshold_of_2() -> None:
+    """Below 2, which the birth date and the customer ID ask, ONE_EDIT answers in SQL."""
+    (cut,) = [sql for sql in functions("p.run") if ".cl_damerau_levenshtein_cut(" in sql]
+
+    assert "LANGUAGE js" not in cut
+    assert "WHEN threshold >= 2 THEN `p.run`.cl_damerau_levenshtein_js(a, b, threshold)" in cut
+
+
 def test_every_function_the_sql_makes_is_deployed(sql_functions: dict[str, str]) -> None:
     """A lookup calls them from Python, and would otherwise call one that isn't there."""
     made = {

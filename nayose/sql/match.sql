@@ -25,7 +25,8 @@
 -- reading (three edits or more) or in their birth date (two edits or more). A difference counts only if both sides
 -- are filled. household is a label only, and it changes no score.
 -- Each test has its own CASE branch, as functions.sql's gamma_birth does, so the edit distance (JavaScript on
--- BigQuery) is computed only where the shared fields, the equalities and may_be_one_edit leave the answer open.
+-- BigQuery from a threshold of 2) is computed only where the shared fields, the equalities and may_be_one_edit leave
+-- the answer open.
 -- two_edits_apart is TRUE if a and b are both filled and two edits apart or more.
 CREATE OR REPLACE TEMP FUNCTION two_edits_apart(a STRING, b STRING) AS (
   CASE WHEN a IS NULL OR b IS NULL OR a = b THEN FALSE

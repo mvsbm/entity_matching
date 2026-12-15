@@ -81,7 +81,7 @@ return a === null || b === null ? null : jaro_winkler(a, b);""";
 
 CREATE OR REPLACE FUNCTION `aig-sonpo-data-x.cif_dm_masked_data`.cl_levenshtein_cut(a STRING, b STRING, threshold FLOAT64) AS (CAST(LEAST(EDIT_DISTANCE(a, b), FLOOR(threshold) + 1) AS FLOAT64));
 
-CREATE OR REPLACE FUNCTION `aig-sonpo-data-x.cif_dm_masked_data`.cl_damerau_levenshtein_cut(a STRING, b STRING, threshold FLOAT64) RETURNS FLOAT64 LANGUAGE js AS r"""// The character-level comparison functions as DuckDB's twins score them (engines.py: rapidfuzz 3), for
+CREATE OR REPLACE FUNCTION `aig-sonpo-data-x.cif_dm_masked_data`.cl_damerau_levenshtein_js(a STRING, b STRING, threshold FLOAT64) RETURNS FLOAT64 LANGUAGE js AS r"""// The character-level comparison functions as DuckDB's twins score them (engines.py: rapidfuzz 3), for
 // BigQuery's JavaScript UDFs: each takes two strings (code points, not UTF-16 units). Jaro and Jaro–Winkler are float32s,
 // as rapidfuzz's cpdist returns them, the rest as it does: so the last bit of the double, which rapidfuzz's builds round
 // differently (arm64 fuses Jaro–Winkler's boost into one multiply-add), never reaches a comparison.
@@ -146,6 +146,15 @@ function hamming(a, b) {  // rapidfuzz pads the shorter at its end: each missing
 }
 
 return a === null || b === null ? null : damerau_levenshtein(a, b);""";
+
+CREATE OR REPLACE FUNCTION `aig-sonpo-data-x.cif_dm_masked_data`.cl_damerau_levenshtein_cut(a STRING, b STRING, threshold FLOAT64) AS (CAST(CASE WHEN a IS NULL OR b IS NULL THEN NULL
+  WHEN threshold >= 2 THEN `aig-sonpo-data-x.cif_dm_masked_data`.cl_damerau_levenshtein_js(a, b, threshold)
+  ELSE CASE WHEN a = b THEN 0
+    WHEN EXISTS (SELECT 1 FROM UNNEST(GENERATE_ARRAY(1, GREATEST(LENGTH(a), LENGTH(b)))) AS i
+                 WHERE CONCAT(LEFT(a, i - 1), SUBSTR(a, i + 1)) IN (b, CONCAT(LEFT(b, i - 1), SUBSTR(b, i + 1)))
+                    OR CONCAT(LEFT(b, i - 1), SUBSTR(b, i + 1)) = a
+                    OR CONCAT(LEFT(a, i - 1), SUBSTR(a, i + 1, 1), SUBSTR(a, i, 1), SUBSTR(a, i + 2)) = b) THEN 1
+    ELSE 2 END END AS FLOAT64));
 
 CREATE OR REPLACE FUNCTION `aig-sonpo-data-x.cif_dm_masked_data`.cl_hamming_cut(a STRING, b STRING, threshold FLOAT64) RETURNS FLOAT64 LANGUAGE js AS r"""// The character-level comparison functions as DuckDB's twins score them (engines.py: rapidfuzz 3), for
 // BigQuery's JavaScript UDFs: each takes two strings (code points, not UTF-16 units). Jaro and Jaro–Winkler are float32s,
@@ -895,10 +904,11 @@ def plan(given: str) -> str:
 --    and takes both records whole, as rows (x and y). Each returns a gamma, the level the pair lands in. The level is
 --    -1 if either side is missing. The other levels count down from the highest to 0, the else level.
 --    The cl_*_cut functions compare by character (engines.py). In BigQuery they run as JavaScript, or as BigQuery's
---    own EDIT_DISTANCE for Levenshtein. In DuckDB they run as DuckDB's own functions if both strings take one byte a
---    character, and as rapidfuzz otherwise. A similarity passes at its threshold or above, and a distance passes at
---    its threshold or below. A score that passes its threshold is exact. If the score fails, another failing score
---    may come back, so that the function can stop early.
+--    own EDIT_DISTANCE for Levenshtein. Damerau–Levenshtein with a threshold below 2, which the birth date and the
+--    customer ID ask, runs as SQL (procedures.py's ONE_EDIT). In DuckDB they run as DuckDB's own functions if both
+--    strings take one byte a character, and as rapidfuzz otherwise. A similarity passes at its threshold or above,
+--    and a distance passes at its threshold or below. A score that passes its threshold is exact. If the score fails,
+--    another failing score may come back, so that the function can stop early.
 --    An edit distance is never less than the difference of the two lengths. So the functions test the lengths first,
 --    and skip the call if it can't pass. The levels come out the same. A fuzzy level costs O(L²) a pair, for strings
 --    of L characters.
@@ -1305,7 +1315,8 @@ CREATE OR REPLACE FUNCTION `aig-sonpo-data-x.cif_dm_masked_data`.probability_of(
 -- reading (three edits or more) or in their birth date (two edits or more). A difference counts only if both sides
 -- are filled. household is a label only, and it changes no score.
 -- Each test has its own CASE branch, as functions.sql's gamma_birth does, so the edit distance (JavaScript on
--- BigQuery) is computed only where the shared fields, the equalities and may_be_one_edit leave the answer open.
+-- BigQuery from a threshold of 2) is computed only where the shared fields, the equalities and may_be_one_edit leave
+-- the answer open.
 -- two_edits_apart is TRUE if a and b are both filled and two edits apart or more.
 CREATE OR REPLACE FUNCTION `aig-sonpo-data-x.cif_dm_masked_data`.two_edits_apart(a STRING, b STRING) AS (
   CASE WHEN a IS NULL OR b IS NULL OR a = b THEN FALSE
@@ -1376,7 +1387,7 @@ DROP TABLE IF EXISTS `aig-sonpo-data-x.cif_dm_masked_data`.cands;
 DROP TABLE IF EXISTS `aig-sonpo-data-x.cif_dm_masked_data`.scored;
 DROP TABLE IF EXISTS `aig-sonpo-data-x.cif_dm_masked_data`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM 'b8db9463ea4b98b5fb696d54dbb6208a11a7e64914e89d5feca85de5a1f5afde', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '5396c98ab3da7903061603cd3061e6b71783c8fa44cca5421576745e80c0139a', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 -- This file maps the input's columns to the fields that records.sql reads. It reads two inputs, each column a file
 -- lacks read as missing:
@@ -2933,14 +2944,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `aig-sonpo-data-x.cif_dm_masked_data`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `aig-sonpo-data-x.cif_dm_masked_data`.method AS SELECT 'b8db9463ea4b98b5fb696d54dbb6208a11a7e64914e89d5feca85de5a1f5afde' AS fingerprint;
+CREATE OR REPLACE TABLE `aig-sonpo-data-x.cif_dm_masked_data`.method AS SELECT '5396c98ab3da7903061603cd3061e6b71783c8fa44cca5421576745e80c0139a' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `aig-sonpo-data-x.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM 'b8db9463ea4b98b5fb696d54dbb6208a11a7e64914e89d5feca85de5a1f5afde', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '5396c98ab3da7903061603cd3061e6b71783c8fa44cca5421576745e80c0139a', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -3049,7 +3060,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `aig-sonpo-data-x.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM 'b8db9463ea4b98b5fb696d54dbb6208a11a7e64914e89d5feca85de5a1f5afde', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '5396c98ab3da7903061603cd3061e6b71783c8fa44cca5421576745e80c0139a', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

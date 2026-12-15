@@ -34,6 +34,18 @@ from nayose import method
 from nayose.engines import BUILT_IN, COMPARISONS_JS, FUNCTIONS, bigquery_literal, bigquery_type, qualified
 from nayose.method import TEMP_FUNCTION, WRITE, Values
 
+# Damerau–Levenshtein within one edit, in SQL, as gamma_birth, gamma_cif and two_edits_apart ask it: no JavaScript call.
+# A string one edit from another is the other with one character changed, dropped or added, or with two neighbours
+# swapped. Each i tries those at the i-th character. Past one edit the distance given is 2, which fails a threshold
+# of 1.
+ONE_EDIT = """CASE WHEN a = b THEN 0
+    WHEN EXISTS (SELECT 1 FROM UNNEST(GENERATE_ARRAY(1, GREATEST(LENGTH(a), LENGTH(b)))) AS i
+                 WHERE CONCAT(LEFT(a, i - 1), SUBSTR(a, i + 1)) IN (b, CONCAT(LEFT(b, i - 1), SUBSTR(b, i + 1)))
+                    OR CONCAT(LEFT(b, i - 1), SUBSTR(b, i + 1)) = a
+                    OR CONCAT(LEFT(a, i - 1), SUBSTR(a, i + 1, 1), SUBSTR(a, i, 1), SUBSTR(a, i + 2)) = b) THEN 1
+    ELSE 2 END"""
+JAVASCRIPT_FROM = 2  # the threshold from which Damerau–Levenshtein calls its JavaScript: below it, ONE_EDIT answers
+
 
 def stubs(dataset: str) -> list[str]:
     """Return a procedure for each job that only refuses (UNFINISHED). A deploy makes them first and the jobs'
@@ -50,8 +62,10 @@ def functions(dataset: str) -> list[str]:
     """Return the statements that make the method's non-SQL functions in `dataset` (project.dataset), run once a deploy.
 
     They are: each comparison of FUNCTIONS, as cl_<name>_cut, over BigQuery's own function (BUILT_IN) or in JavaScript
-    (its whole score, the threshold unread); the portable hash er_hash; first_item and row_hash, for the mapping; nfkc;
-    and the Python UDFs, EM's fit_model and score's plan_keys, each the whole source of the module of its name.
+    (its whole score, the threshold unread). Damerau–Levenshtein is SQL below a threshold of 2 (ONE_EDIT), and from 2
+    it calls the JavaScript, made as cl_damerau_levenshtein_js. Then come the portable hash er_hash; first_item and
+    row_hash, for the mapping; nfkc; and the Python UDFs, EM's fit_model and score's plan_keys, each the whole source
+    of the module of its name.
     """
     library = COMPARISONS_JS.read_text(encoding="utf-8")
     out = []
@@ -61,7 +75,16 @@ def functions(dataset: str) -> list[str]:
             out.append(f"{made} AS (CAST(LEAST({BUILT_IN[name]}(a, b), FLOOR(threshold) + 1) AS FLOAT64))")
             continue
         body = f"{library}\nreturn a === null || b === null ? null : {name}(a, b);"
-        out.append(f'{made} RETURNS FLOAT64 LANGUAGE js AS r"""{body}"""')
+        script = f'RETURNS FLOAT64 LANGUAGE js AS r"""{body}"""'
+        if name != "damerau_levenshtein":
+            out.append(f"{made} {script}")
+            continue
+        out.append(f"{made.replace('_cut(', '_js(')} {script}")
+        out.append(
+            f"{made} AS (CAST(CASE WHEN a IS NULL OR b IS NULL THEN NULL\n"
+            f"  WHEN threshold >= {JAVASCRIPT_FROM} THEN `{dataset}`.cl_{name}_js(a, b, threshold)\n"
+            f"  ELSE {ONE_EDIT} END AS FLOAT64))"
+        )
     out.append(
         f"CREATE OR REPLACE FUNCTION `{dataset}`.er_hash(x ANY TYPE) AS "
         "(CAST(CONCAT('0x', SUBSTR(TO_HEX(MD5(COALESCE(CAST(x AS STRING), ''))), 1, 15)) AS INT64))"
