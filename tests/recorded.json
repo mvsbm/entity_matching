@@ -434,22 +434,22 @@
   "build.records": "632:125a2e6a848e7685",
   "build.model": "24:40c639667c476225",
   "build.fit": "1:861cfe1c5ab3ba82",
-  "build.scored": "1493:34431c593ed127d9",
-  "build.gated": "13:9f562d9506f21390",
+  "build.scored": "1414:41a5152dd60394ff",
+  "build.gated": "13:e33626109aaf73d0",
   "build.placeholders": "0:5a840908a33383ca",
   "build.gold": "632:42179a1ded12f4ae",
   "match": "174:810ca97ce593f215",
   "decide0.gold": "632:bd5760042a286f4b",
   "decide1.gold": "632:d4c1725972754723",
-  "match_again": "26:66a30da707c5c1fd",
-  "lookup.listed_crowd": "3a406748e432f0b0",
+  "match_again": "26:f0ee9c77ad32877d",
+  "lookup.listed_crowd": "f7b46a283b10e9a2",
   "lookup.one_of_the_crowd": "52d21c2044b056f0"
  },
  "update_lookup": {
   "update.records": "562:f4e1878243c9c8c5",
   "update.model": "24:9d1f778516872100",
   "update.fit": "1:17c1015715cc69cb",
-  "update.scored": "176:ca5bccfdc4f025bd",
+  "update.scored": "140:37b7543aeac13a7b",
   "update.gated": "0:0406f0ecef8af473",
   "update.placeholders": "1:e02f54d075cdc5d3",
   "update.gold": "562:96bc4c68a7fd3d3d",
@@ -463,7 +463,7 @@
   "small_updates.records": "566:d9088dc507e53a16",
   "small_updates.model": "24:9d1f778516872100",
   "small_updates.fit": "1:17c1015715cc69cb",
-  "small_updates.scored": "184:b0c5c5fd8e4056e7",
+  "small_updates.scored": "147:4782400a4ef399a3",
   "small_updates.gated": "0:0406f0ecef8af473",
   "small_updates.placeholders": "1:e02f54d075cdc5d3",
   "small_updates.gold": "566:6d00fb59a2d748c8"
@@ -472,18 +472,18 @@
   "build.records": "316:b2db96829df73a43",
   "build.model": "24:db789077238c573e",
   "build.fit": "1:868cc4ba13f11aae",
-  "build.scored": "28:2a4e4f986a8ea9e0",
+  "build.scored": "27:879fb7949578c05d",
   "build.gated": "0:0406f0ecef8af473",
   "build.placeholders": "1:99022c2c312aaf36",
   "build.gold": "316:7204be6bdaf4833d"
  },
  "costs": {
   "build": {
-   "bytes": 2039175,
+   "bytes": 2038127,
    "comparisons": 13996
   },
   "update": {
-   "bytes": 2027137,
+   "bytes": 2025783,
    "comparisons": 1072
   }
  }

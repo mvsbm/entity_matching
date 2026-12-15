@@ -92,8 +92,8 @@ powershell -ExecutionPolicy Bypass -File setup_venv.ps1
 # 2. Put the Parquet files in records\. Then build the run in the folder runs\prod.
 .venv\Scripts\python -m nayose build records\ --out runs\prod --compute temp_directory=runs\spill
 
-# 3. List the open pairs from -7 points up, the highest first, in runs\prod\matched\points--7.parquet.
-.venv\Scripts\python -m nayose match --out runs\prod --threshold -7
+# 3. List the open pairs from -3 points up, the highest first, in runs\prod\matched\points--3.parquet.
+.venv\Scripts\python -m nayose match --out runs\prod --threshold -3
 
 # 4. Fill in the column decision with match or no_match, and save the file. The decide job reads it.
 .venv\Scripts\python -m nayose decide decided.parquet --out runs\prod
@@ -106,7 +106,7 @@ powershell -ExecutionPolicy Bypass -File setup_venv.ps1
 - **Memory:** nayose uses a quarter of the machine's memory by default, and then it uses the disk. `--compute
   memory_limit=8GB temp_directory=runs\spill` gives it more memory
   ([performance](docs/performance.md#memory-and-disk-on-a-pc)).
-- **The threshold** is the user's choice, and a higher threshold lists fewer pairs. A run keeps no pair below −7 points
+- **The threshold** is the user's choice, and a higher threshold lists fewer pairs. A run keeps no pair below −3 points
   (`keep_from` in `nayose/config.toml`). `--sample N` lists N pairs of every band of points. Once people decide them,
   report.txt shows how many pairs of each band are matches.
 

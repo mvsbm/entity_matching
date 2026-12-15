@@ -102,7 +102,7 @@ Start the Jenkins job on main with `JOB` and `ARGS` (space-separated). Only the 
 | `build` | `gs://PROJECT-nayose-runs/in/…parquet` …, or none | makes the run again from these records (with none, from the table the mapping's `FROM` names); people's decisions stay |
 | `update` | the batch's `gs://` files, or none | adds a batch to the run (with none, the table the mapping's `FROM` names) |
 | `decide` | a filled-in match table's `gs://` files | stores people's decisions and makes the entities again |
-| `match` | a threshold in points, −7 or more | writes the table `nayose.matched`: the pairs at that threshold or more |
+| `match` | a threshold in points, −3 or more | writes the table `nayose.matched`: the pairs at that threshold or more |
 | `undo` | none | undoes a job whose process died: every table as that job found it |
 | `lookup` | `--record ID`, or `COLUMN=VALUE` words (no spaces: Jenkins splits `ARGS` on them) | looks a record up. The answer holds records' values, so it goes to the table `nayose.looked_up` (`asked`, `asked_at`, `answer` as JSON), and the job prints only that it did. It refuses while a job runs (exit 75). Look up by `--record ID`: Jenkins keeps a build's `ARGS`, so typed values would stay with it |
 
