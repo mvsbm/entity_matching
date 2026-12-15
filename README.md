@@ -74,8 +74,9 @@ belongs to. The other jobs are as above.
 
 ## On BigQuery
 
-The same SQL, and the model is learned there too: no PC takes part. [Run it by hand in the console](docs/console.md),
-[as a Dataform workflow](docs/dataform.md), or [by Jenkins](docs/operations.md).
+On BigQuery, nayose executes the same SQL, and BigQuery also learns the model, so no PC takes part. Today, people
+run nayose [by hand in the BigQuery console](docs/console.md). Running it [by Jenkins](docs/operations.md) or
+[as a Dataform workflow](docs/dataform.md) is planned but not set up yet, although the code for both is already here.
 
 ## The repository
 
@@ -91,11 +92,11 @@ The same SQL, and the model is learned there too: no PC takes part. [Run it by h
 | `nayose/procedures.py` | the deploy's statements: the functions, and one procedure a job |
 | `nayose/fit_model.py`, `plan_keys.py`, `entities_of.py`, `comparisons.js` | EM, the key plan and connected components (Python UDFs); the comparisons in JavaScript |
 | `config/` | `generator.toml` (the synthetic data) |
-| `deploy/` | the deploy to BigQuery, the Jenkinsfile, the Terraform |
-| `scripts/` | design time: generate (synthetic records), benchmark, estimate_cost |
+| `deploy/` | The deploy to BigQuery. It also holds the Jenkinsfile, the job runner and the Terraform for the planned Jenkins setup. |
+| `scripts/` | The tools for design time: generate (synthetic records), benchmark, estimate_cost and design (the design document of each setup). |
 | `data/reference/` | public names, companies and addresses the generator reads |
 | `data/console/` | the SQL run on BigQuery by hand or by Dataform: the deploy (written by `deploy/deploy.py --sql`), the run, its checks |
-| `definitions/`, `workflow_settings.yaml` | the repository as a BigQuery Dataform project |
+| `definitions/`, `workflow_settings.yaml` | The files that make the repository a BigQuery Dataform project. This setup is planned. |
 | `reports/` | what the benchmark measured on synthetic data |
 | `tests/` | the tests, by kind: standards, unit, functional and performance ([CONTRIBUTING.md](CONTRIBUTING.md)) |
 
@@ -294,10 +295,11 @@ flowchart LR
 | To | Read |
 |---|---|
 | understand how it matches, and why so | [guide](docs/guide.md) |
-| see how it is built (arc42 and C4): context, containers, runtime, deployment, tables, decisions | [architecture](docs/architecture.md) |
-| deploy and run it on BigQuery | [operations](docs/operations.md) |
+| see how nayose is built in the setup in use today, where people run it by hand on BigQuery (arc42 and C4) | [architecture](docs/architecture.md) |
+| see how another setup would be built, on a PC alone or with Jenkins or with Jenkins and Dataform | `python scripts/design.py SETUP` |
 | run it by hand in the BigQuery console, no Python | [console](docs/console.md) |
-| run it from BigQuery Dataform | [dataform](docs/dataform.md) |
+| run it on a PC, or deploy and run it by Jenkins, which is planned | [operations](docs/operations.md) |
+| run it from BigQuery Dataform, which is planned | [dataform](docs/dataform.md) |
 | know what each stage costs | [performance](docs/performance.md) |
 | check the numbers (synthetic data only) | [benchmark](reports/benchmark.md) |
 | know where the data comes from | [data](docs/data.md) |

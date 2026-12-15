@@ -1,5 +1,8 @@
 # Operations: nayose on Google Cloud
 
+Jenkins, its Terraform and the Google Cloud resources below are planned but not set up yet. Today, people run nayose by
+hand in the BigQuery console ([console](console.md)) or [on a PC](#running-on-a-pc).
+
 For the DevOps team and the people who run the jobs. The code is in `deploy/`. This page covers what people do: once per
 environment, on every release, for each job, and when something goes wrong.
 

@@ -86,12 +86,44 @@ The tests that compile the repository with Dataform are skipped on a machine wit
 
 ## Docs
 
-Docs describe the code as it is, in the present tense. Its history is in git. The diagrams are Mermaid, written in the
-Markdown itself: GitHub draws them, so there is no file to render. The design follows arc42's chapters and C4's views
-([architecture](docs/architecture.md)), and a decision that shapes it gets a row in its chapter 9.
+Docs describe the code as it is now, in the present tense, and git keeps the history. The diagrams are Mermaid diagrams
+inside the Markdown. GitHub draws them, so no image file needs to be rendered or kept.
 
-Tests hold three parts of the docs to the code. A change to what a stage file writes or reads fails
-`test_the_architecture_s_lineage_is_the_code_s`, which prints the lineage to paste into architecture.md. A change to a
-run table's columns, types or key fails `test_the_docs_give_each_table_of_a_run_its_columns`, and one to its clustering
-`test_the_data_docs_cluster_each_table_as_the_sql_does`, until data.md's [tables](docs/data.md#the-runs-tables) say the
-same.
+The design document follows the chapters of arc42 and the views of the C4 model. When a decision shapes the design, it
+gets a row in chapter 9. nayose can be operated in four setups (`local`, `bigquery`, `local-bigquery-jenkins` and
+`local-bigquery-dataform-jenkins`), and each setup has its own design document. All four come from one template,
+`docs/architecture.template.md`. In the template, text that only some setups have stands between `<!-- only: TAGS -->`
+and `<!-- /only -->`. To change a design document, edit the template and then execute `python scripts/design.py
+bigquery`. Only the document of the setup in use, [architecture.md](docs/architecture.md), is tracked, and the test
+`test_the_architecture_doc_is_what_the_template_writes` fails when it differs from the template.
+
+Three more tests keep the docs in line with the code. When a stage file starts to write or read another table,
+`test_the_architecture_s_lineage_is_the_code_s` fails and prints the lineage diagram to paste into the template. When
+the columns, types or key of a run table change, `test_the_docs_give_each_table_of_a_run_its_columns` fails. When its
+clustering changes, `test_the_data_docs_cluster_each_table_as_the_sql_does` fails. Both pass again once data.md's
+[tables](docs/data.md#the-runs-tables) say the same as the code.
+
+### How to write
+
+All new and changed text follows three sources: ISO 24495-1 (plain language), the writing rules of ASD-STE100
+(Simplified Technical English), and the C4 model's rules for diagrams. This applies to docs, code comments, commit
+messages and pull requests. In practice, it means the rules below.
+
+1. Each chapter or section opens with the question it answers and a short answer. Its first sentence links it to the
+   section before it.
+2. Each paragraph holds one idea. The first sentence states the idea, and the other sentences support it.
+3. Each sentence starts with what the reader already knows and ends with what is new. Words such as *because*, *so*,
+   *instead*, *then* and *finally* state how a sentence follows from the one before it.
+4. Each step of a process says which problem it solves. Usually that is the problem that the step before it leaves
+   open.
+5. Text and diagram follow the same order. When a diagram numbers its steps, the paragraphs use the same numbers.
+6. Every sentence is complete, with a subject and a verb. Do not leave out words to make a sentence shorter. For
+   example, do not write "the mapping, in prod". Write "In prod, the deploy reads the column mapping from the secret."
+7. One word has one meaning. Define each term in bold where it first appears, and never use it in another sense. In
+   the design document, for example, a **run** is a set of tables, so the document does not use "run" as a verb.
+8. Write "one row per record", not "one row a record".
+9. Use tables for facts that readers look up, such as commands, files and settings. Write explanations as paragraphs.
+10. In a diagram, each arrow points the way data or a request moves. Its label is a verb phrase whose subject is the
+    element at the tail of the arrow, followed by the technology in brackets: "Sends the match table
+    [spreadsheet]". People and systems that start work stand on the left, nayose stands in the middle, and what nayose
+    keeps and gives out stands on the right.

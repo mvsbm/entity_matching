@@ -2,6 +2,9 @@
 
 # Running nayose from BigQuery Dataform
 
+Running nayose from Dataform is planned but not set up yet. Today, people run nayose by hand in the BigQuery console
+([console](console.md)). This page explains how Dataform would run it.
+
 This repository is a Dataform project as it is: `workflow_settings.yaml` names the dataset, and `definitions/nayose.js`
 lists the steps. Nothing is converted. Each step sends the same SQL of [data/console](../data/console) that
 [the console run](console.md) pastes by hand, with your project and dataset in place of `YOUR_PROJECT.cif_dm_masked_data`,
