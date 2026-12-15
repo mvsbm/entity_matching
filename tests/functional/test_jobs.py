@@ -557,8 +557,8 @@ def keys() -> dict[str, list[str]]:
 
 
 def drawn() -> dict[str, dict[str, str]]:
-    """Return the columns docs/architecture.md's entity–relationship diagram gives each table, with their types."""
-    text = (DOCS / "architecture.md").read_text(encoding="utf-8")
+    """Return the columns the design template's entity–relationship diagram gives each table, with their types."""
+    text = (DOCS / "architecture.template.md").read_text(encoding="utf-8")
     diagram = text.split("\nerDiagram\n", 1)[1].split("```", 1)[0]
     return {
         table: {column: kind for kind, column in re.findall(r"^\s+(\w+) (\w+)", body, re.M)}

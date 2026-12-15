@@ -18,10 +18,11 @@ from sqlglot.optimizer.scope import Scope, build_scope, traverse_scope
 from nayose import method
 from nayose.engines import duckdb_sql
 from nayose.procedures import TEMP_TABLE
+from scripts import design
 from tests.helpers import reserved_names
 
 ROOT = Path(__file__).resolve().parents[2]
-FILE_BUDGET = 87  # the most tracked files the repository holds
+FILE_BUDGET = 90  # the most tracked files the repository holds
 DEEPEST = 10  # the most functions one inside another, from a command to the last one it reaches
 
 # ---------- the files ----------
@@ -376,12 +377,39 @@ def lineage() -> str:
 
 
 def test_the_architecture_s_lineage_is_the_code_s() -> None:
-    """docs/architecture.md draws which stage file writes and reads which of the run's tables, as lineage() finds it."""
-    drawn = LINEAGE.search((ROOT / "docs" / "architecture.md").read_text(encoding="utf-8"))
+    """The design template draws which stage file writes and reads which of the run's tables, as lineage() finds it."""
+    drawn = LINEAGE.search(design.TEMPLATE.read_text(encoding="utf-8"))
     found = f"```mermaid\n{lineage()}\n```\n"
 
-    assert drawn, "docs/architecture.md has no lineage marks"
-    assert drawn[1] == found, f"paste this between docs/architecture.md's lineage marks:\n{found}"
+    assert drawn, "docs/architecture.template.md has no lineage marks"
+    assert drawn[1] == found, (
+        f"paste this between docs/architecture.template.md's lineage marks, then run"
+        f" python scripts/design.py {design.TODAY}:\n{found}"
+    )
+
+
+def test_the_architecture_doc_is_what_the_template_writes() -> None:
+    """docs/architecture.md is the design document scripts/design.py writes for the setup in use."""
+    assert (ROOT / "docs" / "architecture.md").read_text(encoding="utf-8") == design.page(design.TODAY), (
+        f"docs/architecture.md is stale: python scripts/design.py {design.TODAY}"
+    )
+
+
+def test_each_setup_s_design_names_only_what_the_setup_has() -> None:
+    """Each setup's design document names Jenkins, Dataform and the BigQuery console only where the setup has them,
+    and keeps no mark of the template's."""
+    for setup, (tags, *_) in design.SETUPS.items():
+        text = design.page(setup)
+        named = {
+            tag
+            for word, tag in [("Jenkins", "jenkins"), ("Dataform", "dataform"), ("BigQuery console", "console")]
+            if word in text
+        }
+
+        assert not re.search(r"<!-- /?only|%% /?only", text), f"{setup}: a mark of the template is left"
+        assert named == tags & {"jenkins", "dataform", "console"}, (
+            f"{setup} names {sorted(named)}: move the text into a block"
+        )
 
 
 def test_the_data_docs_cluster_each_table_as_the_sql_does() -> None:

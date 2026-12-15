@@ -21,3 +21,4 @@ workspaces/
 # Terraform: the providers it downloads, and the variables people fill in (deploy/terraform/*.tfvars.example are the forms)
 deploy/terraform/.terraform/
 deploy/terraform/*.tfvars
+/docs/architecture-*.md

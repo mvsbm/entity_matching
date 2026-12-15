@@ -4,7 +4,7 @@
 
 What a run reads, what it makes of it, and what people give back. Every table a run holds is defined column by column
 in [the run's tables](#the-runs-tables); which stage writes and reads each is in
-[architecture](architecture.md#81-data-model-and-lineage).
+[architecture](architecture.md#data-model-and-lineage).
 
 ## The input
 
