@@ -1,7 +1,7 @@
 """Benchmark the method (its SQL and config.toml) as it runs on a file: a build, without labels, on DuckDB. Writes
 reports/benchmark.md. Nothing is re-tuned.
 
-    .venv/bin/python scripts/benchmark.py                 # scenarios and the cost curve up to 60,000 entities
+    .venv/bin/python scripts/benchmark.py                 # scenarios and files of growing size up to 60,000 entities
     .venv/bin/python scripts/benchmark.py --entities 10000 800000 --memory-limit 8GB     # up to a million records
 
 The report starts with the command that wrote it.
@@ -9,14 +9,13 @@ The report starts with the command that wrote it.
 Quality: each scenario generates a population with scripts/generate.py (config/generator.toml, varied), fits λ and m on
 its train split without labels, resolves its test split with u measured on it, and compares the entities at the
 method's design threshold (accepted) with the truth.
-Cost: populations of growing size, each resolved by the command line's build in a process of its own, so the peak memory
-is that run's alone. Past the memory limit (--memory-limit) DuckDB spills to disk.
+Size: populations of growing size, each resolved by the command line's build in a process of its own. Past the memory
+limit (--memory-limit) DuckDB spills to disk.
 """
 
 import argparse
 import json
 import math
-import resource
 import shlex
 import shutil
 import subprocess
@@ -25,7 +24,6 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's packages
@@ -219,12 +217,12 @@ def scenarios() -> tuple[pd.DataFrame, pd.DataFrame]:
     return pd.DataFrame(rows), thresholds
 
 
-def cost(entities: list[int], memory_limit: str) -> pd.DataFrame:
-    """Return what a build of each population costs, its model fitted on the file itself, as any run's is."""
+def by_size(entities: list[int], memory_limit: str) -> pd.DataFrame:
+    """Return the quality of a build of each population, its model fitted on the file itself, as any run's is."""
     rows = []
     for n in entities:
         records, truth = population(replace(SPEC, entities=n))
-        folder = OUT / f"cost_{n}"
+        folder = OUT / f"size_{n}"
         folder.mkdir(parents=True, exist_ok=True)
         records.to_parquet(folder / "records.parquet", index=False)
         size = len(records)
@@ -235,8 +233,8 @@ def cost(entities: list[int], memory_limit: str) -> pd.DataFrame:
 
 
 def one_build(folder: Path, truth: pd.DataFrame | None, memory_limit: str) -> dict[str, Any]:
-    """Build the folder's records.parquet with the command line's build, in a process of its own, so that the peak
-    memory is the build's; return its seconds, that peak, and its quality where the labels are given."""
+    """Build the folder's records.parquet with the command line's build, in a process of its own, and return its quality
+    where the labels are given."""
     shutil.rmtree(folder / "run", ignore_errors=True)  # a fresh folder: the run measured whole
     command = [sys.executable, "-m", "nayose", "build", str(folder / "records.parquet"), "--out", str(folder / "run")]
     command += ["--compute", f"temp_directory={OUT / 'spill'}"]
@@ -244,28 +242,12 @@ def one_build(folder: Path, truth: pd.DataFrame | None, memory_limit: str) -> di
     done = subprocess.run(command, cwd=ROOT, capture_output=True, encoding="utf-8", errors="replace", check=False)
     if done.returncode:  # a row too: how far a size gets
         print(f"failed: {done.stderr[-2000:]}", flush=True)
-        return dict(seconds="failed: " + done.stdout.strip().splitlines()[-1][:120])
-    # the largest build's yet, as they grow: in bytes on macOS, in KB elsewhere
-    peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / (1e9 if sys.platform == "darwin" else 1e6)
-    said = json.loads(done.stdout.strip().splitlines()[-1])
+        return dict(recall="failed: " + done.stdout.strip().splitlines()[-1][:120])
     engine = DuckDB(folder / "run" / "run.duckdb")
     unknown = dict.fromkeys(("recall", "false_merges", "fp_rate_at_most", "false_links"), "—")
     found = quality(engine, truth) if truth is not None else unknown | links(accepted(engine)[2])
     engine.close()
-    return dict(
-        seconds=said["seconds"],
-        peak_memory_gb=round(peak, 2),
-        **{f"{stage} s": seconds for stage, seconds in said["steps"].items()},
-        **{k: found[k] for k in (*unknown, "model_links", "expected_false")},
-    )
-
-
-def growth(curve: pd.DataFrame) -> float | None:
-    """Return the exponent the seconds grow by with the records, N^a, or None with fewer than two builds that ended."""
-    ended = curve[pd.to_numeric(curve["seconds"], errors="coerce").notna()]
-    if len(ended) < 2:
-        return None
-    return round(float(np.polyfit(np.log(ended["records"]), np.log(ended["seconds"].astype(float)), 1)[0]), 2)
+    return {k: found[k] for k in (*unknown, "model_links", "expected_false")}
 
 
 def markdown(df: pd.DataFrame) -> str:
@@ -301,31 +283,28 @@ true pairs no key or rule finds.
 
 {thresholds}
 
-## Cost: files of growing size (time grows like N^{growth})
+## Quality: files of growing size
 
 Each file is resolved by `python -m nayose build` in a process of its own, fitted on the file itself; DuckDB memory
-limit: {limit}. Peak memory is the process's, Python included. Each stage's seconds: its own column. `fit` (on
-{fit_records:,} records) and the u sample of the file inside it ({u_max_pairs:,.0f} pairs) grow far slower than the file
-(the fit's sample is fixed; only u's exact counts read every record), so at these sizes the total grows far slower than
-N. Above {personas:,} entities personas repeat, so those rows measure cost only.
+limit: {limit}. Above {personas:,} entities personas repeat, so those rows give no recall.
 
 {curve}
 """
 
 
 def main() -> None:
-    """Measure the quality and the cost, and write reports/benchmark.md."""
+    """Measure the quality, and write reports/benchmark.md."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument(
         "--entities",
         type=int,
         nargs="+",
         default=[10_000, 20_000, 40_000, 60_000],
-        help="population sizes of the cost curve",
+        help="population sizes of the files of growing size",
     )
     parser.add_argument("--memory-limit", default="", help="DuckDB's, e.g. 8GB (default: a quarter of the memory)")
     args = parser.parse_args()
-    (robust, thresholds), curve = scenarios(), cost(args.entities, args.memory_limit)
+    (robust, thresholds), curve = scenarios(), by_size(args.entities, args.memory_limit)
     config = method.config()
     report = REPORT.format(
         command=shlex.join(["scripts/benchmark.py", *sys.argv[1:]]),
@@ -333,10 +312,7 @@ def main() -> None:
         keep_from=float(config["score"]["keep_from"]),
         robust=markdown(robust),
         thresholds=markdown(thresholds),
-        growth=growth(curve),
         limit=args.memory_limit or "nayose's default (a quarter of the machine's memory)",
-        fit_records=int(config["fit"]["fit_records"]),
-        u_max_pairs=float(config["fit"]["u_max_pairs"]),
         personas=len(PERSONS),
         curve=markdown(curve),
     )

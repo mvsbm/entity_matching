@@ -277,7 +277,7 @@ class DuckDB:
 
     name = "duckdb"
     MISSING: tuple[type[Exception], ...] = (duckdb.CatalogException,)  # what a query of a table the run lacks raises
-    MEMORY_LIMIT = "25%"  # of the machine's memory (DuckDB's own default is 80%): about 6 GB to spill none at 1.27M
+    MEMORY_LIMIT = "25%"  # of the machine's memory (DuckDB's own default is 80%)
 
     def __init__(
         self, path: Path | None = None, compute: dict[str, str] | None = None, read_only: bool = False

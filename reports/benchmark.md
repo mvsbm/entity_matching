@@ -40,17 +40,14 @@ true pairs no key or rule finds.
 | 12 points | 492 | 483 | 9 | 0 | 0.2086 |
 | every pair the keys or rules found | 709007 | 1962 | 222 | 706823 | 0.853 |
 
-## Cost: files of growing size (time grows like N^0.59)
+## Quality: files of growing size
 
 Each file is resolved by `python -m nayose build` in a process of its own, fitted on the file itself; DuckDB memory
-limit: nayose's default (a quarter of the machine's memory). Peak memory is the process's, Python included. Each stage's seconds: its own column. `fit` (on
-125,000 records) and the u sample of the file inside it (10,000,000 pairs) grow far slower than the file
-(the fit's sample is fixed; only u's exact counts read every record), so at these sizes the total grows far slower than
-N. Above 60,000 entities personas repeat, so those rows measure cost only.
+limit: nayose's default (a quarter of the machine's memory). Above 60,000 entities personas repeat, so those rows give no recall.
 
-| records | seconds | peak_memory_gb | records s | fit s | score s | decide s | recall | false_merges | fp_rate_at_most | false_links | model_links | expected_false |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 13019 | 7.3 | 2.51 | 0.99 | 4.75 | 1.55 | 0.05 | 0.4893 | 2 | 0.50% | 1 | 1425 | 1.84 |
-| 25947 | 10.6 | 2.51 | 1.27 | 4.77 | 4.52 | 0.06 | 0.4946 | 0 | 0.13% | 0 | 2799 | 3.93 |
-| 52115 | 16.0 | 2.51 | 1.87 | 5.1 | 9.01 | 0.06 | 0.4886 | 14 | 0.40% | 11 | 5746 | 9.07 |
-| 77926 | 21.1 | 3.05 | 2.45 | 5.44 | 13.13 | 0.06 | 0.4776 | 22 | 0.40% | 16 | 8223 | 11.9 |
+| records | recall | false_merges | fp_rate_at_most | false_links | model_links | expected_false |
+| --- | --- | --- | --- | --- | --- | --- |
+| 13019 | 0.4893 | 2 | 0.50% | 1 | 1425 | 1.84 |
+| 25947 | 0.4946 | 0 | 0.13% | 0 | 2799 | 3.93 |
+| 52115 | 0.4886 | 14 | 0.40% | 11 | 5746 | 9.07 |
+| 77926 | 0.4776 | 22 | 0.40% | 16 | 8223 | 11.9 |
