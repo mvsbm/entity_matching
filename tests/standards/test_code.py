@@ -362,7 +362,17 @@ def lineage() -> str:
         edges += [f"  {stage} --> t_{t}" for t in sorted(wrote)]
         stages += [f'  {stage}["{path.name}"]'] if read | wrote else []
         tables |= read | wrote
-    return "\n".join(["flowchart LR", *stages, *(f'  t_{t}[("{t}")]' for t in sorted(tables)), *edges])
+    return "\n".join(
+        [
+            "---",
+            "title: Lineage of the run's tables",
+            "---",
+            "flowchart LR",
+            *stages,
+            *(f'  t_{t}[("{t}")]' for t in sorted(tables)),
+            *edges,
+        ]
+    )
 
 
 def test_the_architecture_s_lineage_is_the_code_s() -> None:
@@ -372,3 +382,18 @@ def test_the_architecture_s_lineage_is_the_code_s() -> None:
 
     assert drawn, "docs/architecture.md has no lineage marks"
     assert drawn[1] == found, f"paste this between docs/architecture.md's lineage marks:\n{found}"
+
+
+def test_the_data_docs_cluster_each_table_as_the_sql_does() -> None:
+    """docs/data.md's list of the run's tables gives each table the columns the SQL clusters it by."""
+    listed = re.findall(
+        r"^\| \[`(\w+)`\][^|]*\|[^|]+\|[^|]*\|([^|]*)\|", (ROOT / "docs" / "data.md").read_text(encoding="utf-8"), re.M
+    )
+    clustered = {
+        str(method.table_made(sql)).lower(): [column.name for column in cluster.expressions]
+        for path in STAGES
+        for sql, tree in parsed(path)
+        if (cluster := tree.find(exp.ClusterProperty))
+    }
+
+    assert {table: re.findall(r"`(\w+)`", cells) for table, cells in listed if "`" in cells} == clustered

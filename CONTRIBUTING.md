@@ -90,7 +90,8 @@ Docs describe the code as it is, in the present tense. Its history is in git. Th
 Markdown itself: GitHub draws them, so there is no file to render. The design follows arc42's chapters and C4's views
 ([architecture](docs/architecture.md)), and a decision that shapes it gets a row in its chapter 9.
 
-Two docs are held to the code. A change to what a stage file writes or reads fails
+Tests hold three parts of the docs to the code. A change to what a stage file writes or reads fails
 `test_the_architecture_s_lineage_is_the_code_s`, which prints the lineage to paste into architecture.md. A change to a
-run table's columns fails `test_the_docs_give_each_table_of_a_run_its_columns` until data.md's
-[tables](docs/data.md#the-runs-tables) say the same.
+run table's columns, types or key fails `test_the_docs_give_each_table_of_a_run_its_columns`, and one to its clustering
+`test_the_data_docs_cluster_each_table_as_the_sql_does`, until data.md's [tables](docs/data.md#the-runs-tables) say the
+same.

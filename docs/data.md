@@ -155,9 +155,28 @@ each entity found for each record asked about.
 
 ## The run's tables
 
-Every table a run holds after a job, and the match table, with each column's BigQuery type. DuckDB holds the same
-columns. `tests/functional/test_jobs.py` builds a run and fails where this section and the run differ, so a change to a
-table changes this section in the same pull request.
+Every table a run holds after a job, and the match table. `tests/functional/test_jobs.py` builds a run and fails where
+this section and the run differ: in the tables, their columns, their BigQuery types or their keys.
+`tests/standards/test_code.py` holds the clustering to the SQL. DuckDB holds the same columns, and clusters none.
+
+| Table | One row per | Key | Clustered by |
+|---|---|---|---|
+| [`records`](#records) | record of the run | `id` | `id` |
+| [`set_aside`](#set_aside) | row of the latest batch that was set aside | | |
+| [`placeholders`](#placeholders) | value read as missing | `field`, `value` | |
+| [`compared`](#compared), a view | record of the run | `id` | |
+| [`model`](#model) | level of a comparison | `comparison`, `gamma` | |
+| [`fit`](#fit) | build: one row | | |
+| [`rule_keys`](#rule_keys) | rule key of a record | `i`, `key`, `id` | `key` |
+| [`every_key`](#every_key) | key of a record, of a generator the key plan kept | `g`, `key`, `id` | `key` |
+| [`planned_keys`](#planned_keys) | generator the key plan kept | `g` | |
+| [`name_counts`](#name_counts) | name | `person_name` | `person_name` |
+| [`cands`](#cands) | candidate pair of the latest batch | `l`, `r` | |
+| [`scored`](#scored) | pair the run kept, of any batch | `id_l`, `id_r` | |
+| [`decisions`](#decisions) | decision that changed its pair's standing | `id_l`, `id_r`, `round` | |
+| [`gold`](#gold) | record of the run | `id` | `id` |
+| [`method`](#method) | build: one row | | |
+| [`matched`](#matched) | open pair at or above the threshold | `id_l`, `id_r` | |
 
 On BigQuery the dataset also holds, for a moment, the tables a job loads its files into (`input`, `given`), its mark
 and clones while it runs (`job_running`, `before__<table>`), and a lookup's answers (`looked_up`: `asked`, `asked_at`,
@@ -165,8 +184,8 @@ and clones while it runs (`job_running`, `before__<table>`), and a lookup's answ
 
 ### `records`
 
-One row a record of the run, as `records.sql` leaves it: its fields standardized, a placeholder read as missing, and
-the copies that keys and comparisons read. Clustered by `id` on BigQuery, as lookups read it by ID.
+As `records.sql` leaves it: its fields standardized, a placeholder read as missing, and the copies that keys and
+comparisons read.
 
 | Column | Type | Holds |
 |---|---|---|
@@ -217,7 +236,7 @@ A view: the columns of `records` that the fit and the scores read, so that BigQu
 
 ### `model`
 
-One row a level of a comparison. A missing side (level −1) has no row: it weighs 0 bits.
+A missing side (level −1) has no row: it weighs 0 bits.
 
 | Column | Type | Holds |
 |---|---|---|
@@ -232,7 +251,7 @@ One row a level of a comparison. A missing side (level −1) has no row: it weig
 
 ### `fit`
 
-One row: the build's model as a whole, which an update scores with.
+The build's model as a whole, which an update scores with.
 
 | Column | Type | Holds |
 |---|---|---|
@@ -244,7 +263,7 @@ One row: the build's model as a whole, which an update scores with.
 
 ### `rule_keys`
 
-Each record's rule keys: the index that updates and lookups read by key. Clustered by `key` on BigQuery.
+With `every_key`, the index that updates and lookups read by key.
 
 | Column | Type | Holds |
 |---|---|---|
@@ -253,8 +272,6 @@ Each record's rule keys: the index that updates and lookups read by key. Cluster
 | `id` | STRING | the record's ID |
 
 ### `every_key`
-
-Each record's keys of the generators the build's plan kept. Clustered by `key` on BigQuery.
 
 | Column | Type | Holds |
 |---|---|---|
@@ -270,8 +287,6 @@ Each record's keys of the generators the build's plan kept. Clustered by `key` o
 
 ### `name_counts`
 
-Clustered by `person_name` on BigQuery.
-
 | Column | Type | Holds |
 |---|---|---|
 | `person_name` | STRING | a name |
@@ -279,7 +294,7 @@ Clustered by `person_name` on BigQuery.
 
 ### `cands`
 
-The latest batch's candidate pairs, which report.txt's KEYS reads.
+report.txt's KEYS reads it.
 
 | Column | Type | Holds |
 |---|---|---|
@@ -287,8 +302,6 @@ The latest batch's candidate pairs, which report.txt's KEYS reads.
 | `generators` | STRING | the generators whose keys listed it, joined by `+` |
 
 ### `scored`
-
-Every pair the run kept, of every batch, each once.
 
 | Column | Type | Holds |
 |---|---|---|
@@ -302,7 +315,7 @@ Every pair the run kept, of every batch, each once.
 
 ### `decisions`
 
-Each decision that changed its pair's standing ([people's decisions](#peoples-decisions)). A build keeps it.
+A build keeps it ([people's decisions](#peoples-decisions)).
 
 | Column | Type | Holds |
 |---|---|---|
@@ -314,7 +327,7 @@ Each decision that changed its pair's standing ([people's decisions](#peoples-de
 
 ### `gold`
 
-The run's answer ([gold](#the-runs-answer-gold)). Clustered by `id` on BigQuery.
+The run's answer ([gold](#the-runs-answer-gold)).
 
 | Column | Type | Holds |
 |---|---|---|
