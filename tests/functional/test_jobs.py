@@ -547,10 +547,19 @@ def defined() -> dict[str, dict[str, str]]:
     }
 
 
+def keys() -> dict[str, list[str]]:
+    """Return the key docs/data.md's list of the run's tables gives each table: its columns, or none."""
+    text = (DOCS / "data.md").read_text(encoding="utf-8")
+    return {
+        table: re.findall(r"`(\w+)`", key)
+        for table, key in re.findall(r"^\| \[`(\w+)`\][^|]*\|[^|]+\|([^|]*)\|", text, re.M)
+    }
+
+
 def drawn() -> dict[str, dict[str, str]]:
     """Return the columns docs/architecture.md's entity–relationship diagram gives each table, with their types."""
     text = (DOCS / "architecture.md").read_text(encoding="utf-8")
-    diagram = text.split("```mermaid\nerDiagram\n", 1)[1].split("```", 1)[0]
+    diagram = text.split("\nerDiagram\n", 1)[1].split("```", 1)[0]
     return {
         table: {column: kind for kind, column in re.findall(r"^\s+(\w+) (\w+)", body, re.M)}
         for table, body in re.findall(r"^\s+(\w+) \{\n(.*?)\n\s+\}", diagram, re.M | re.S)
@@ -559,14 +568,22 @@ def drawn() -> dict[str, dict[str, str]]:
 
 def test_the_docs_give_each_table_of_a_run_its_columns(job: Job, built: Built, run: Path) -> None:
     """docs/data.md defines every table a run holds and the match table, column by column, set_aside's but the input's
-    own; and the entity–relationship diagram names no column that isn't there."""
+    own, and no two rows of a table share its key; and the entity–relationship diagram names no column that isn't
+    there."""
     _, said = job("match", "--out", run, "--threshold", method.config()["score"]["keep_from"])
+    into = "'{}'".format(str(said["into"]).replace("'", "''"))
     engine = DuckDB(run / commands.RUN)
     try:
         names = engine.con.execute("SELECT table_name FROM information_schema.tables").fetchall()
         held = {table: engine.columns(table) for (table,) in names}
-        into = str(said["into"]).replace("'", "''")
-        held["matched"] = [row[:2] for row in engine.con.execute(f"DESCRIBE SELECT * FROM '{into}'").fetchall()]
+        held["matched"] = [row[:2] for row in engine.con.execute(f"DESCRIBE SELECT * FROM {into}").fetchall()]
+        repeated = {
+            table: engine.con.execute(
+                f"SELECT COUNT(*) - COUNT(DISTINCT ({', '.join(key)})) FROM {into if table == 'matched' else table}"
+            ).fetchall()[0][0]
+            for table, key in keys().items()
+            if key
+        }
     finally:
         engine.close()
     given = {*pq.read_schema(built.first).names, *method.config()["input"]["columns"]}  # a column it lacks, read too
@@ -576,5 +593,7 @@ def test_the_docs_give_each_table_of_a_run_its_columns(job: Job, built: Built, r
     }
 
     assert defined() == run_s
+    assert keys().keys() == run_s.keys()
+    assert repeated == dict.fromkeys(repeated, 0)
     for table, columns in drawn().items():
         assert columns.items() <= run_s[table].items(), table
