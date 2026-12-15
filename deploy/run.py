@@ -2,12 +2,14 @@
 say what it did. A build and an update print report.txt (reporting.report_text, from the job's temporary
 report_ tables).
 
-    python deploy/run.py PROJECT.DATASET build gs://BUCKET/in/records.parquet [...]   a run's first batch
-    python deploy/run.py PROJECT.DATASET update gs://BUCKET/in/batch.parquet          a batch added to the run
-    python deploy/run.py PROJECT.DATASET decide gs://BUCKET/in/decided.parquet        people's decisions applied
-    python deploy/run.py PROJECT.DATASET match 8                                      the match table at 8 points
-    python deploy/run.py PROJECT.DATASET undo                                         a job that never ended, undone
-    python deploy/run.py PROJECT.DATASET lookup --record ID | COLUMN=VALUE ...        a lookup, answered in looked_up
+    python deploy/run.py PROJECT[.DATASET] build gs://BUCKET/in/records.parquet [...]  a run's first batch
+    python deploy/run.py PROJECT[.DATASET] update gs://BUCKET/in/batch.parquet         a batch added to the run
+    python deploy/run.py PROJECT[.DATASET] decide gs://BUCKET/in/decided.parquet       people's decisions applied
+    python deploy/run.py PROJECT[.DATASET] match 8                                     the match table at 8 points
+    python deploy/run.py PROJECT[.DATASET] undo                                        a job that never ended, undone
+    python deploy/run.py PROJECT[.DATASET] lookup --record ID | COLUMN=VALUE ...       a lookup, answered in looked_up
+
+A project given without its dataset takes config.toml's ([bigquery] dataset).
 
 A build or an update given no file reads the records the deployed mapping reads: a table of the dataset, where the
 mapping's FROM names one (docs/console.md). A mapping that reads the table input then has none, and is refused. A file
@@ -105,7 +107,7 @@ def main(argv: list[str] | None = None, client: Any = None, bigquery: types.Modu
     if len(args) < least or args[1] not in (*JOBS, "undo", "lookup"):
         print(__doc__, file=sys.stderr)
         return 2
-    dataset, job, given = args[0], args[1], args[2:]
+    dataset, job, given = method.dataset(args[0]), args[1], args[2:]
     if job == "match":
         try:
             nayose.check_threshold(float(given[0]))  # before any client, as the job does here

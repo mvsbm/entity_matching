@@ -13,27 +13,19 @@ variable "environment" {
 }
 
 variable "region" {
-  description = "Where the bucket is."
+  description = "Where the bucket is: config.toml's [bigquery] location, from config.auto.tfvars.json."
   type        = string
-  default     = "asia-northeast1"
 }
 
 variable "dataset" {
-  description = "The run's dataset: its tables, functions and procedures (deploy/deploy.py PROJECT.DATASET). The same in staging and prod, as Jenkins' NAYOSE_DATASET names both."
+  description = "The run's dataset, which must exist: config.toml's [bigquery] dataset, from config.auto.tfvars.json, in staging and prod alike."
   type        = string
-  default     = "nayose"
 }
 
 variable "bucket" {
   description = "The bucket of the jobs' input files; empty: PROJECT-nayose-runs."
   type        = string
   default     = ""
-}
-
-variable "bigquery_location" {
-  description = "Where the datasets are."
-  type        = string
-  default     = "asia-northeast1"
 }
 
 variable "jenkins_oidc_issuer" {

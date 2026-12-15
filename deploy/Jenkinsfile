@@ -10,15 +10,14 @@
 // Every call runs as an account of the project it touches: the deployer to make, the runtime account to run. Each
 // credential is a Jenkins file credential: a Workload Identity Federation configuration where this Jenkins can issue
 // OIDC tokens, else a service account key (docs/operations.md). Jenkins provides, as environment: STAGING_PROJECT,
-// PROD_PROJECT, and APPROVERS (who may promote to prod); and, where Terraform's dataset and bucket variables were set,
-// the two that `environment` reads below.
+// PROD_PROJECT, and APPROVERS (who may promote to prod); and, where Terraform's bucket variable was set, the one that
+// `environment` reads below. The dataset in each project is config.toml's ([bigquery] dataset), as Terraform's is.
 pipeline {
   agent none
   options {
     disableConcurrentBuilds()  // one delivery at a time: two would race to make the procedures
   }
   environment {
-    DATASET = "${env.NAYOSE_DATASET ?: 'nayose'}"  // the run's dataset in each project (Terraform's dataset)
     STAGING_BUCKET = "${env.NAYOSE_STAGING_BUCKET ?: env.STAGING_PROJECT + '-nayose-runs'}"  // Terraform's bucket
   }
   parameters {
@@ -51,7 +50,7 @@ pipeline {
           sh '''
             python3 -m venv .venv
             .venv/bin/python -m pip install --quiet -r requirements.txt -r deploy/requirements.txt
-            .venv/bin/python deploy/deploy.py "$STAGING_PROJECT.$DATASET"
+            .venv/bin/python deploy/deploy.py "$STAGING_PROJECT"
           '''
         }
         withCredentials([file(credentialsId: 'nayose-staging-runtime', variable: 'GOOGLE_APPLICATION_CREDENTIALS')]) {
@@ -60,7 +59,7 @@ pipeline {
             gcloud auth login --cred-file="$GOOGLE_APPLICATION_CREDENTIALS" --quiet
             .venv/bin/python scripts/generate.py --entities 2000 --seed 7 --out smoke
             gcloud storage cp smoke/records.parquet "gs://$STAGING_BUCKET/in/smoke.parquet" --project="$STAGING_PROJECT"
-            .venv/bin/python deploy/compare_engines.py "$STAGING_PROJECT.$DATASET" "gs://$STAGING_BUCKET/in/smoke.parquet" smoke/records.parquet
+            .venv/bin/python deploy/compare_engines.py "$STAGING_PROJECT" "gs://$STAGING_BUCKET/in/smoke.parquet" smoke/records.parquet
           '''
         }
       }
@@ -84,7 +83,7 @@ pipeline {
             python3 -m venv .venv
             .venv/bin/python -m pip install --quiet -r requirements.txt -r deploy/requirements.txt
             gcloud secrets versions access latest --secret=nayose-mapping --project="$PROD_PROJECT" > mapping.sql
-            .venv/bin/python deploy/deploy.py "$PROD_PROJECT.$DATASET" --mapping mapping.sql
+            .venv/bin/python deploy/deploy.py "$PROD_PROJECT" --mapping mapping.sql
             rm -f mapping.sql
           '''
         }
@@ -106,7 +105,7 @@ pipeline {
               gcloud secrets versions access latest --secret=nayose-mapping --project="$PROD_PROJECT" > mapping.sql
               export NAYOSE_MAPPING="$PWD/mapping.sql"
             fi
-            .venv/bin/python deploy/run.py "$PROD_PROJECT.$DATASET" "$JOB" $ARGS > report.txt
+            .venv/bin/python deploy/run.py "$PROD_PROJECT" "$JOB" $ARGS > report.txt
           '''
           archiveArtifacts artifacts: 'report.txt', allowEmptyArchive: true  // build's and update's: no record's value in it
         }

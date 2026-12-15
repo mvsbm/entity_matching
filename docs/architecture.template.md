@@ -164,7 +164,7 @@ the platform, from the data and from the repository.
 | nayose needs a PC with Python, and no database server. | People operate nayose on the PC that stores the records. |
 <!-- /only -->
 | The method is one SQL text in BigQuery's dialect, and DuckDB can execute it too. | Tests check the method without BigQuery<!-- only: pc -->, and people can execute it on a PC<!-- /only -->. |
-| The repository contains no project ID and no customer record. | The repository is public, so `YOUR_PROJECT` stands for the project ID. |
+| The repository contains no customer record. | The repository is public. `nayose/config.toml` names the project and the dataset, and Python writes every file that names them. |
 | No pair of records comes with a known answer. | The customer data contains no labels, so nayose must learn its weights without them. |
 | The code follows the rules of [CONTRIBUTING.md](../CONTRIBUTING.md). | The rules keep the code readable. |
 
@@ -259,9 +259,9 @@ gives each record its entity.
 | Job and its arguments | in | The Jenkins parameters `JOB` and `ARGS`. | [operations](operations.md#running-a-job-in-prod) |
 | Customer records on BigQuery | in | Parquet files in the folder `in/` of the bucket. The job runner loads them into the table `input`. | [data](data.md#the-input) |
 | Column mapping on BigQuery | in | In prod, the secret `nayose-mapping`. In staging, `nayose/mapping.sql`. | [data](data.md#the-mapping-columns-to-fields) |
-| Review table on BigQuery | out | The table `matched` in the dataset `nayose`. | [data](data.md#the-match-table) |
+| Review table on BigQuery | out | The table `matched` in the dataset that `config.toml` names. | [data](data.md#the-match-table) |
 | Decisions on BigQuery | in | A Parquet file. The job runner loads it into the table `given`. | [data](data.md#peoples-decisions) |
-| Entities on BigQuery | out | The table `gold` in the dataset `nayose`. | [data](data.md#the-runs-answer-gold) |
+| Entities on BigQuery | out | The table `gold` in the dataset that `config.toml` names. | [data](data.md#the-runs-answer-gold) |
 | Report on BigQuery | out | `report.txt`, which Jenkins keeps with the job. | [operations](operations.md#running-a-job-in-prod) |
 | Lookup on BigQuery | in and out | `JOB=lookup` with a record's ID or values. The job runner writes the question and the answer to the table `looked_up`. | [data](data.md#a-lookups-answer) |
 <!-- /only -->
@@ -278,7 +278,7 @@ paste each script into the BigQuery console and execute it. The table lists what
 | Task | What to execute in the BigQuery console |
 |---|---|
 | Install or update nayose in the dataset | `data/console/deploy.sql` |
-| Build a run of the first 100,000 records, or of all records | `data/console/run.sql`. The script marks the line to delete to copy all records. |
+| Build a run of the first records (`smoke_records` of `config.toml`), or of all records | `data/console/run.sql`. The script marks the line to delete to copy all records. |
 | Check a finished run | `data/console/checks.sql` |
 | Store the decisions | `CALL decide()`, after the table `given` contains the decisions |
 | Add a batch to the run | `CALL build(FALSE)`, after the rows of `input_records` are replaced with the batch |
@@ -995,13 +995,13 @@ sequenceDiagram
   scripts->>procedures: Creates the functions and the procedures build, match and decide [BigQuery SQL]
   user->>scripts: Pastes run.sql and executes it [BigQuery console]
   scripts->>run: Statement 1 checks that each column that run.sql reads exists [BigQuery SQL]
-  scripts->>run: Statement 2 copies the first 100,000 records, or all records, into input_records [BigQuery SQL]
+  scripts->>run: Statement 2 copies the first records, or all records, into input_records [BigQuery SQL]
   scripts->>procedures: Statement 3 calls build(TRUE) [BigQuery SQL]
   procedures->>run: Writes the tables of the run [BigQuery SQL]
   scripts-->>user: Statements 4 and 5 return the run summary
-  scripts->>procedures: Statement 6 calls match(-7.0) [BigQuery SQL]
+  scripts->>procedures: Statement 6 calls match with keep_from [BigQuery SQL]
   procedures->>run: Writes every kept pair to matched [BigQuery SQL]
-  scripts-->>user: Statement 6 returns the 100,000 kept pairs with the highest scores
+  scripts-->>user: Statement 6 returns the kept pairs with the highest scores
   user->>scripts: Pastes checks.sql and executes it [BigQuery console]
   scripts-->>user: Returns the rows of each check, which are none for a run without errors
 ```
@@ -1096,7 +1096,7 @@ flowchart LR
   input["input_records<br/>copies the records"]
   deploy["deploy<br/>executes deploy.sql"]
   build["build<br/>calls build(TRUE) and returns the counts"]
-  matched["matched<br/>calls match(-7.0)"]
+  matched["matched<br/>calls match with keep_from"]
   checks["9 checks<br/>the queries of checks.sql as assertions"]
   columns -->|"Lets input_records start"| input
   input -->|"Provides the records"| build
@@ -1224,7 +1224,7 @@ flowchart LR
     workflow["Workflow [Container: Dataform]"]
 %% /only
   end
-  subgraph dataset ["Dataset nayose of the prod project [Node: BigQuery dataset]"]
+  subgraph dataset ["Dataset of config.toml in the prod project [Node: BigQuery dataset]"]
     input[("Input tables [Container: BigQuery tables]")]
     procedures["Procedures [Container: BigQuery procedures and functions]"]
     run[("Run [Container: BigQuery tables]")]

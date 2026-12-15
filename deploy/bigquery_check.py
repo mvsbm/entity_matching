@@ -454,7 +454,7 @@ def main(argv: list[str] | None = None) -> int:
     """Run the check in the project the arguments name; return 0 if every check passed, else 1."""
     p = argparse.ArgumentParser(prog="deploy/bigquery_check.py", description="every job on a BigQuery sandbox")
     p.add_argument("project", help="a project without billing (a BigQuery sandbox)")
-    p.add_argument("--location", default="asia-northeast1", help="the dataset's location")
+    p.add_argument("--location", default=method.config()["bigquery"]["location"], help="the dataset's location")
     p.add_argument("--keep", action="store_true", help="keep the dataset nayose_check to look at")
     p.add_argument("--entities", type=int, default=400, help="the generated population's entities (the tests': 400)")
     p.add_argument("--plans", type=Path, help="write each statement's costs and query plan to this JSON file")

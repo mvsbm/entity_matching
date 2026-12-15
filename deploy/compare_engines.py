@@ -3,7 +3,9 @@ and here by DuckDB (the command line's build), the two runs' scored pairs and en
 9 places). The same answer means the functions, the procedures, the account and the dataset all work, and give what
 the repository gives.
 
-    python deploy/compare_engines.py PROJECT.DATASET gs://BUCKET/in/smoke.parquet LOCAL.parquet
+    python deploy/compare_engines.py PROJECT[.DATASET] gs://BUCKET/in/smoke.parquet LOCAL.parquet
+
+A project given without its dataset takes config.toml's.
 """
 
 import subprocess
@@ -16,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pandas as pd
 
 from deploy import run
+from nayose import method
 from nayose.engines import BigQuery, DuckDB
 
 COMPARED = {
@@ -30,7 +33,8 @@ COMPARED = {
 
 def main(argv: list[str] | None = None) -> int:
     """Build the file on BigQuery and on DuckDB, say whether the two runs agree (COMPARED), and return 0 if they do."""
-    dataset, uri, local = sys.argv[1:4] if argv is None else argv
+    given, uri, local = sys.argv[1:4] if argv is None else argv
+    dataset = method.dataset(given)
     if run.main([dataset, "build", uri]):
         return 1
     with tempfile.TemporaryDirectory() as tmp:

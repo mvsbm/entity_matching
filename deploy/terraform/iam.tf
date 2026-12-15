@@ -22,7 +22,7 @@ resource "google_storage_bucket_iam_member" "runtime" {
 
 
 resource "google_bigquery_dataset_iam_member" "runtime" {
-  dataset_id = google_bigquery_dataset.runs.dataset_id
+  dataset_id = data.google_bigquery_dataset.runs.dataset_id
   role       = "roles/bigquery.dataEditor"
   member     = google_service_account.runtime.member
 }
@@ -50,7 +50,7 @@ resource "google_project_iam_member" "runtime_jobs" {
 
 # the deploy: the run's functions and procedures, and the column mapping it builds them with
 resource "google_bigquery_dataset_iam_member" "deployer" {
-  dataset_id = google_bigquery_dataset.runs.dataset_id
+  dataset_id = data.google_bigquery_dataset.runs.dataset_id
   role       = "roles/bigquery.dataEditor"
   member     = google_service_account.deployer.member
 }

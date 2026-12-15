@@ -4,7 +4,7 @@ output "bucket" {
 }
 
 output "dataset" {
-  value = google_bigquery_dataset.runs.dataset_id
+  value = data.google_bigquery_dataset.runs.dataset_id
 }
 
 output "runtime_service_account" {

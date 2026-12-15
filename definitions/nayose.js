@@ -9,7 +9,7 @@
 
 const file = (name) => require(`data/console/${name}.sql`).query;
 const sent = (sql) => (ctx) =>
-  sql.split("YOUR_PROJECT.cif_dm_masked_data").join(`${ctx.database()}.${ctx.schema()}`);
+  sql.split(dataform.projectConfig.vars.files_dataset).join(`${ctx.database()}.${ctx.schema()}`);
 
 const run = { smoke: file("run"), full: file("run").replace(/^.*-- the smoke run: .*\n/m, "") }[
   dataform.projectConfig.vars.run

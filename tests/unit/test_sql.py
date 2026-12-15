@@ -325,3 +325,15 @@ def test_bigquery_is_sent_no_function_to_make() -> None:
 )
 def test_a_value_is_written_as_bigquery_reads_it(value: object, sql: str) -> None:
     assert bigquery_literal(value) == sql
+
+
+BIGQUERY = method.config()["bigquery"]
+
+
+@pytest.mark.parametrize(
+    ("given", "dataset"),
+    [("p.d", "p.d"), ("p", f"p.{BIGQUERY['dataset']}"), (None, f"{BIGQUERY['project']}.{BIGQUERY['dataset']}")],
+    ids=["both given", "a project alone", "nothing given"],
+)
+def test_a_dataset_given_in_part_takes_the_rest_from_config_toml(given: str | None, dataset: str) -> None:
+    assert method.dataset(given) == dataset

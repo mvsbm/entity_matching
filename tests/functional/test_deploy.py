@@ -91,6 +91,20 @@ def test_the_deploy_takes_a_mapping_of_the_deployment_s_own(tmp_path: Path) -> N
     assert "FROM `p.run`.our_customers" in (tmp_path / "deploy.sql").read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("words", [["--write", "--mapping", "secret.sql"], ["--write"]], ids=["given", "from NAYOSE"])
+def test_the_public_files_are_never_written_with_a_mapping_of_the_deployment_s_own(
+    words: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """--write writes the repository's public files, and a deployment's mapping is its secret."""
+    monkeypatch.setenv("NAYOSE_MAPPING", "secret.sql")
+
+    with pytest.raises(SystemExit) as refused:
+        deploy.main(words)
+
+    assert refused.value.code == 2
+    assert "give no --mapping, and unset NAYOSE_MAPPING" in capsys.readouterr().err
+
+
 # ---------- run.py: what a job is given ----------
 
 
@@ -164,7 +178,7 @@ def test_a_command_that_lacks_a_word_prints_the_help_and_sends_nothing(
     code = run.main(["p.run", *words], client=client, bigquery=LIBRARY)
 
     assert code == 2
-    assert "python deploy/run.py PROJECT.DATASET build" in capsys.readouterr().err
+    assert "python deploy/run.py PROJECT[.DATASET] build" in capsys.readouterr().err
     assert client.sent == []
 
 
