@@ -38,24 +38,41 @@ def path_of(setup: str) -> Path:
     return ROOT / "docs" / ("architecture.md" if setup == TODAY else f"architecture-{setup}.md")
 
 
-def page(setup: str) -> str:
-    """Return the design document of a setup: the template's lines outside every block and in the blocks it has, but
-    the first (the template's own note), with the setup named where the template says."""
-    tags, name, status = SETUPS[setup]
+def shown(tags: set[str], line: str) -> str:
+    """Return a line of the template with each block within it kept or left out, as the setup's tags say."""
+    return INLINE.sub(lambda block: block[2] if tags & set(block[1].split()) else "", line)
+
+
+def follow(blocks: list[set[str]], mark: re.Match[str], where: str) -> None:
+    """Open the block that a mark opens, or close the block that it closes, in the list of open blocks."""
+    if mark[1] and blocks:
+        blocks.pop()
+    elif not mark[1] and mark[2]:
+        blocks.append(set(mark[2].split()))
+    else:
+        raise ValueError(f"{where}: a block's mark without its pair: {mark[0]}")
+
+
+def kept_lines(tags: set[str]) -> list[str]:
+    """Return the template's lines that a setup with these tags keeps, without the marks of the blocks and without the
+    first line, which is the template's own note."""
     kept: list[str] = []
     blocks: list[set[str]] = []  # the tags of each block the line is in
     for number, whole in enumerate(TEMPLATE.read_text(encoding="utf-8").split("\n")[1:], 2):
-        line = INLINE.sub(lambda block: block[2] if tags & set(block[1].split()) else "", whole)
-        if not (mark := MARK.match(line.strip())):
-            kept += [line] if all(tags & block for block in blocks) else []
-        elif mark[1] and blocks:
-            blocks.pop()
-        elif not mark[1] and mark[2]:
-            blocks.append(set(mark[2].split()))
-        else:
-            raise ValueError(f"{TEMPLATE.name}:{number}: a block's mark without its pair: {line.strip()}")
+        line = shown(tags, whole)
+        if mark := MARK.match(line.strip()):
+            follow(blocks, mark, f"{TEMPLATE.name}:{number}")
+        elif all(tags & block for block in blocks):
+            kept.append(line)
     if blocks:
         raise ValueError(f"{TEMPLATE.name}: a block is never closed")
+    return kept
+
+
+def page(setup: str) -> str:
+    """Return the design document of a setup: the template's lines that the setup keeps, with the setup named where
+    the template says."""
+    tags, name, status = SETUPS[setup]
     others = [f"`{other}`" for other in SETUPS if other != setup]
     state = "is in use today" if status == "in use" else "is planned and not set up yet"
     header = (
@@ -64,7 +81,7 @@ def page(setup: str) -> str:
         " [architecture.template.md](architecture.template.md). To change this document, edit the template and then"
         f" execute `python scripts/design.py {setup}`."
     )
-    return "\n".join(kept).replace(SETUP_LINE, header)
+    return "\n".join(kept_lines(tags)).replace(SETUP_LINE, header)
 
 
 def main() -> None:
