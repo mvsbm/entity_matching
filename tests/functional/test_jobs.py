@@ -6,6 +6,7 @@ a copy of that run (`run`), so no test depends on another."""
 
 import io
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -516,3 +517,64 @@ def test_a_file_with_a_mistake_is_refused_whole(
         given(four_records, tmp_path / "given.parquet", *rows, columns=columns)
 
     assert four_records.rows("SELECT * FROM decisions") == []
+
+
+# ---------- the docs ----------
+
+DOCS = Path(__file__).resolve().parents[2] / "docs"
+# a DuckDB type as BigQuery's: fit's notes is JSON on DuckDB, text on BigQuery
+BIGQUERY_TYPE = {
+    "VARCHAR": "STRING",
+    "JSON": "STRING",
+    "BIGINT": "INT64",
+    "INTEGER": "INT64",
+    "DOUBLE": "FLOAT64",
+    "BOOLEAN": "BOOL",
+}
+
+
+def defined() -> dict[str, dict[str, str]]:
+    """Return docs/data.md's table definitions: each table's columns, with the type their row gives them."""
+    text = (DOCS / "data.md").read_text(encoding="utf-8")
+    section = text.split("\n## The run's tables\n", 1)[1].split("\n## ", 1)[0]
+    return {
+        part.split("`", 1)[0]: {
+            column: kind
+            for cells, kind in re.findall(r"^\| ([^|]+) \| ([A-Z0-9]+) \|", part, re.M)
+            for column in re.findall(r"`(\w+)`", cells)
+        }
+        for part in section.split("\n### `")[1:]
+    }
+
+
+def drawn() -> dict[str, dict[str, str]]:
+    """Return the columns docs/architecture.md's entity–relationship diagram gives each table, with their types."""
+    text = (DOCS / "architecture.md").read_text(encoding="utf-8")
+    diagram = text.split("```mermaid\nerDiagram\n", 1)[1].split("```", 1)[0]
+    return {
+        table: {column: kind for kind, column in re.findall(r"^\s+(\w+) (\w+)", body, re.M)}
+        for table, body in re.findall(r"^\s+(\w+) \{\n(.*?)\n\s+\}", diagram, re.M | re.S)
+    }
+
+
+def test_the_docs_give_each_table_of_a_run_its_columns(job: Job, built: Built, run: Path) -> None:
+    """docs/data.md defines every table a run holds and the match table, column by column, set_aside's but the input's
+    own; and the entity–relationship diagram names no column that isn't there."""
+    _, said = job("match", "--out", run, "--threshold", method.config()["score"]["keep_from"])
+    engine = DuckDB(run / commands.RUN)
+    try:
+        names = engine.con.execute("SELECT table_name FROM information_schema.tables").fetchall()
+        held = {table: engine.columns(table) for (table,) in names}
+        into = str(said["into"]).replace("'", "''")
+        held["matched"] = [row[:2] for row in engine.con.execute(f"DESCRIBE SELECT * FROM '{into}'").fetchall()]
+    finally:
+        engine.close()
+    given = {*pq.read_schema(built.first).names, *method.config()["input"]["columns"]}  # a column it lacks, read too
+    run_s = {
+        table: {column: BIGQUERY_TYPE[kind] for column, kind in columns if table != "set_aside" or column not in given}
+        for table, columns in held.items()
+    }
+
+    assert defined() == run_s
+    for table, columns in drawn().items():
+        assert columns.items() <= run_s[table].items(), table

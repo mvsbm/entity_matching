@@ -17,6 +17,7 @@ from sqlglot.optimizer.scope import Scope, build_scope, traverse_scope
 
 from nayose import method
 from nayose.engines import duckdb_sql
+from nayose.procedures import TEMP_TABLE
 from tests.helpers import reserved_names
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -338,3 +339,36 @@ def test_score_sql_names_only_the_rules_and_generators_it_lists() -> None:
     assert listed <= strings(keys)
     assert strings(rules) <= strings(rule_keys)
     assert set() < strings(pairs) <= strings(rules)
+
+
+# ---------- the docs ----------
+
+LINEAGE = re.compile(r"<!-- lineage[^\n]*-->\n(.*?)<!-- /lineage -->", re.S)  # its place in docs/architecture.md
+
+
+def lineage() -> str:
+    """Return a Mermaid flowchart of the run's tables each stage file writes and reads. A table that a statement makes
+    TEMP is a job's own, so it is left out, and so is a stage's read of a table it writes itself."""
+    code = [method.NOT_CODE.sub(" ", path.read_text(encoding="utf-8")) for path in STAGES]
+    temp = {name.lower() for text in code for name in TEMP_TABLE.findall(text)}
+    stages, tables, edges = [], set(), []
+    for path in STAGES:
+        wrote, read = set(), set()
+        for sql, tree in parsed(path):
+            wrote |= {made.lower()} - temp if (made := method.table_made(sql)) else set()
+            read |= {table.name.lower() for table in tables_read(tree)} - temp
+        stage = f"s_{path.stem}"
+        edges += [f"  t_{t} --> {stage}" for t in sorted(read - wrote)]
+        edges += [f"  {stage} --> t_{t}" for t in sorted(wrote)]
+        stages += [f'  {stage}["{path.name}"]'] if read | wrote else []
+        tables |= read | wrote
+    return "\n".join(["flowchart LR", *stages, *(f'  t_{t}[("{t}")]' for t in sorted(tables)), *edges])
+
+
+def test_the_architecture_s_lineage_is_the_code_s() -> None:
+    """docs/architecture.md draws which stage file writes and reads which of the run's tables, as lineage() finds it."""
+    drawn = LINEAGE.search((ROOT / "docs" / "architecture.md").read_text(encoding="utf-8"))
+    found = f"```mermaid\n{lineage()}\n```\n"
+
+    assert drawn, "docs/architecture.md has no lineage marks"
+    assert drawn[1] == found, f"paste this between docs/architecture.md's lineage marks:\n{found}"
