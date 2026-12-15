@@ -51,11 +51,12 @@ The file executes six statements in order:
 | 3 | It builds the run (`CALL build(TRUE)`). The build standardizes and compares the records, learns the model, scores the pairs and links the records into entities. |
 | 4 | It shows the counts of the run: records, pairs and entities. |
 | 5 | It shows how many records the model was learned on. |
-| 6 | It writes every pair from `keep_from` points up to the table `matched`. Then it shows the pairs with the most points, as many as `pairs_shown` says. |
+| 6 | It writes every pair from `keep_from` points up to the table `matched`. |
 
 Statement 6 takes its lowest points from `keep_from` in `nayose/config.toml`. To list fewer pairs, give `match` a
-higher number, because it lists the pairs from that many points up. Statement 2 bills its read of the external tables, even
-in the smoke run.
+higher number, because it lists the pairs from that many points up. To look at the pairs, open the table `matched` in
+the Explorer and use its *Preview* tab, which bills nothing. A query of `matched` bills every column that it reads,
+even with a `LIMIT`. Statement 2 bills its read of the source tables, even in the smoke run.
 
 ## 3. Check the run
 
