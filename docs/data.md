@@ -2,8 +2,9 @@
 
 # Data
 
-What a run reads, what it makes of it, and what people give back. The method's own tables are in
-[architecture](architecture.md).
+What a run reads, what it makes of it, and what people give back. Every table a run holds is defined column by column
+in [the run's tables](#the-runs-tables); which stage writes and reads each is in
+[architecture](architecture.md#81-data-model-and-lineage).
 
 ## The input
 
@@ -118,16 +119,8 @@ where people's decisions joined it). A record that no decision joins is an entit
 
 `python -m nayose match --threshold T` writes `matched/points-T.parquet`; on BigQuery it is the table `matched`. It
 holds the pairs at T points or more, the highest first, but those already called `no_match` and those that are one
-entity already:
-
-- `decision`, empty, for people to fill in, and `why`, for a reason if they like;
-- `id_l` and `id_r`, `points`, `match_probability`, `rule` (the rule that finds the pair, if one does), `named` (a name
-  was compared), `household` (it may be two people of one household: a label only) and `generators` (whose keys listed
-  it);
-- each record's fields side by side: `person_name_l`, `person_name_r`, and so on for `given_name`, `company_name`,
-  `address_code`, `address`, `postal_code`, `phone`, `customer_id` and `birth_date`;
-- each comparison's level and its bits: `name`, `name_bits`, then `company`, `address`, `phone`, `cif` and `birth`
-  alike.
+entity already. People fill in `decision`, and `why` if they like; its other columns are in
+[`matched`](#matched).
 
 ## People's decisions
 
@@ -159,6 +152,197 @@ The table `decisions` keeps each decision that changed its pair's standing, the 
 Each entity has its `entity`, its best `record`, `points`, `likely`, `rule`, `generators`, each comparison's level
 (`compared`), how many of its `records` were compared, and its fields (`shown`). With `--file`, `records` has a row for
 each entity found for each record asked about.
+
+## The run's tables
+
+Every table a run holds after a job, and the match table, with each column's BigQuery type. DuckDB holds the same
+columns. `tests/functional/test_jobs.py` builds a run and fails where this section and the run differ, so a change to a
+table changes this section in the same pull request.
+
+On BigQuery the dataset also holds, for a moment, the tables a job loads its files into (`input`, `given`), its mark
+and clones while it runs (`job_running`, `before__<table>`), and a lookup's answers (`looked_up`: `asked`, `asked_at`,
+`answer` as JSON). [Operations](operations.md#running-a-job-in-prod) says when each comes and goes.
+
+### `records`
+
+One row a record of the run, as `records.sql` leaves it: its fields standardized, a placeholder read as missing, and
+the copies that keys and comparisons read. Clustered by `id` on BigQuery, as lookups read it by ID.
+
+| Column | Type | Holds |
+|---|---|---|
+| `id` | STRING | the record's ID, read from `[input] id` |
+| `full_name`, `person_name`, `given_name`, `company_name`, `any_name` | STRING | the names, as the mapping fills them, standardized |
+| `address`, `address_code`, `postal_code`, `prefecture`, `city`, `town_code` | STRING | the address's fields, standardized |
+| `phone`, `other_phone` | STRING | the first phone, and a list's last where it differs |
+| `customer_id` | STRING | the customer ID (CIF), without its separators |
+| `birth_date` | STRING | the birth date as YYYYMMDD |
+| `customer` | STRING | who the record counts as where placeholders count customers: `c` and its customer ID, else `r` and its ID |
+| `batch` | INT64 | the batch that brought it: 0 for the build |
+| `person_name__kana_fold`, `given_name__kana_fold` | STRING | the name with its kana folded (`config.toml`'s folding) |
+| `company_name__nfkc_strip_legal_form_kana_fold` | STRING | the company name in NFKC, its legal form cut off, its kana folded |
+| `address__address` | STRING | the address in NFKC, 丁目, 番地 and 号 as hyphens, cut after its number, without spaces or prefecture |
+| `address__address_first3`, `postal_code__first3`, `any_name__initial` | STRING | the address copy's and the postal code's first three characters; a name's first |
+| `person_name__kana_fold_long_vowel` | STRING | the folded name with its long vowels written one way (オオ as オウ, エエ as エイ) |
+| `person_name__kana_fold_long_vowel_last3` | STRING | that name's last three characters |
+| `person_name__kana_fold_one_byte` | STRING | where the folded name is katakana alone: one byte a character, what the edit distances count |
+| `person_name__kana_fold_letters_lo`, `person_name__kana_fold_letters_hi` | INT64 | the katakana the name holds, as two bit masks: a bound on two names' Jaro–Winkler that costs no function call |
+
+### `set_aside`
+
+The latest batch's rows that can't be resolved ([what is set aside](#what-is-set-aside)): each of the input's columns,
+as given, and
+
+| Column | Type | Holds |
+|---|---|---|
+| `reason` | STRING | `no ID`, `already in the run` or `the same ID with different content` |
+
+### `placeholders`
+
+| Column | Type | Holds |
+|---|---|---|
+| `field` | STRING | the field: `person_name`, `company_name`, `address_code`, `address`, `phone`, `birth_date` or `customer_id` |
+| `value` | STRING | a value read as missing ([placeholders](#placeholders)) |
+| `n` | INT64 | the records that hold it |
+
+### `compared`
+
+A view: the columns of `records` that the fit and the scores read, so that BigQuery bills these alone. Each is as in
+[`records`](#records).
+
+| Column | Type | Holds |
+|---|---|---|
+| `id`, `person_name`, `full_name`, `company_name`, `address_code`, `postal_code`, `phone`, `other_phone`, `customer_id`, `birth_date` | STRING | the fields |
+| `given_name__kana_fold`, `person_name__kana_fold`, `person_name__kana_fold_long_vowel`, `person_name__kana_fold_one_byte`, `company_name__nfkc_strip_legal_form_kana_fold`, `address__address` | STRING | the copies |
+| `person_name__kana_fold_letters_lo`, `person_name__kana_fold_letters_hi` | INT64 | the name's letters |
+
+### `model`
+
+One row a level of a comparison. A missing side (level −1) has no row: it weighs 0 bits.
+
+| Column | Type | Holds |
+|---|---|---|
+| `comparison` | STRING | `name`, `company`, `address`, `phone`, `cif` or `birth` |
+| `position` | INT64 | the comparison's place in the model |
+| `gamma` | INT64 | the level, from the highest down to 0, the else level |
+| `label` | STRING | the level as people read it, such as `exact` |
+| `agreement` | STRING | `exact` (an equality alone), `fuzzy` (a distance or a similarity) or `else` |
+| `m`, `u` | FLOAT64 | how often the level occurs for one customer, and by chance, on the sample |
+| `file_m`, `file_u` | FLOAT64 | the same on the file the build scored |
+| `bits` | FLOAT64 | the level's weight, log₂(file_m / file_u), which a pair's points add |
+
+### `fit`
+
+One row: the build's model as a whole, which an update scores with.
+
+| Column | Type | Holds |
+|---|---|---|
+| `probability` | FLOAT64 | λ: how likely two records drawn at random are one customer |
+| `fit_records` | INT64 | the sample's records |
+| `records` | INT64 | the run's records when the model was learned |
+| `prior_bits` | FLOAT64 | the prior in bits at that size |
+| `notes`, `fitted` | STRING | as JSON: the notes report.txt reads; fit_model's whole answer |
+
+### `rule_keys`
+
+Each record's rule keys: the index that updates and lookups read by key. Clustered by `key` on BigQuery.
+
+| Column | Type | Holds |
+|---|---|---|
+| `i` | INT64 | the rule, by its place in `score.sql`'s `rules` |
+| `key` | STRING | the rule's fields of the record, joined |
+| `id` | STRING | the record's ID |
+
+### `every_key`
+
+Each record's keys of the generators the build's plan kept. Clustered by `key` on BigQuery.
+
+| Column | Type | Holds |
+|---|---|---|
+| `g` | INT64 | the generator, by its number in `score.sql`'s `generators` |
+| `key` | STRING | the key the generator makes of the record |
+| `id` | STRING | the record's ID |
+
+### `planned_keys`
+
+| Column | Type | Holds |
+|---|---|---|
+| `g` | INT64 | a generator the build's key plan kept: updates and lookups make only these keys |
+
+### `name_counts`
+
+Clustered by `person_name` on BigQuery.
+
+| Column | Type | Holds |
+|---|---|---|
+| `person_name` | STRING | a name |
+| `n` | INT64 | the records that hold it: the rarer, the more bits two records of that name get |
+
+### `cands`
+
+The latest batch's candidate pairs, which report.txt's KEYS reads.
+
+| Column | Type | Holds |
+|---|---|---|
+| `l`, `r` | STRING | the pair's IDs, the lower first |
+| `generators` | STRING | the generators whose keys listed it, joined by `+` |
+
+### `scored`
+
+Every pair the run kept, of every batch, each once.
+
+| Column | Type | Holds |
+|---|---|---|
+| `id_l`, `id_r` | STRING | the pair's IDs, the lower first |
+| `points` | FLOAT64 | its log₂ odds of being one customer |
+| `match_probability` | FLOAT64 | the same as a probability |
+| `generators` | STRING | the generators whose keys listed it |
+| `rule` | STRING | the first rule that pairs it, if one does |
+| `named` | BOOL | whether a name was compared |
+| `gamma_name`, `gamma_company`, `gamma_address`, `gamma_phone`, `gamma_cif`, `gamma_birth` | INT64 | its level of each comparison, −1 where a side is missing |
+
+### `decisions`
+
+Each decision that changed its pair's standing ([people's decisions](#peoples-decisions)). A build keeps it.
+
+| Column | Type | Holds |
+|---|---|---|
+| `id_l`, `id_r` | STRING | the pair's IDs, the lower first |
+| `decision` | STRING | `match` or `no_match` |
+| `why` | STRING | the reason people gave, if any |
+| `round` | INT64 | the call of the decide job that stored it |
+| `latest` | BOOL | whether it is the pair's latest decision: its standing |
+
+### `gold`
+
+The run's answer ([gold](#the-runs-answer-gold)). Clustered by `id` on BigQuery.
+
+| Column | Type | Holds |
+|---|---|---|
+| `id` | STRING | the record's ID |
+| `entity` | STRING | its entity, named by the smallest ID of its records |
+| `resolved_by` | STRING | `review` where people's decisions joined it, else empty |
+
+### `method`
+
+| Column | Type | Holds |
+|---|---|---|
+| `fingerprint` | STRING | the hash of the method that built the run, which every later job checks (`procedures.fingerprint`) |
+
+### `matched`
+
+The match table: a Parquet file on a PC, a table on BigQuery ([the match table](#the-match-table)).
+
+| Column | Type | Holds |
+|---|---|---|
+| `decision`, `why` | STRING | empty, for people to fill in |
+| `id_l`, `id_r` | STRING | the pair's IDs, the lower first |
+| `points`, `match_probability` | FLOAT64 | as in [`scored`](#scored) |
+| `rule`, `generators` | STRING | as in `scored` |
+| `named` | BOOL | whether a name was compared |
+| `household` | BOOL | whether it may be two people of one household: a label only, which changes no score |
+| `person_name_l`, `person_name_r`, `given_name_l`, `given_name_r`, `company_name_l`, `company_name_r`, `address_code_l`, `address_code_r`, `address_l`, `address_r`, `postal_code_l`, `postal_code_r`, `phone_l`, `phone_r`, `customer_id_l`, `customer_id_r`, `birth_date_l`, `birth_date_r` | STRING | each record's fields, side by side |
+| `name`, `company`, `address`, `phone`, `cif`, `birth` | STRING | the pair's level of each comparison, by its label |
+| `name_bits`, `company_bits`, `address_bits`, `phone_bits`, `cif_bits`, `birth_bits` | FLOAT64 | the bits each level earned |
 
 ## Generated data
 

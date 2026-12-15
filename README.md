@@ -101,8 +101,9 @@ The same SQL, and the model is learned there too: no PC takes part. [Run it by h
 
 ## The call tree
 
-Every function BigQuery runs, and what it calls. Grey is a SQL file, blue a SQL function, green Python, yellow
-JavaScript and dashed BigQuery's own. A pale box is opened elsewhere in its diagram, and a purple one in another.
+Every function BigQuery runs, and what it calls: the code level of the [architecture](docs/architecture.md)'s C4
+views. Grey is a SQL file, blue a SQL function, green Python, yellow JavaScript and dashed BigQuery's own. A pale box
+is opened elsewhere in its diagram, and a purple one in another.
 
 **1. The three jobs.** Read it top to bottom: `build` cleans your records, learns what each agreement is worth, scores
 the likely pairs and groups the confirmed ones into entities; `match` then lists the pairs for people to review, and
@@ -293,7 +294,7 @@ flowchart LR
 | To | Read |
 |---|---|
 | understand how it matches, and why so | [guide](docs/guide.md) |
-| see how it is built: every stage, table and engine | [architecture](docs/architecture.md) |
+| see how it is built (arc42 and C4): context, containers, runtime, deployment, tables, decisions | [architecture](docs/architecture.md) |
 | deploy and run it on BigQuery | [operations](docs/operations.md) |
 | run it by hand in the BigQuery console, no Python | [console](docs/console.md) |
 | run it from BigQuery Dataform | [dataform](docs/dataform.md) |
