@@ -10,7 +10,7 @@
 --      becomes one space.
 --    - Null tokens. A value written as a null token ([input] nulls), or made of spaces alone (any width), is missing.
 --    - Numbers. These fixes apply only in a column of numbers (numeric is TRUE; the mapping says which). A whole
---      number that a spreadsheet wrote as a float (12345.0) becomes its digits. A number cut short in E notation
+--      number written as a float (12345.0) becomes its digits. A number cut short in E notation
 --      (1.23E+11) is missing, because its digits are gone.
 --    In the comments below, SP stands for Python's whitespace (the characters str.strip removes). The regexes spell
 --    it as [\t-\r\x{1c}-\x{1f}\x{85}\p{Z}], \p{Z} being Unicode's space, line and paragraph separators.
