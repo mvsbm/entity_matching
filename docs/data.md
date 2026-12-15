@@ -2,15 +2,18 @@
 
 # Data
 
-What a run reads, what it makes of it, and what people give back. Every table a run holds is defined column by column
-in [the run's tables](#the-runs-tables); which stage writes and reads each is in
-[architecture](architecture.md#data-model-and-lineage).
+This reference is for users and developers who need the format of nayose's data. It says what a run reads, what it
+makes of the records, and what people give back. [The run's tables](#the-runs-tables) defines each table of a run
+column by column, and the [architecture](architecture.md#data-model-and-lineage) shows which stage writes and reads
+each table.
 
 ## The input
 
-Records as Parquet. On a PC, `build` and `update` take a file, a folder of them or a quoted glob, joined by column name.
-On BigQuery, the records are files in the bucket's `in/`, loaded into the table `input`, or, given no file, the table
-the mapping's `FROM` names. Text that isn't UTF-8 is refused.
+Where do the records come from? In the BigQuery console, the build reads the table `input_records`, which
+`data/console/run.sql` makes from the external tables ([console guide](console.md#2-build-a-smoke-run)). On a PC,
+`build` and `update` read Parquet files: a file, a folder of files or a quoted glob, joined by column name. There, text
+that isn't UTF-8 is refused. In the planned Jenkins setup, the job loads Parquet files from the bucket's `in/` into the
+table `input`.
 
 `nayose/config.toml` `[input]`:
 
@@ -55,14 +58,22 @@ takes the first of its columns that is filled:
 A record with neither code may still hold one name in both fields. It is kept once: in `company_name` if it has a
 written legal form, else in the person fields.
 
-**A mapping of your own** has the same form. On a PC, `NAYOSE_MAPPING` names its file; in prod it is the secret
-`nayose-mapping`. nayose checks it before anything runs (`check_mapping` in `nayose/method.py`), and says what to fix:
+**A mapping of your own** has the same form. For the console, `deploy/deploy.py --mapping FILE` builds it into
+`deploy.sql` ([console guide](console.md#another-table-or-other-columns)). On a PC, `NAYOSE_MAPPING` names its file. In
+the planned Jenkins setup, the secret `nayose-mapping` holds it.
 
-- It makes the temporary table `mapped`, one row a record. It writes no other table and makes no function, and its
-  temporary tables take names the method doesn't use.
-- A statement ends with a line ending in `;`, and a comment starts with `--`.
-- Each column is read through `read_value(column, numeric, @nulls)`, and one that isn't text is cast first.
-- A list column is read through `first_item(column)`. A bare `[1]` is refused, as BigQuery counts it from 0.
+The mapping makes the temporary table `mapped`, with one row per record. nayose checks the mapping before anything runs
+(`check_mapping` in `nayose/method.py`), and its message says what to fix. The check refuses a mapping that does any of
+these things:
+
+- It makes a function, or a statement other than a query or a temporary table.
+- It gives a temporary table the name of a table of the method.
+- It holds a `#` comment. A comment starts with `--`, and a statement ends with a line that ends in `;`.
+- It reads a list item by a bare number, such as `[1]`, because BigQuery counts from 0 there.
+
+The repository's mapping also keeps two forms that the check does not test. It reads each column through
+`read_value(column, numeric, @nulls)`, and it casts a column that isn't text first. It reads a list column through
+`first_item(column)`.
 
 ## How a value is read
 
@@ -77,9 +88,9 @@ written legal form, else in the person fields.
 - **numbers:** in a numeric column, `12345.0` is read as `12345`; one cut short in E notation (`1.23E+11`: its digits
   are gone) is missing.
 
-Each field is then standardized (`records.sql`, step 2), by the steps that suit it: NFKC, hiragana as katakana, a birth
-date's one-digit parts padded (1990/1/2 reads 19900102), and spaces and separators dropped. The copies that keys and
-comparisons read also have legal forms cut off and kana folded. A value left empty is missing.
+Then `records.sql` (step 2) standardizes each field by the steps that suit it. These are NFKC, hiragana written as
+katakana, the one-digit parts of a birth date padded (1990/1/2 reads 19900102), and spaces and separators dropped. The
+copies that keys and comparisons read also have legal forms cut off and kana folded. A value left empty is missing.
 
 ## What is set aside
 
@@ -106,9 +117,10 @@ all three of these hold:
 
 A `customer_id` value is one when it passes the first test alone.
 
-Placeholders stay with the run (the table `placeholders`), and each update counts them again over all its records. A
-record of the run that holds a value newly found to be one is made again without it, and its pairs are scored again.
-report.txt's SUMMARY notes each field's.
+Placeholders stay with the run (the table `placeholders`). An update counts them as a build of the same records would.
+A placeholder of the run stays one, even where a new build would no longer find it. When a value becomes a
+placeholder, each record of the run that holds it is made again without it, and its pairs are scored again. The
+section SUMMARY of report.txt notes the placeholders of each field.
 
 ## The run's answer: `gold`
 
@@ -149,14 +161,15 @@ The table `decisions` keeps each decision that changed its pair's standing, the 
 | `closest` | the nearest record, where no entity is shown |
 | `checked` | for each generator and rule: the records its keys found (`in_blocks`), `why` none, and the `oversized` blocks it sampled |
 
-Each entity has its `entity`, its best `record`, `points`, `likely`, `rule`, `generators`, each comparison's level
-(`compared`), how many of its `records` were compared, and its fields (`shown`). With `--file`, `records` has a row for
-each entity found for each record asked about.
+Each entity has its `entity`, its best `record`, `points`, `likely`, `rule` and `generators`. It also has each
+comparison's level (`compared`), how many of its `records` were compared, and its fields (`shown`). With `--file`,
+`records` has a row for each entity found for each record asked about.
 
 ## The run's tables
 
 Every table a run holds after a job, and the match table. `tests/functional/test_jobs.py` builds a run and fails where
-this section and the run differ: in the tables, their columns, their BigQuery types or their keys.
+this section and the run differ: in the tables, their columns, their types or their keys. The test builds on DuckDB, and
+it maps DuckDB's types to BigQuery's.
 `tests/standards/test_code.py` holds the clustering to the SQL. DuckDB holds the same columns, and clusters none.
 
 | Table | One row per | Key | Clustered by |
@@ -178,9 +191,11 @@ this section and the run differ: in the tables, their columns, their BigQuery ty
 | [`method`](#method) | build: one row | | |
 | [`matched`](#matched) | open pair at or above the threshold | `id_l`, `id_r` | |
 
-On BigQuery the dataset also holds, for a moment, the tables a job loads its files into (`input`, `given`), its mark
-and clones while it runs (`job_running`, `before__<table>`), and a lookup's answers (`looked_up`: `asked`, `asked_at`,
-`answer` as JSON). [Operations](operations.md#running-a-job-in-prod) says when each comes and goes.
+In the console, the dataset also holds `input_records`, which `run.sql` makes, and `given`, which people load and
+drop. In the planned Jenkins setup, `deploy/run.py` would add more tables to the dataset. These are the tables that a
+job loads its files into (`input`, `given`), and its mark and clones while it runs (`job_running`, `before__<table>`).
+They also include a lookup's answers (`looked_up`: `asked`, `asked_at` and `answer` as JSON).
+[Operations](operations.md#running-a-job-in-prod) says when each comes and goes.
 
 ### `records`
 
@@ -203,7 +218,7 @@ comparisons read.
 | `address__address_first3`, `postal_code__first3`, `any_name__initial` | STRING | the address copy's and the postal code's first three characters; a name's first |
 | `person_name__kana_fold_long_vowel` | STRING | the folded name with its long vowels written one way (オオ as オウ, エエ as エイ) |
 | `person_name__kana_fold_long_vowel_last3` | STRING | that name's last three characters |
-| `person_name__kana_fold_one_byte` | STRING | where the folded name is katakana alone: one byte a character, what the edit distances count |
+| `person_name__kana_fold_one_byte` | STRING | where the folded name is katakana alone: one byte per character, what the edit distances count |
 | `person_name__kana_fold_letters_lo`, `person_name__kana_fold_letters_hi` | INT64 | the katakana the name holds, as two bit masks: a bound on two names' Jaro–Winkler that costs no function call |
 
 ### `set_aside`
@@ -368,11 +383,11 @@ data/medallion/bronze/<split>.parquet    records as they arrive
 data/labels/<split>.parquet              each record's entity and household
 ```
 
-`--entities`, `--seed` and `--out DIR` write one unsplit `records.parquet` and `labels.parquet` instead. Work on the
-method never reads the `test` split. The tests and the benchmark generate their own.
+`--entities`, `--seed` and `--out DIR` write one unsplit `records.parquet` and `labels.parquet` instead. The tests and
+the benchmark generate their own records.
 
-Real data holds few clear duplicates, so the generator makes them rare, and prints how rare. Of its 11,950 true pairs
-(40,000 entities, 52,115 records):
+The generator makes clear duplicates rare (`config/generator.toml`), and it prints how rare. Of its 11,950 true pairs
+(41,578 entities, 52,115 records):
 
 | They share | Share of the true pairs |
 |---|---|
@@ -383,6 +398,6 @@ Real data holds few clear duplicates, so the generator makes them rare, and prin
 | the customer ID | 2.3% |
 | the birth date | 1.5% |
 | enough for the plainest rules: the customer ID and the name, or the name, address code and phone | 1.1% |
-| nothing: no field equal, and names that don't look alike | 11.3% |
+| nothing that the generator checks: no field equal (it doesn't check the birth date), and names that don't look alike | 11.3% |
 
-No method can find the last ones, so recall is read against the rest.
+nayose finds few of the last ones, because the two records share no checked field and their names don't look alike.
