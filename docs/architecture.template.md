@@ -1673,7 +1673,8 @@ setup, so a setup that lacks a decision skips its number.
 
 The records must stay in BigQuery, and some of the work is hard to express in SQL. So every job executes on BigQuery,
 and Python functions learn the model, choose the key plan and link the entities. As a consequence, nothing outside
-BigQuery needs to be operated. A Python function takes 13 to 15 seconds to start ([performance](performance.md)).
+BigQuery needs to be operated. A Python function takes time to start, whatever its input
+([performance](performance.md#what-more-slots-shorten)).
 Status: in effect. Source: commit f753e2c for the learning of the model, and `nayose/procedures.py` for the Python
 functions.
 <!-- /only -->
@@ -1747,7 +1748,8 @@ the code. Status: in effect. Source: pull request #311.
 
 BigQuery has one string distance of its own, `EDIT_DISTANCE`. So the Levenshtein distance uses it, and the other
 distances (Jaro–Winkler, Damerau–Levenshtein and Hamming) are JavaScript functions in `comparisons.js`. As a
-consequence, a statement that calls these functions takes 20 to 30 slot-seconds ([performance](performance.md)).
+consequence, a statement that calls these functions uses slot time even when it compares few pairs
+([performance](performance.md#what-a-job-bills)).
 Cheap tests, such as equality and the lengths, come first, so most pairs never reach the JavaScript. Status: in
 effect. Source: `nayose/engines.py`.
 <!-- /only -->
@@ -1820,15 +1822,8 @@ required response and the test or the measurement that checks it.
 <!-- only: console -->
 No test checks goal 2 in this setup. The goal follows from decision 1, which keeps every step inside BigQuery.
 <!-- /only -->
-<!-- only: bigquery -->
-For goal 4, [performance](performance.md#a-run-of-127-million-records) gives one estimate, made by hand with
-`scripts/estimate_cost.py` on a generated file. By that estimate, a build of 1.27 million records bills 11.1 GB, and an
-update of 9,839 records bills 3.2 GB.
-<!-- /only -->
-<!-- only: pc -->
-For goal 4, [performance](performance.md#memory-and-disk-on-a-pc) gives one measurement made by hand. A build of 1.26
-million records took 33 seconds with its report, at a DuckDB memory limit of 8 GB.
-<!-- /only -->
+For goal 4, [performance](performance.md#how-the-work-grows) gives how the work of each stage grows with the records,
+in big-O notation. It gives no measured cost, because the cost depends on the keys and the pairs of the real records.
 
 ## 11. Risks and technical debt
 

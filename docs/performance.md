@@ -2,89 +2,91 @@
 
 # Performance
 
-This reference is for users who plan what nayose costs, and for developers who change the SQL. It gives the cost of
-each job, says how the cost is estimated, and lists what keeps it low. BigQuery bills the bytes that a query reads (on
-demand) or the slot time that it uses (capacity). On a PC, the cost is time and memory.
+This reference is for users who plan the BigQuery resources of nayose, and for developers who change the SQL. It says
+how the work of each stage grows with the records, and which part of that work more slots can shorten. It gives no
+bytes, seconds or prices. Those depend on the keys and the pairs that the real records make, and generated records
+make other keys and pairs.
 
-## A run of 1.27 million records
+## How the work grows
 
-The table gives estimates for a generated file shaped as the real input: 1,270,000 records and 184 columns, 174 of
-them lists. `scripts/estimate_cost.py` estimated the bytes, rows and calls on DuckDB, and the seconds are DuckDB's on a
-PC with 16 threads and `memory_limit=8GB`. They were measured for commit 8f4bb82, on 2026-12-11.
-
-| Stage | BigQuery would bill (estimate) | Rows handled | JavaScript calls | On the PC |
-|---|---|---|---|---|
-| records | 0.90 GB | 153M | 0 | 6.0 s |
-| fit | 0.89 GB | 651M | 0.32M | 7.6 s |
-| score | 9.23 GB | 1,489M | 0.54M | 11.0 s |
-| decide | 0.04 GB | 8M | 0 | 0.2 s |
-| **build** | **11.1 GB** | **2,300M** | **0.86M** | **24.7 s** |
-| match from −7 points | 0.29 GB | 24M | 0.001M | 1.2 s |
-| update, 9,839 new records | 3.2 GB | 163M | 0.01M | 3.4 s |
-
-At $6.25 a TiB, the US list price (a region's price differs), that build would cost about $0.06, the match $0.002 and
-the update $0.02. By the same estimate, a build and a match of 100,000 records would bill about 1.5 GB.
-
-- **A build grows more slowly than the file** at the sizes of [the benchmark](../reports/benchmark.md), because the fit
-  hardly grows. From 13,019 to 77,926 records, the fit took 4.75 s and then 5.44 s, while the scores grew with the
-  pairs.
-- **An update is cheap in work, less so in bytes.** Only the pairs touching its batch are scored, but BigQuery reads the
-  whole key index to find them.
-- **A lookup** takes about a second on the PC. On BigQuery it bills little for its record, but at least 10 MB for each
-  table a statement reads.
-
-## Memory and disk on a PC
-
-The table below was measured for commit 8f4bb82 too.
-
-| `memory_limit` | Build, with its report | Peak memory |
-|---|---|---|
-| 8 GB | 33 s | 6.4 GB |
-| 4 GB | 41 s | 4.5 GB |
-| 2 GB | 47 s | 2.6 GB |
-
-Each build read the same 1.26 million records. Without `--compute memory_limit=…`, the limit is a quarter of the
-machine's memory. Past the limit, DuckDB spills to `temp_directory`, so a smaller limit makes a build slower.
-`run.duckdb` took 1.1 GB, and most jobs need room for one more copy of it. The input is read in place, never copied.
-
-## On BigQuery itself
-
-Runs on a BigQuery sandbox showed what the bytes don't (commit 9741707, on 2026-11-25):
-
-- **A small job's time is the time of its statements.** Each statement waits about 1.2 s to be scheduled. So a build
-  took 3 to 4 minutes, whether it held 386 records or 37,619. An update took about two and a half minutes, a decide
-  half a minute and a match 6 seconds.
-- **A Python function takes 13 to 15 s to start:** the model's in a build, the entities' in a decide.
-- **A statement that calls the JavaScript comparisons takes 20 to 30 slot-seconds** whatever it compares, then about
-  1.6 ms a pair.
-- **`scripts/estimate_cost.py` was 4% above** what BigQuery billed, on one build of 37,619 records with report.sql left
-  out: 1,198 MB estimated against 1,150 MB billed. The estimator has changed since.
-
-## The symbols
+How much work does each stage do? The second table gives it in big-O notation, with the symbols of the first table.
 
 | Symbol | Meaning |
 |---|---|
-| N, Δ | the run's records; the batch's (a build: Δ = N) |
-| n | the records the model is learned on (`[fit] fit_records`, 125,000) |
-| S | the pairs u is sampled on (`[fit] u_max_pairs`, about 10 million) |
+| N, Δ | the records of the run, and those of the batch (in a build, Δ = N) |
+| n | the records that the model is learned on (`[fit] fit_records`) |
+| S | the pairs that u is sampled on (`[fit] u_max_pairs`) |
 | L | the characters in a name or an address |
-| K | the comparisons (6) |
+| K | the comparisons of a pair: name, company, address, phone, CIF number and birth date |
 | F | the fields |
-| G | the keys a record has: one a generator, and L + 1 a deletion generator |
-| b | the pairs one record's keys list |
-| C, C_Δ | the candidate pairs; those touching the batch |
-| P_em | the pairs EM learns from: the sample's that share a phone, an address, a birth date or a name |
-| D, P | people's decisions; the pairs a match table holds |
+| G | the keys of one record: one per generator, and L + 1 per deletion generator |
+| b | the pairs that one record's keys list |
+| C, C_Δ | the candidate pairs, and those that touch the batch |
+| P_em | the pairs that EM learns from: the sample's pairs that share a phone, an address, a birth date or a name |
+| D, P | the match decisions of people, and the pairs that a match table holds |
+| p | the slots that a statement gets |
 
 | Stage | Grows like | Why |
 |---|---|---|
-| records | O(Δ·L) + O(N) | each new record is standardized; placeholders are counted over the run |
-| fit | O(n + P_em·K) + O(N + S·K) | EM on a fixed sample; u counted on the file, or sampled |
-| score | O(Δ·b + C_Δ·K·L²) + O(N·L) | the batch's blocks are joined and their pairs compared; the key index is read |
-| decide | O(D + N) | connected components, then every record placed |
-| match | O(C + P·F) | the scored pairs read, those kept joined to their records |
-| lookup | O(G) + O(b + C·K·L²) | one record's keys, its blocks' records, its scores |
-| report | O(N·F) + O(C) | each field's fill; the pairs by band |
+| records | O(Δ·L) + O(N) | Each new record is standardized, and placeholders are counted over the whole run. |
+| fit | O(n + P_em·K) + O(N + S·K) | EM learns on a sample of fixed size. u is counted on the file, or on a sample of pairs. |
+| score | O(Δ·b + C_Δ·K·L²) + O(N·G) | The batch's blocks are joined, and their pairs are compared. The whole key index is read. |
+| decide | O(D log D) + O(N) | The match decisions are linked into entities, and then every record is placed. |
+| match | O(C + P·F + P log P) | The scored pairs are read, those kept are joined to their records, and they are sorted. |
+| lookup | O(G + b·K·L²) | One record's keys find the records of its blocks, and each of those is compared with it. |
+| report | O(N·F) + O(C) | Each field's fill is counted, and so are the pairs of each band of points. |
+
+## What more slots shorten
+
+A **slot** is a unit of compute in BigQuery. BigQuery splits a statement into stages, and it spreads the units of work
+of a stage over the slots that it has ([slots](https://cloud.google.com/bigquery/docs/slots)). So with p slots, the
+work that the slots share takes at best 1/p of the time that one slot would take. Three parts of a job don't get
+shorter with more slots:
+
+- **The wait of each statement.** A job runs its statements one after another, and each statement waits to be
+  scheduled. On a BigQuery sandbox, this wait made up most of the time of a job on few records (commit 9741707).
+- **The start of a Python function.** A Python function takes time to start, whatever its input (commit 9741707).
+- **The work of one call.** Each Python function is called once, on one row that holds its whole input. So one worker
+  does that work.
+
+| Stage | Work that the slots share | Work of one call | Time with p slots |
+|---|---|---|---|
+| records | All of the work. | None. | O((Δ·L + N) / p) |
+| fit | The sample, the pairs and the counts of their levels. | `fit_model` runs EM on the counts of each pattern of levels. That number doesn't grow with the records. | O((n + P_em·K + N + S·K) / p), plus a part that doesn't grow |
+| score | The keys, the blocks, the candidate pairs and their comparisons. | `plan_keys` chooses keys from the model's levels and the generators. Their number doesn't grow with the records. | O((Δ·b + C_Δ·K·L² + N·G) / p), plus a part that doesn't grow |
+| decide | Placing every record. | `entities_of` links every match decision, in O(D log D). | O(N / p) + O(D log D) |
+| match | Reading the pairs, and joining them to their records. | None. | O((C + P·F) / p), plus the sort of P pairs |
+| report | All of the work. | None. | O((N·F + C) / p) |
+
+So the slots share the comparisons of the candidate pairs, which grow with the pairs. The linking of the entities also
+grows with the data, but one call does it, so the slots don't share it. `decide.sql` names the way past that limit:
+past millions of decisions, the entities would be computed in SQL.
+
+The match job also sorts every pair that it keeps, with no `LIMIT`. Google advises against such a sort of a very large
+result, because the query can fail with *Resources exceeded*
+([compute](https://cloud.google.com/bigquery/docs/best-practices-performance-compute)).
+
+How does a project get more slots? With on-demand pricing, BigQuery chooses how many slots a query uses, up to a limit
+per project, and nobody can add more. With capacity pricing, a reservation sets the slots: a baseline that is always
+there, and a maximum up to which autoscaling adds slots ([slots](https://cloud.google.com/bigquery/docs/slots)).
+Running two jobs at once is no way to go faster, because two jobs at once can lose people's decisions
+([console](console.md#run-one-job-at-a-time)).
+
+## What a job bills
+
+On-demand pricing bills the data in the columns that each statement reads
+([pricing](https://cloud.google.com/bigquery/pricing)). So more slots change the time of a job, but not its bill. A
+statement's bytes grow with the tables that it reads, not with the work that it does. For example, an update reads the
+whole key index, O(N·G), even for a small batch. Capacity pricing bills the slots of the reservation over time instead.
+There, each statement that calls the JavaScript comparisons uses slot time, even when it compares few pairs
+(commit 9741707).
+
+## Memory and disk on a PC
+
+The PC setup is planned. Without `--compute memory_limit=…`, DuckDB's memory limit is a quarter of the machine's memory
+(`MEMORY_LIMIT` in `nayose/engines.py`). Past the limit, DuckDB spills to `temp_directory`, so a smaller limit makes a
+build slower (commit 8f4bb82). Most jobs need disk for one more copy of `run.duckdb`. The input is read in place, and
+never copied.
 
 ## Measuring BigQuery's cost on DuckDB
 

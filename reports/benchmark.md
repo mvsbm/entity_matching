@@ -23,8 +23,8 @@ are the model's links between two true entities, and `expected_false` the false 
 ## Quality: by threshold
 
 The first scenario's test split, as a match run at each threshold lists its pairs (every scored pair at it or above),
-decided by reviewers who take each true pair it lists and no other. `pairs` is what they review: `true` pairs,
-`household` pairs (two people of one household) and `false` ones. `recall` is what their decisions give, by transitive
+where each true pair it lists is decided a match and no other pair is. `pairs` is what it lists: `true` pairs,
+`household` pairs (two people of one household) and `false` ones. `recall` is what those decisions give, by transitive
 closure. The last row takes every true pair the keys or the rules found, whatever its points: what the scores lose below
 `keep_from` (-7 points), where the run keeps no pair, and the most any threshold can reach; the rest of the
 true pairs no key or rule finds.
