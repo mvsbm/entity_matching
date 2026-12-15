@@ -497,7 +497,6 @@ returns JSON.
 | `cl_levenshtein_cut`, `cl_damerau_levenshtein_cut`, `cl_jaro_winkler_cut` and `cl_hamming_cut` | Compare two strings. | In: two strings and a threshold. Out: the distance or the similarity. |
 | `fit_model` (`fit_model.py`) | Learns the model. | In: the counts that `fit.sql` makes, and the settings of `[fit]`. Out: the model. |
 | `plan_keys` (`plan_keys.py`) | Chooses the key plan. | In: the patterns of comparison levels and the key types. Out: the key types to keep. |
-| `entities_of` (`entities_of.py`) | Links the records into entities. | In: the pairs whose latest decision is `match`. Out: each record's entity. |
 
 <!-- only: bigquery -->
 On BigQuery, `cl_levenshtein_cut` uses BigQuery's own `EDIT_DISTANCE`, and the other string comparisons are
@@ -524,7 +523,7 @@ title: "Component diagram of the deploy script"
 ---
 flowchart LR
   files[("Method files [Component: SQL and TOML files]<br/>sql/*.sql, config.toml and mapping.sql")]
-  sources[("Function sources [Component: Python and JavaScript files]<br/>fit_model.py, plan_keys.py,<br/>entities_of.py and comparisons.js")]
+  sources[("Function sources [Component: Python and JavaScript files]<br/>fit_model.py, plan_keys.py<br/>and comparisons.js")]
   subgraph container ["Deploy script [Container: Python]"]
     method["Method [Component: Python module]<br/>method.py prepares a stage's statements"]
     writer["Procedure writer [Component: Python module]<br/>procedures.py, with the fingerprint"]
@@ -664,9 +663,6 @@ flowchart LR
   n0 --> n36[/"decide.sql<br/>link into entities"/]:::file
   n36 --> n37["blank"]:::again
   n36 --> n38["trimmed"]:::again
-  n36 --> n39["entities_of"]:::sql
-  n39 --> n40("of"):::py
-  n40 --> n41("root"):::py
   n0 --> n42[/"report.sql<br/>count"/]:::file
   n42 --> n43["er_hash"]:::again
   n44(["match"]):::job
@@ -1525,14 +1521,18 @@ of that name is in scope. `tests/standards/test_code.py` checks this.
 
 <!-- /only -->
 Some statements are needed only in some cases. Such a statement has an **execution condition** in the comment above
-it: `-- when: <condition>`, a SQL condition on the job's values and tables.
+it: `-- when: <condition>`, a SQL condition on the job's values and tables. One statement repeats instead: the
+linking of the entities in `decide.sql`. It has `-- while: <condition>`, and it executes again for as long as the
+condition holds.
 
 <!-- only: pc -->
-On DuckDB, the job skips the statement when the condition is false.
+On DuckDB, the job skips the statement when the condition is false, and repeats it while a `-- while:` condition
+holds.
 <!-- /only -->
 <!-- only: bigquery -->
-On BigQuery, the deploy wraps the statement in `IF … THEN … END IF`. The deploy decides a condition that depends on
-fixed values alone. A condition that several statements share is evaluated once.
+On BigQuery, the deploy wraps the statement in `IF … THEN … END IF`, or in `WHILE … DO … END WHILE` for a `-- while:`
+condition. The deploy decides a condition that depends on fixed values alone. A condition that several statements
+share is evaluated once.
 <!-- /only -->
 
 <!-- only: pc -->
@@ -1557,7 +1557,7 @@ The SQL calls each function by one name, and each database has its own version o
 | `first_item`, which returns the first item of a list column that is not NULL | A subquery over `UNNEST … WITH OFFSET` | A macro over `list_any_value` |
 | `row_hash`, which tells whether two rows are identical | `FARM_FINGERPRINT` of the row as JSON | `hash` of the row. The two hashes differ, and each one is compared within one run only. |
 | `nfkc` | `NORMALIZE(x, NFKC)` | Arrow's `utf8_normalize` |
-| `fit_model`, `plan_keys` and `entities_of` | A Python function that contains its whole module | The function of the same module |
+| `fit_model` and `plan_keys` | A Python function that contains its whole module | The function of the same module |
 <!-- /only -->
 
 ### Testing
@@ -1943,7 +1943,7 @@ The glossary lists the terms that the document defines, in alphabetical order.
 | DuckDB | A database that works inside the Python process. <!-- only: pc -->nayose uses it on a PC and in the tests.<!-- /only --><!-- only: console -->The tests use it in place of BigQuery.<!-- /only --> |
 | entity | The records that belong to one customer. Its ID is the smallest record ID among its records. |
 | entity table | The table `gold`, which gives each record its entity. |
-| execution condition | A comment `-- when: <condition>` above a SQL statement, which says when the statement executes. |
+| execution condition | A comment `-- when: <condition>` above a SQL statement, which says when the statement executes, or `-- while: <condition>`, which says how long it repeats. |
 | field | One fact in a record, such as a name, an address or a phone number. |
 | input table | The table that a build or an update reads the records from<!-- only: console -->, `input_records`<!-- /only --><!-- only: local -->, `input`<!-- /only -->. The decide job reads the table `given`. |
 | job | One operation on a run<!-- only: pc jenkins -->, except a lookup<!-- /only -->: build, update, match or decide. |

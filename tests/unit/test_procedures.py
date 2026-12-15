@@ -48,7 +48,7 @@ def test_every_body_is_within_bigquery_s_limit() -> None:
         for _, body in re.findall(r"AS r(\'{3}|\"{3})([\s\S]*)\1", sql)
     }
 
-    assert {"fit_model", "plan_keys", "entities_of"} < bodies.keys()
+    assert {"fit_model", "plan_keys"} < bodies.keys()
     assert {name: len(body.encode()) for name, body in bodies.items() if len(body.encode()) > 32_768} == {}
 
 
@@ -89,7 +89,6 @@ def test_every_call_of_a_function_names_its_dataset(procedures: dict[str, str], 
         assert bare == [], f"{name} calls them without the dataset"
 
     assert "`p.run`.fit_model(" in procedures["build"]
-    assert "`p.run`.entities_of(" in procedures["decide"]
     assert "`p.run`.cl_jaro_winkler_cut(" in sql_functions["name_score"]
 
 
@@ -241,6 +240,16 @@ def test_a_condition_is_decided_as_far_as_the_deploy_knows_its_values(condition:
 
 def test_a_statement_that_never_runs_is_left_out() -> None:
     assert in_procedure("-- when: @lookup\nSELECT 1", "p.run", set(), KNOWN) is None
+
+
+def test_a_statement_that_repeats_is_a_while_loop() -> None:
+    sql = "-- while: EXISTS (SELECT 1 FROM t WHERE moved)\nCREATE OR REPLACE TEMP TABLE t AS SELECT * FROM t"
+
+    said = in_procedure(sql, "p.run", {"t"}, {})
+
+    assert said == (
+        "WHILE EXISTS (SELECT 1 FROM t WHERE moved) DO\nCREATE OR REPLACE TEMP TABLE t AS SELECT * FROM t;\nEND WHILE"
+    )
 
 
 def test_a_statement_that_always_runs_has_no_condition(procedures: dict[str, str]) -> None:

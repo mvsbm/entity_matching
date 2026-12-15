@@ -4,8 +4,8 @@
 A procedure is its job's stages' statements in order, as the SQL files hold them, made for BigQuery: each of the
 run's tables named with its dataset (in_dataset), each @value a declared variable, each -- when: an IF, decided at
 the deploy where it reads only a declared TRUE or FALSE (folded) and asked once where IFs ask it again
-(queried_once). deploy/deploy.py runs what these return; the engines (engines.py) run the statements here and
-on DuckDB alike. For example, score.sql's
+(queried_once), and each -- while: a WHILE. deploy/deploy.py runs what these return; the engines (engines.py) run
+the statements here and on DuckDB alike. For example, score.sql's
 
     -- when: NOT @lookup AND EXISTS (SELECT 1 FROM this_batch WHERE batch = 0)
     CREATE OR REPLACE TEMP TABLE rule_blocks AS ... FROM rule_keys ...
@@ -51,8 +51,7 @@ def functions(dataset: str) -> list[str]:
 
     They are: each comparison of FUNCTIONS, as cl_<name>_cut, over BigQuery's own function (BUILT_IN) or in JavaScript
     (its whole score, the threshold unread); the portable hash er_hash; first_item and row_hash, for the mapping; nfkc;
-    and the Python UDFs, EM's fit_model, score's plan_keys and decide's entities_of, each the whole source of the module
-    of its name.
+    and the Python UDFs, EM's fit_model and score's plan_keys, each the whole source of the module of its name.
     """
     library = COMPARISONS_JS.read_text(encoding="utf-8")
     out = []
@@ -77,7 +76,6 @@ def functions(dataset: str) -> list[str]:
     python_udfs = (
         ("fit_model", "counts STRING, settings STRING, given_fit STRING", "fit"),
         ("plan_keys", "given STRING", "plan"),
-        ("entities_of", "pairs STRING", "of"),
     )
     for name, args, entry in python_udfs:
         source = (method.HERE / f"{name}.py").read_text(
@@ -197,9 +195,9 @@ def job_statements(
     """Return one job's statements for its procedure, the values they read, and the run's tables they write.
 
     Each statement is as the procedure runs it (in_procedure), or left out where its `-- when:` condition is false
-    whatever the run holds. A CREATE TEMP FUNCTION is left out: sql_functions makes it a function of the dataset. A
-    NEW_RUN stage's statements are one IF v_new_run block. The tables written are the run's (run_table_written), in
-    the order first written.
+    whatever the run holds, and a statement with a `-- while:` condition is a WHILE loop. A CREATE TEMP FUNCTION is
+    left out: sql_functions makes it a function of the dataset. A NEW_RUN stage's statements are one IF v_new_run
+    block. The tables written are the run's (run_table_written), in the order first written.
     """
     declared: Values = {}
     own: dict[str, list[str]] = {}
@@ -225,27 +223,31 @@ def job_statements(
 def in_procedure(sql: str, dataset: str, temp: set[str], known: dict[str, bool]) -> str | None:
     """Return a stage's statement as its procedure runs it, or None where it never runs there.
 
-    Each @name becomes v_name, in the code and in its -- comments, where a `-- when:` condition is read from, but never
+    Each @name becomes v_name, in the code and in its -- comments, where a condition is read from, but never
     in a string, a quoted name or a /* */ comment, which run_statement leaves as written too. Each of the run's
     tables is named with its dataset (in_dataset); the job's temporary tables (`temp`) aren't.
 
     A statement with a `-- when:` condition is wrapped in IF ... END IF, its condition first given each value the
     procedure declares as TRUE or FALSE (`known`, v_name: value), as folded() does: a condition then always true needs
     no IF, and a statement whose condition is always false is left out. BigQuery runs each other condition as a query
-    of its own, about a second.
+    of its own, about a second. A statement with a `-- while:` condition is wrapped in WHILE ... END WHILE, its
+    condition as written, as it changes from one pass to the next.
     """
     sql = in_dataset(VALUE_OR_NOT_CODE.sub(as_variable, sql), dataset, temp)
     # the condition is a -- comment, which in_dataset leaves: its tables get the dataset further down
-    guard: str | bool | None = method.when(sql)
-    if isinstance(guard, str):  # the -- when: line is dropped: the IF says the condition, or the deploy has decided it
-        lead = method.lead_of(sql)
-        sql = re.sub(r"^[ \t]*--\s*when:.*\n", "", lead, count=1, flags=re.M | re.I) + sql[len(lead) :]
-        guard = folded(guard, known)
-        if guard is False:
-            return None
-        if guard is not True:
-            return f"IF {in_dataset(f'SELECT {guard}', dataset, temp).removeprefix('SELECT ')} THEN\n{sql};\nEND IF"
-    return sql
+    condition = method.when(sql)
+    if condition is None:
+        return sql
+    loop = method.repeats(sql)
+    lead = method.lead_of(sql)  # the condition's line is dropped: the IF says it, or the deploy has decided it
+    sql = re.sub(r"^[ \t]*--\s*(?:when|while):.*\n", "", lead, count=1, flags=re.M | re.I) + sql[len(lead) :]
+    guard = condition if loop else folded(condition, known)
+    if guard is False:
+        return None
+    if guard is True:
+        return sql
+    test = in_dataset(f"SELECT {guard}", dataset, temp).removeprefix("SELECT ")
+    return f"WHILE {test} DO\n{sql};\nEND WHILE" if loop else f"IF {test} THEN\n{sql};\nEND IF"
 
 
 IF_BLOCK = re.compile(r"IF ([\s\S]*?) THEN\n([\s\S]*);\nEND IF")  # a statement under its condition (in_procedure)

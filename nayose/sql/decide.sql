@@ -1,10 +1,10 @@
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
--- (entities_of, entities_of.py), and each is named by its smallest ID. So a later no_match on a pair parts what
--- only that pair joined. Nothing merges by itself, so a record that no decision joins is an entity alone. A build and
--- an update run this file without @given, to make their entities from the decisions the run holds: they skip
--- sections 1 and 2, which read given. O(D + N) for D decisions.
+-- (section 3), and each is named by its smallest ID. So a later no_match on a pair parts what only that pair joined.
+-- Nothing merges by itself, so a record that no decision joins is an entity alone. A build and an update run this file
+-- without @given, to make their entities from the decisions the run holds: they skip sections 1 and 2, which read
+-- given. O(R·D + N) for D decisions and R passes of section 3.
 --
 -- Reads: given, the job's table of id_l, id_r, decision and why (with @given alone), records, and decisions if the
 -- run has any.
@@ -75,19 +75,30 @@ SELECT *, ROW_NUMBER() OVER (PARTITION BY id_l, id_r ORDER BY round DESC) = 1 AS
 -- 3. Each record is its own entity until the pairs whose latest decision is match join it to others. Only pairs of
 --    this run's records join, because a decision kept from an earlier run may name records the run no longer holds.
 --    resolved_by is review if people's decisions put the record with another record.
--- shortcut: entities_of takes every match decision in one call, a few MB for each 100,000 decisions. Past millions of
--- decisions, compute the components by label propagation in SQL.
 
--- joined is a table, not a WITH in gold: gold reads placed twice, and BigQuery runs a WITH once each time it is read.
-CREATE OR REPLACE TEMP TABLE joined AS  -- each record that a match decision joins, with its entity
--- asked holds what entities_of is asked, as one JSON text: the pairs whose latest decision is match, both of whose
--- records the run holds.
-WITH asked AS (
-  SELECT TO_JSON_STRING(STRUCT(ARRAY_AGG(STRUCT(d.id_l AS l, d.id_r AS r)) AS pairs)) AS pairs FROM decisions AS d
-  WHERE d.latest AND d.decision = 'match' AND d.id_l IN (SELECT id FROM records) AND d.id_r IN (SELECT id FROM records)
+-- links holds each of those pairs both ways, so that a record finds all its neighbours in one column.
+CREATE OR REPLACE TEMP TABLE links AS
+SELECT IF(way, d.id_l, d.id_r) AS id, IF(way, d.id_r, d.id_l) AS other
+FROM decisions AS d, UNNEST([TRUE, FALSE]) AS way
+WHERE d.latest AND d.decision = 'match' AND d.id_l IN (SELECT id FROM records) AND d.id_r IN (SELECT id FROM records);
+
+-- joined starts with each record that links names as its own entity. moved says that the last pass changed it.
+CREATE OR REPLACE TEMP TABLE joined AS SELECT DISTINCT id, id AS entity, TRUE AS moved FROM links;
+
+-- In each pass, a record takes the smallest entity among its own and its neighbours'. It then takes the entity that
+-- the record of that ID held, which shortens a long chain. The passes stop when no entity moves, and each record then
+-- holds its component's smallest ID. Every pass is a join and a GROUP BY, which BigQuery spreads over its slots. The
+-- passes are at most one more than the longest of the shortest paths between two records of one entity, in links.
+-- while: EXISTS (SELECT 1 FROM joined WHERE moved)
+CREATE OR REPLACE TEMP TABLE joined AS
+WITH nearest AS (  -- the smallest entity among a record's neighbours
+  SELECT l.id, MIN(n.entity) AS entity FROM links AS l JOIN joined AS n ON l.other = n.id GROUP BY l.id
+),
+hooked AS (
+  SELECT o.id, o.entity AS was, LEAST(o.entity, m.entity) AS entity FROM joined AS o JOIN nearest AS m ON o.id = m.id
 )
-SELECT JSON_VALUE(e, '$.id') AS id, JSON_VALUE(e, '$.entity') AS entity
-FROM asked, UNNEST(JSON_QUERY_ARRAY(entities_of(asked.pairs))) AS e;
+SELECT h.id, LEAST(h.entity, j.entity) AS entity, LEAST(h.entity, j.entity) < h.was AS moved
+FROM hooked AS h JOIN joined AS j ON h.entity = j.id;
 
 CREATE OR REPLACE TABLE gold CLUSTER BY id AS  -- a lookup reads gold by its records' IDs
 WITH placed AS (

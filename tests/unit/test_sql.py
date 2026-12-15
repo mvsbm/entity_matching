@@ -164,6 +164,8 @@ def test_a_condition_is_a_line_of_the_leading_comments(sql: str, condition: str 
         ("-- when: @a\n-- when: @b\nSELECT 1", "one condition at most"),
         ("SELECT 1\n-- when: @a\nFROM t", "stands in its leading comments"),
         ("-- when: @a\nCREATE TEMP FUNCTION f(x INT64) AS (x)", "a function holds no condition"),
+        ("-- while:\nSELECT 1", "a -- while: line holds a condition"),
+        ("-- while: -- of the last pass\nSELECT 1", "a -- while: line holds a condition"),
     ],
 )
 def test_a_condition_anywhere_else_is_refused(sql: str, why: str) -> None:
@@ -224,7 +226,7 @@ def test_a_change_of_code_or_value_moves_the_fingerprint(one_stage: Path, file: 
 
 
 def test_a_change_of_a_deployed_function_moves_the_fingerprint(monkeypatch: pytest.MonkeyPatch) -> None:
-    """fit_model.py, plan_keys.py, entities_of.py and comparisons.js are code of the method too."""
+    """fit_model.py, plan_keys.py and comparisons.js are code of the method too."""
     before = fingerprint()
 
     monkeypatch.setattr(nayose.procedures, "functions", lambda dataset: ["CREATE FUNCTION another"])

@@ -24,6 +24,7 @@ How much work does each stage do? The second table gives it in big-O notation, w
 | C, C_Δ | the candidate pairs, and those that touch the batch |
 | P_em | the pairs that EM learns from: the sample's pairs that share a phone, an address, a birth date or a name |
 | D, P | the match decisions of people, and the pairs that a match table holds |
+| R | the passes that link the entities: at most one more than the longest of the shortest paths between two records of one entity, in links |
 | p | the slots that a statement gets |
 
 | Stage | Grows like | Why |
@@ -31,7 +32,7 @@ How much work does each stage do? The second table gives it in big-O notation, w
 | records | O(Δ·L) + O(N) | Each new record is standardized, and placeholders are counted over the whole run. |
 | fit | O(n + P_em·K) + O(N + S·K) | EM learns on a sample of fixed size. u is counted on the file, or on a sample of pairs. |
 | score | O(Δ·b + C_Δ·K·L²) + O(N·G) | The batch's blocks are joined, and their pairs are compared. The whole key index is read. |
-| decide | O(D log D) + O(N) | The match decisions are linked into entities, and then every record is placed. |
+| decide | O(R·D) + O(N) | The match decisions are linked into entities, pass by pass, and then every record is placed. |
 | match | O(C + P·F) | The scored pairs are read, and those kept are joined to their records. |
 | lookup | O(G + b·K·L²) | One record's keys find the records of its blocks, and each of those is compared with it. |
 | report | O(N·F) + O(C) | Each field's fill is counted, and so are the pairs of each band of points. |
@@ -54,13 +55,12 @@ shorter with more slots:
 | records | All of the work. | None. | O((Δ·L + N) / p) |
 | fit | The sample, the pairs and the counts of their levels. | `fit_model` runs EM on the counts of each pattern of levels. That number doesn't grow with the records. | O((n + P_em·K + N + S·K) / p), plus a part that doesn't grow |
 | score | The keys, the blocks, the candidate pairs and their comparisons. | `plan_keys` chooses keys from the model's levels and the generators. Their number doesn't grow with the records. | O((Δ·b + C_Δ·K·L² + N·G) / p), plus a part that doesn't grow |
-| decide | Placing every record. | `entities_of` links every match decision, in O(D log D). | O(N / p) + O(D log D) |
+| decide | Linking the match decisions, and placing every record. | None. | O((R·D + N) / p), plus the wait of each of the R passes |
 | match | Reading the pairs, and joining them to their records. | None. | O((C + P·F) / p) |
 | report | All of the work. | None. | O((N·F + C) / p) |
 
-So the slots share the comparisons of the candidate pairs, which grow with the pairs. The linking of the entities also
-grows with the data, but one call does it, so the slots don't share it. `decide.sql` names the way past that limit:
-past millions of decisions, the entities would be computed in SQL.
+So the slots share the work that grows with the records and the pairs. Each pass of the linking is a statement of
+its own, so each pass also waits to be scheduled.
 
 The match job leaves its table unsorted. Google advises against a sort of a very large result without a `LIMIT`,
 because the query can fail with *Resources exceeded*

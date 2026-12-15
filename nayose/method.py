@@ -215,7 +215,7 @@ PARAMETER = re.compile(r"@(\w+)")  # a value a statement reads, by name: a run p
 NOT_CODE = re.compile(  # a comment (-- or /* */), or any of BigQuery's strings and quoted names: not code
     r"""--[^\n]*|/\*.*?\*/|'''.*?'''|\"\"\".*?\"\"\"|'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`[^`]*`""", re.S
 )
-WHEN = re.compile(r"^\s*--\s*when:(.*)$", re.M | re.I)  # a `-- when: <condition>` line: see when()
+WHEN = re.compile(r"^\s*--\s*(when|while):(.*)$", re.M | re.I)  # a `-- when:` or `-- while:` line: see when()
 LEAD = r"(?P<lead>(?:\s*--[^\n]*\n|\s*/\*.*?\*/)*\s*)"  # a statement's leading comments
 # A statement that writes a table: its leading comments, its verb, and the table it writes. The verbs are tried in
 # order and the first that fits wins, so a verb comes before any shorter one it starts with: CREATE TABLE IF NOT
@@ -264,26 +264,40 @@ def lead_of(sql: str) -> str:
     return found["lead"] if found else ""
 
 
+def marks_in(text: str) -> list[tuple[str, str]]:
+    """Return the word (when or while) and the condition of each line of `text` that WHEN fits, outside its /* */
+    comments."""
+    return WHEN.findall(NOT_CODE.sub(lambda m: " " if m[0].startswith("/*") else m[0], text))
+
+
 def when(sql: str) -> str | None:
-    """Return a statement's condition, from a `-- when: <condition>` line among its leading comments, or None.
+    """Return a statement's condition, from a `-- when: <condition>` or `-- while: <condition>` line among its
+    leading comments, or None.
 
-    Only a -- line carries a condition: one within a /* */ comment is that comment's text. A comment after the
-    condition is left out. Raises ValueError where a statement holds two conditions, where a function holds one (the
-    deploy makes functions apart from the procedures), or where one stands past the statement's leading comments.
+    A statement with a `-- when:` condition runs once if the condition holds, and one with `-- while:` runs again
+    for as long as it holds (repeats). Only a -- line carries a condition: one within a /* */ comment is that
+    comment's text. A comment after the condition is left out. Raises ValueError where a statement holds two
+    conditions, where a function holds one (the deploy makes functions apart from the procedures), where one stands
+    past the statement's leading comments, or where a `-- while:` line holds none, as the statement would never stop.
     """
-
-    def conditions_in(text: str) -> list[str]:  # of its -- lines, outside its /* */ comments
-        return WHEN.findall(NOT_CODE.sub(lambda m: " " if m[0].startswith("/*") else m[0], text))
-
-    conditions = conditions_in(lead_of(sql))
+    conditions = marks_in(lead_of(sql))
     start = sql.strip()[:80]  # the statement's start, for a refusal
     if len(conditions) > 1:
         raise ValueError(f"a statement holds one condition at most: {start}")
     if conditions and TEMP_FUNCTION.match(sql):
         raise ValueError(f"a function holds no condition, as the deploy makes functions apart from procedures: {start}")
-    if len(conditions_in(sql)) > len(conditions):
+    if len(marks_in(sql)) > len(conditions):
         raise ValueError(f"a statement's condition stands in its leading comments: {start}")
-    return (conditions[0].split("--")[0].strip() or None) if conditions else None
+    condition = (conditions[0][1].split("--")[0].strip() or None) if conditions else None
+    if condition is None and conditions and conditions[0][0].lower() == "while":
+        raise ValueError(f"a -- while: line holds a condition, else the statement would never stop: {start}")
+    return condition
+
+
+def repeats(sql: str) -> bool:
+    """Return whether a statement's condition is a `-- while:` one, so that it runs for as long as the condition
+    holds (when)."""
+    return any(word.lower() == "while" for word, _ in marks_in(lead_of(sql)))
 
 
 # ---------- a mapping's form ----------

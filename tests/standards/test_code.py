@@ -22,7 +22,7 @@ from scripts import design
 from tests.helpers import reserved_names
 
 ROOT = Path(__file__).resolve().parents[2]
-FILE_BUDGET = 90  # the most tracked files the repository holds
+FILE_BUDGET = 89  # the most tracked files the repository holds
 DEEPEST = 10  # the most functions one inside another, from a command to the last one it reaches
 
 # ---------- the files ----------
@@ -87,7 +87,7 @@ def test_no_chain_of_calls_is_deeper_than_the_limit() -> None:
     assert len(deepest) <= DEEPEST, f"{len(deepest)} functions deep, over {DEEPEST}: {' → '.join(deepest)}"
 
 
-@pytest.mark.parametrize("module", ["fit_model.py", "plan_keys.py", "entities_of.py"])
+@pytest.mark.parametrize("module", ["fit_model.py", "plan_keys.py"])
 def test_a_module_bigquery_runs_is_python_3_11_of_the_standard_library_alone(module: str) -> None:
     """The deploy sends each as a function's body, and BigQuery runs it without a package."""
     tree = ast.parse((method.HERE / module).read_text(encoding="utf-8"), feature_version=(3, 11))
