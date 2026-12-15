@@ -63,8 +63,8 @@ em_sessions = [{ field = "phone", start = [["phone", "exact"]] }, { field = "add
                { field = "birth", start = [["birth", "exact"]] }, { field = "name", start = [["name", "exact"]] }]
 
 [score]  # sql/score.sql
-keep_from = -7.0     # points: scored pairs are kept from here up (and every rule pair): what a match run can offer
-search_floor = -7.0  # points: a sampled pair at or above it keeps its oversized block (people review from 4 points)
+keep_from = -3.0     # points: scored pairs are kept from here up (and every rule pair): what a match run can offer
+search_floor = -3.0  # points: a sampled pair at or above it keeps its oversized block (people review from 4 points)
 oversized = 64       # records: a block this big or bigger is checked on a sample of as many of its records first,
                      # and joined only if it holds a pair at search_floor; a rule leaves out a key held by this many records
 largest_listed = 2000  # records: a block bigger than this is never listed whole, whatever its sample holds
