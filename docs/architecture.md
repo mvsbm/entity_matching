@@ -1042,11 +1042,14 @@ a test checks that it matches the code. Status: in effect. Source: commit 596729
 ### Decision 9: string distances
 
 BigQuery has one string distance of its own, `EDIT_DISTANCE`. So the Levenshtein distance uses it, and the other
-distances (Jaro–Winkler, Damerau–Levenshtein and Hamming) are JavaScript functions in `comparisons.js`. As a
-consequence, a statement that calls these functions uses slot time even when it compares few pairs
+distances (Jaro–Winkler, Damerau–Levenshtein and Hamming) are JavaScript functions in `comparisons.js`. The birth
+date and the customer ID ask only whether two values are one edit apart. For them, Damerau–Levenshtein is a SQL test
+instead, because BigQuery's guide advises SQL functions over JavaScript for simple calculations
+([best practices for functions](https://cloud.google.com/bigquery/docs/best-practices-performance-functions#optimize_udfs)).
+As a consequence, a statement that calls these functions uses slot time even when it compares few pairs
 ([performance](performance.md#what-a-job-bills)).
 Cheap tests, such as equality and the lengths, come first, so most pairs never reach the JavaScript. Status: in
-effect. Source: `nayose/engines.py`.
+effect. Source: `nayose/engines.py` and `nayose/procedures.py`.
 
 ### Decision 10: the record ID is CONT_ID
 

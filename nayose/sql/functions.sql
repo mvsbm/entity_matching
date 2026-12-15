@@ -19,10 +19,11 @@
 --    and takes both records whole, as rows (x and y). Each returns a gamma, the level the pair lands in. The level is
 --    -1 if either side is missing. The other levels count down from the highest to 0, the else level.
 --    The cl_*_cut functions compare by character (engines.py). In BigQuery they run as JavaScript, or as BigQuery's
---    own EDIT_DISTANCE for Levenshtein. In DuckDB they run as DuckDB's own functions if both strings take one byte a
---    character, and as rapidfuzz otherwise. A similarity passes at its threshold or above, and a distance passes at
---    its threshold or below. A score that passes its threshold is exact. If the score fails, another failing score
---    may come back, so that the function can stop early.
+--    own EDIT_DISTANCE for Levenshtein. Damerau–Levenshtein with a threshold below 2, which the birth date and the
+--    customer ID ask, runs as SQL (procedures.py's ONE_EDIT). In DuckDB they run as DuckDB's own functions if both
+--    strings take one byte a character, and as rapidfuzz otherwise. A similarity passes at its threshold or above,
+--    and a distance passes at its threshold or below. A score that passes its threshold is exact. If the score fails,
+--    another failing score may come back, so that the function can stop early.
 --    An edit distance is never less than the difference of the two lengths. So the functions test the lengths first,
 --    and skip the call if it can't pass. The levels come out the same. A fuzzy level costs O(L²) a pair, for strings
 --    of L characters.

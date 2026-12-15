@@ -1551,7 +1551,8 @@ The SQL calls each function by one name, and each database has its own version o
 | Function | Version on BigQuery (`procedures.functions`) | Version on DuckDB (`engines.DuckDB`) |
 |---|---|---|
 | `cl_levenshtein_cut` | BigQuery's own `EDIT_DISTANCE` | DuckDB's own function when both strings have only one-byte characters, and rapidfuzz otherwise |
-| `cl_jaro_winkler_cut`, `cl_damerau_levenshtein_cut` and `cl_hamming_cut` | JavaScript functions in `comparisons.js` | DuckDB's own function when both strings have only one-byte characters, and rapidfuzz otherwise |
+| `cl_jaro_winkler_cut` and `cl_hamming_cut` | JavaScript functions in `comparisons.js` | DuckDB's own function when both strings have only one-byte characters, and rapidfuzz otherwise |
+| `cl_damerau_levenshtein_cut` | A SQL test of one edit (`ONE_EDIT` in `nayose/procedures.py`) for a threshold below 2, and the JavaScript function in `comparisons.js` from 2 | DuckDB's own function when both strings have only one-byte characters, and rapidfuzz otherwise |
 | `er_hash`, which every random draw, every ordering by hash and every key of the index uses | The first 15 hex digits of MD5 as a number | The same computation as a macro |
 | `first_item`, which returns the first item of a list column that is not NULL | A subquery over `UNNEST … WITH OFFSET` | A macro over `list_any_value` |
 | `row_hash`, which tells whether two rows are identical | `FARM_FINGERPRINT` of the row as JSON | `hash` of the row. The two hashes differ, and each one is compared within one run only. |
@@ -1746,11 +1747,14 @@ the code. Status: in effect. Source: pull request #311.
 ### Decision 9: string distances
 
 BigQuery has one string distance of its own, `EDIT_DISTANCE`. So the Levenshtein distance uses it, and the other
-distances (Jaro–Winkler, Damerau–Levenshtein and Hamming) are JavaScript functions in `comparisons.js`. As a
-consequence, a statement that calls these functions uses slot time even when it compares few pairs
+distances (Jaro–Winkler, Damerau–Levenshtein and Hamming) are JavaScript functions in `comparisons.js`. The birth
+date and the customer ID ask only whether two values are one edit apart. For them, Damerau–Levenshtein is a SQL test
+instead, because BigQuery's guide advises SQL functions over JavaScript for simple calculations
+([best practices for functions](https://cloud.google.com/bigquery/docs/best-practices-performance-functions#optimize_udfs)).
+As a consequence, a statement that calls these functions uses slot time even when it compares few pairs
 ([performance](performance.md#what-a-job-bills)).
 Cheap tests, such as equality and the lengths, come first, so most pairs never reach the JavaScript. Status: in
-effect. Source: `nayose/engines.py`.
+effect. Source: `nayose/engines.py` and `nayose/procedures.py`.
 <!-- /only -->
 
 ### Decision 10: the record ID is CONT_ID

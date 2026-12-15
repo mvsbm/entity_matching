@@ -27,6 +27,7 @@ from duckdb.func import ARROW
 import nayose
 from nayose import method
 from nayose.engines import BUILT_IN, FUNCTIONS, DuckDB, Row, compare, sql_text
+from nayose.procedures import JAVASCRIPT_FROM
 
 MB, TIB = 1e6, 2**40
 LEAST = 10 * MB  # what BigQuery bills a table a statement reads, however small
@@ -54,17 +55,19 @@ class Measured(DuckDB):
     def __init__(self) -> None:
         super().__init__()
         self.costs: list[Cost] = []
-        self.calls = 0  # of the comparisons BigQuery runs in JavaScript: each but its own EDIT_DISTANCE
+        self.calls = 0  # of the comparisons BigQuery runs in JavaScript: not EDIT_DISTANCE, nor ONE_EDIT
         for name in (x for x in FUNCTIONS if x not in BUILT_IN):
             self.con.execute(f"DROP MACRO IF EXISTS cl_{name}_cut")
-            twin = self.counted(compare(name))
+            twin = self.counted(compare(name), JAVASCRIPT_FROM if name == "damerau_levenshtein" else 0)
             self.con.create_function(f"cl_{name}_cut", twin, ["VARCHAR", "VARCHAR", "DOUBLE"], "DOUBLE", type=ARROW)
 
-    def counted(self, twin: Callable[..., pa.Array]) -> Callable[..., pa.Array]:
-        """Return the comparison, counting the rows it is called on."""
+    def counted(self, twin: Callable[..., pa.Array], javascript_from: float) -> Callable[..., pa.Array]:
+        """Return the comparison, counting the rows it is called on with a threshold of `javascript_from` or more: those
+        that BigQuery answers in JavaScript."""
 
         def call(a: pa.Array, b: pa.Array, threshold: pa.Array) -> pa.Array:
-            self.calls += len(a)
+            if len(threshold) and threshold[0].as_py() >= javascript_from:  # one threshold a call, as the twin reads
+                self.calls += len(a)
             return twin(a, b, threshold)
 
         return call

@@ -480,11 +480,11 @@
  "costs": {
   "build": {
    "bytes": 2039175,
-   "comparisons": 14210
+   "comparisons": 13996
   },
   "update": {
    "bytes": 2027137,
-   "comparisons": 1077
+   "comparisons": 1072
   }
  }
 }
