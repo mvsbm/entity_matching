@@ -4,346 +4,310 @@
 
 This document describes the setup **BigQuery only** (`bigquery`), which is in use today. nayose has three other setups: `local`, `local-bigquery-jenkins` and `local-bigquery-dataform-jenkins`. All four documents come from one template, [architecture.template.md](architecture.template.md). To change this document, edit the template and then execute `python scripts/design.py bigquery`.
 
-This document explains how nayose is built and why it is built that way. It is written for the developers who change
-nayose and for the people who operate it. It follows the twelve chapters of [arc42](https://arc42.org), and its
-diagrams follow the [C4 model](https://c4model.com). Chapter 1 explains what nayose does, step by step. The later
-chapters show the parts that perform these steps: chapter 3 shows nayose as one system among people and other systems,
-chapter 5 opens that system to show its parts, chapter 6 shows the parts at work, and chapter 7 shows where they are
-installed.
+The design document explains how nayose is built and why. It follows the twelve chapters of [arc42](https://arc42.org),
+and its diagrams follow the [C4 model](https://c4model.com). Chapter 1 says what nayose does. Chapters 3, 5 and 7 show
+its structure at three levels of detail, and chapter 6 shows its parts at work. Chapter 8 explains the matching method
+in detail.
 
-All diagrams follow the same conventions. Each arrow points the way that data or a request moves. Its label says what
-the element at the tail of the arrow does, and the technology follows in square brackets. People and systems that start
-work stand on the left, nayose stands in the middle, and what nayose keeps and gives out stands on the right. A rounded
-box is a person, a rectangle is a system or a part of one, a cylinder is a store of data, and a frame is a boundary.
-The kind of each element is in square brackets. In a sequence diagram, time goes from top to bottom, and a dashed arrow
-is an answer.
+## How to read the diagrams
 
-## 1. Introduction and goals
-
-What problem does nayose solve, and how? nayose finds the records in the customer data that belong to the same
-customer, and people confirm each match before it takes effect. This chapter explains the method in five steps. It
-then says where nayose operates, which qualities its design must achieve, and who depends on it.
-
-### How nayose works
-
-The customer data holds many records for the same customer. A **record** is one row of the customer data, and its ID
-is in the column `CONT_ID`. Each record holds **fields**: names, a company name, an address with its postal code, a
-phone number, a customer number (the CIF number) and a birth date. One customer can appear in several records with the
-same facts written differently. For example, a name is in full-width katakana in one record and in half-width katakana
-in another, or one record holds an old address and another record holds the new one. nayose finds the records that
-belong to one customer and gives them a shared ID. The group of records that belong to one customer is an **entity**.
-nayose does this in five steps, and each step solves a problem that the step before it leaves open.
+Each diagram's title names the type of the diagram. The context, container, component, dynamic and deployment
+diagrams are the diagrams of the C4 model. The data-flow, entity-relationship and lineage diagrams are not part of the
+C4 model. The legend below shows the shapes that the flowcharts use.
 
 ```mermaid
 ---
-title: How nayose works
+title: "Legend: the shapes and arrows of the flowcharts"
 ---
 flowchart LR
-  input[("Customer records<br/>one row per record")]
+  person(["Name [Person]<br/>what the person does"])
+  block["Name [Type: technology]<br/>what the element does"]
+  store[("Name [Type: technology]<br/>what the store contains")]
+  subgraph frame ["Name [Type] of a boundary"]
+    inner["An element inside the boundary"]
+  end
+  person -->|"Says what the element at the tail does [technology]"| block
+  block -->|"Writes data [technology]"| store
+```
+
+A rounded box is a person, and a rectangle is a software system, a container or a component. A cylinder is a store of
+data, and a frame is a boundary. The square brackets of an element give its type and its technology. An arrow points
+the way that data or a request moves. Its label says what the element at the tail does. The technology follows in
+square brackets, except in the system context diagram, which leaves technology to the technical context.
+
+People and systems that start work stand on the left, and what nayose gives out stands on the right. In a sequence
+diagram, time goes from top to bottom, and the messages are numbered in order. A solid arrow is a request, and a dashed
+arrow is an answer. The entity-relationship diagram uses crow's-foot notation: a bar means one, a circle means zero,
+and a fork means many.
+
+## 1. Introduction and goals
+
+What must nayose do, and what must its design achieve? nayose finds the records that belong to one customer, and
+people decide which of its findings are true. The sections below describe the task, the quality goals and the people
+who depend on nayose.
+
+### Requirements overview
+
+The customer data contains many records for the same customer. A **record** is one row of the customer data, and its
+ID is in the column `CONT_ID`. A record contains **fields**, such as names, an address, a phone number and a customer
+number (the CIF number). One customer can appear in several records, with the same facts written differently. The
+records of one customer form an **entity**. nayose gives the records of each entity a shared ID in five steps.
+
+```mermaid
+---
+title: "Data-flow diagram: the five steps of nayose"
+---
+flowchart LR
+  input[("Customer data<br/>one row per record")]
   clean["1 Standardize<br/>writes each value in one form"]
-  pairs["2 Find candidate pairs<br/>pairs records that share a key"]
+  pairs["2 Find candidate pairs<br/>pairs the records that share a blocking key"]
   score["3 Score<br/>weighs how each pair agrees"]
-  people(["4 People decide<br/>match or no match"])
-  join["5 Link<br/>forms entities from the matches"]
-  entities[("Entities<br/>each record's customer")]
+  people(["4 Decide<br/>people give match or no_match"])
+  join["5 Link<br/>forms entities from the match decisions"]
+  entities[("Entities<br/>each record's entity")]
   input -->|"Provides each record"| clean
   clean -->|"Passes the standardized records"| pairs
   pairs -->|"Passes the candidate pairs"| score
-  score -->|"Lists the pairs at or above the review threshold"| people
+  score -->|"Lists the open pairs at or above the review threshold"| people
   people -->|"Return a decision for each pair"| join
   join -->|"Writes each record's entity"| entities
 ```
 
-First, nayose standardizes every record (step 1). Two records can state the same fact in different ways, and a
-computer would treat the two values as different. So nayose writes each value in one form. It makes full-width and
-half-width characters the same (Unicode NFKC), folds the kana of names so that voiced and small kana compare equal to
-plain kana, removes legal forms such as 株式会社 from company names, and removes the prefecture from the start of an
-address. It also finds **dummy values** and treats them as missing. A dummy value is a value that far more records share
-than any one customer could have, for example a dummy phone number. A value counts as a dummy value only when it
-passes three tests, among them that at least 64 records and at least 64 different customers hold it
-([data](data.md#placeholders)). Such a value says nothing about who a customer is. Finally, nayose sets aside the rows
-that it cannot use: a row with no ID, a row whose ID nayose already holds, and rows that share an ID but differ in
-content. It stores each of these rows with the reason in the table `set_aside`.
+1. nayose standardizes every record. Two records can state one fact in different ways, so nayose writes each value in
+   one form. It also treats **dummy values** as missing. A dummy value is a value that far more records share than one
+   customer could.
+2. nayose finds the pairs to compare. One million records make 500 billion pairs, and nayose cannot compare them all.
+   So it compares only the records that share a **blocking key**, such as the phone number. These pairs are the
+   **candidate pairs**.
+3. nayose scores each candidate pair. It compares the two records field by field and adds up the evidence into a
+   **score**. A higher score means that the two records more likely belong to one customer. No pair comes with a known
+   answer, so nayose learns from the records themselves how much each kind of agreement counts.
+4. People decide. Joining two customers costs far more than missing a duplicate, so nayose joins no records by
+   itself. People choose a **review
+   threshold**, and nayose lists the **open pairs** at or above it in the **review table**. An open pair is a pair
+   whose records are not yet one entity and whose latest decision is not `no_match`. For each pair that people
+   decide, they give a **decision**: `match` or `no_match`.
+5. nayose links the records. The records that `match` decisions connect, directly or through other records, form one
+   entity. Each entity takes the smallest record ID among its records as its ID.
 
-Next, nayose must choose which records to compare (step 2). It cannot compare every record with every other record,
-because one million records make 500 billion pairs. Instead, it builds **blocking keys** from the fields of each record,
-for example the phone number, or the name together with the postal code. The records that share a blocking key form a
-**block**, and nayose compares only the pairs inside a block. These pairs are the **candidate pairs**. nayose knows 30
-ways to build a blocking key, the **key types**, and it chooses the key types that it needs in a **key plan**: the
-cheapest set of key types that still finds the pairs that could be worth keeping (step 3 defines this bar). For each
-kind of pair, the plan prefers a key type that surely finds it, and when there is none, it takes a key type that finds
-nearly all such pairs. A large block would add many pairs that are not worth comparing. So a **large-block check**
-first scores a sample of each block of 64 records or more, and nayose compares all pairs of the block only if the
-sample holds a pair worth keeping. A block of more than 2,000 records is never compared in full. So a few pairs that
-could be worth keeping are never found, and chapter 11 lists this risk.
+nayose does these steps in **jobs**, and it keeps their results in a **run**. A run is the set of tables that a build
+creates and that later jobs read and change. A **build** creates a run from all records and does steps 1, 2, 3 and 5.
+New records form a **batch**, and an **update** adds a batch to the run. The **match job** writes the review table for
+step 4. The **decide job** stores people's decisions and does step 5 again.
 
-Then nayose scores each candidate pair (step 3). A **comparison** tests how well two records agree on one kind of fact
-and gives the pair a **comparison level** for it, such as "exact", "one digit off" or "different". There are six
-comparisons: name, company name, address, phone number, customer number and birth date. Each comparison level has a
-**weight**. A positive weight means that two records of one customer agree in this way more often than two records of
-different customers do, so the weight raises the chance that the pair is one customer. A negative weight lowers it.
-One level is an exception: when two records hold the same person's name, the weight depends on how many records of the
-run hold that name, so a rare name raises the chance more than a common one. The
-pair's **score** is the sum of its weights plus the **prior**, a starting value that reflects how rare a true pair is
-among all pairs. The score is a log₂ of the odds: a score of 0 means even odds, each additional point doubles the odds,
-and a score of 6 means a 98.5% chance that the two records belong to one customer. In the run's tables, a weight is in
-the column `bits` and a score is in the column `points`.
-
-nayose learns the weights from the records themselves, because no pair in the customer data comes with a known answer.
-For each comparison level, it estimates two rates. The **m rate** is how often two records of one customer agree at
-that level, and the **u rate** is how often two records of different customers agree at that level by chance. The
-weight is log₂(m / u). This is the Fellegi–Sunter model, and the algorithm called expectation–maximization estimates the
-m rates without labelled pairs. To keep this cost the same whatever the size of the data, nayose learns the m rates on a
-**training sample** of 125,000 records. The sample takes whole groups of records, chosen by a hash. A record's group is
-its postal area, or its name when it has no postal code, so the records of a household stay together. nayose then
-measures the u rates that the scores use on all records. It counts the exact agreements in full and estimates the other
-levels from pairs drawn at random.
-
-Some pairs share such strong evidence that nayose keeps them whatever their score. Twelve **strict rules** find these
-pairs, for example two records with the same customer number and the same full name. A strict rule ignores a key that
-64 or more records share, because such a key cannot belong to one person. People still decide these pairs,
-as they decide every other pair. Finally, nayose stores each pair that scores −7 or more, and each pair that a strict
-rule finds, in the table `scored`. This bar of −7 is the **lowest kept score**. It lies far below any score that people
-review, so nayose keeps the pairs that could belong to one customer, and people can choose later where to start their
-review. The key plan and the large-block check of step 2 look for the pairs that could reach this bar.
-
-A score is only a probability, so nayose never joins records by itself (step 4). Joining two different customers by
-mistake costs far more than missing a duplicate, so people decide every match. They choose a **review threshold**, for
-example 4, and nayose lists the pairs that score at or above it, highest score first, in the **match table**
-(`matched`). Each row shows the two records side by side, with the level and the weight of each comparison. For each
-pair, a person enters a **decision**, `match` or `no_match`, and can add a reason. The match table leaves out the pairs
-whose latest decision is `no_match` and the pairs whose records are already in one entity.
-
-Finally, nayose turns the decisions into entities (step 5). The records that `match` decisions connect form one
-entity, even when the connection is indirect. When A matches B and B matches C, then A, B and C are one entity, although
-nobody compared A with C. A record that no decision connects is an entity by itself. Each entity takes the smallest
-record ID among its records as its ID, and the **entity table** (`gold`) gives each record its entity. Because nayose
-keeps every decision, a later `no_match` on a pair separates the records that only that pair connected.
-
-nayose performs these steps in **jobs**, and it keeps their results in a **run**. A run is the set of tables that a
-build creates and that later jobs read and change. A **build** creates a run from all records: it performs steps 1 to
-3, and it performs step 5 with the decisions that exist, which are none at first. A later build creates every table of
-the run again except the decisions, which it keeps. Records that arrive later form a
-**batch**, and an **update** adds a batch to the run. An update performs steps 1 and 3 for the new records only and
-keeps the weights that the build learned, so it costs far less than a new build. The **match** job writes the match
-table for step 4, and the **decide** job stores people's decisions and performs step 5 again. Each job executes a fixed
-sequence of **stages**, and each stage is one SQL file in the folder `nayose/sql/`.
-The [guide](guide.md) explains each step in more detail, with numbers.
-
-### Where nayose operates
-
-In this setup, people operate nayose by hand in the **BigQuery console**, the web page of Google Cloud where people
-write SQL and execute it. Everything happens inside BigQuery, in the dataset that already holds the customer records.
-This includes the learning of the weights. No PC, Python installation or service account takes part. People take three
-SQL files from the folder `data/console/` of the repository, the **console scripts**, paste each one into the console
-and click *Run*.
-
-The first console script installs nayose. `deploy.sql` creates nayose's functions and **procedures** in the dataset:
-the stored procedures `build`, `match` and `decide`. The procedure `build` performs both a build and an update:
-`build(TRUE)` creates a new run, and `build(FALSE)` adds a batch. This installation is the **deploy**, and people repeat
-it after each new version. The second script, `run.sql`, builds a run. As it is delivered, it copies only the first
-100,000 records into the **input table** `input_records`, so that the first build is a small trial, which the console
-guide calls the smoke run. When people delete the line that the script marks, it copies every record. Then it calls the
-procedure `build` and the procedure `match` with the lowest kept score. It shows the 100,000 pairs with the highest
-scores, and the table `matched` holds every kept pair. The third script, `checks.sql`, checks the finished run with 9 queries. Each query lists errors, so a sound run
-returns no rows from any of them. The [console guide](console.md) describes each step, and the table below lists what to
-execute for each task.
-
-| Task | What to execute in the console |
-|---|---|
-| Install or update nayose in the dataset | `data/console/deploy.sql` |
-| Build a run of the first 100,000 records, or of all records, and list its kept pairs | `data/console/run.sql` |
-| Check a finished run | `data/console/checks.sql` |
-| Store people's decisions | Upload the filled-in match table as the table `given`, and then execute `CALL decide()` |
-| Add a batch to the run | Replace the rows of `input_records` with the batch, and then execute `CALL build(FALSE)` |
+Each job executes a fixed sequence of **stages**, and each stage is one SQL file in the folder `nayose/sql/`.
+Chapter 8 explains each step in detail, and the [guide](guide.md) gives examples with numbers.
 
 ### Quality goals
 
-The design must achieve five quality goals, in this order. Chapter 4 explains how the design reaches each goal, and
-chapter 10 explains how each goal is measured.
+The design must reach the quality goals below. Each goal carries the name of its quality characteristic in
+ISO/IEC 25010. Chapter 4 explains how the design reaches each goal, and chapter 10 says how each goal is checked.
 
-| # | Goal | What the goal means for nayose |
+| # | Quality characteristic (ISO/IEC 25010) | Goal |
 |---|---|---|
-| 1 | Correctness | A higher score means a more likely match, and no record joins another record without a person's decision. |
-| 2 | Privacy | The records never leave BigQuery. Every step happens there, including the learning of the weights. |
-| 3 | Reproducibility | The same SQL gives the same tables on BigQuery and on DuckDB, the database that the tests use in place of BigQuery. Each run records which version of the method built it. |
-| 4 | Cost at scale | A run of a few million records costs little, measured in the bytes that BigQuery bills. |
-| 5 | Understandability | Each stage is one SQL file that reads from top to bottom, and the code has few files and short chains of calls. |
+| 1 | Functional correctness | A higher score means a more likely match, and no record joins another record without a person's decision. |
+| 2 | Confidentiality | nayose processes the records only inside BigQuery, the learning of the weights included. |
+| 3 | Testability | The same SQL gives the same results on BigQuery and on DuckDB, so tests can check the method without BigQuery. |
+| 4 | Resource utilization | nayose is built for runs of a few million records, and it compares only candidate pairs. |
+| 5 | Analysability | Each stage is one SQL file that reads from top to bottom. The code has few files and short chains of calls. |
 
 ### Stakeholders
 
-Several groups of people depend on nayose, and each group expects something different from it.
+Which people depend on nayose? A **user** is any person who operates nayose or gives decisions on pairs. The design
+does not prescribe who does which. The table lists each role, what the role needs, and where its documentation is.
 
-| Role | What the role expects |
-|---|---|
-| Data owner | To build and update runs by pasting the console scripts, and to receive each record's entity in the table `gold`. |
-| Reviewer | To read the pairs to decide, the most likely pair first, with the two records side by side. |
-| Developer | To change the SQL or `config.toml`, to measure the effect of a change on generated records, and to deliver the change through a pull request. |
+| Role | What the role needs | Documentation |
+|---|---|---|
+| User | To execute the console scripts, to give decisions on pairs, and to read each record's entity. | [console guide](console.md) |
+| Developer | To change the method, to measure the effect of a change on generated records, and to deliver it through a pull request. | [CONTRIBUTING.md](../CONTRIBUTING.md), [guide](guide.md) |
 
 ## 2. Constraints
 
-The five steps of chapter 1 must work within limits that the team cannot change. This chapter lists these limits and
-the reason for each one.
+The goals of chapter 1 must be reached within fixed limits. Which limits does the design accept? The limits come from
+the platform, from the data and from the repository.
 
 | Constraint | Reason |
 |---|---|
-| Every step happens inside BigQuery, including the learning of the weights. | The records must not leave BigQuery. |
-| A Python function that BigQuery executes uses only the standard library of Python 3.11. | BigQuery receives the source code of a Python function as one text, without packages. |
-| People need only a web browser and two roles: *BigQuery User* on the project and *BigQuery Data Editor* on the dataset. | People operate nayose by hand, without Python, Terraform or a service account. |
-| The method is one SQL text in BigQuery's dialect, and DuckDB can execute it too. | CI tests the method without BigQuery. |
-| The repository holds no project ID, no company name and no record. | The repository is public, so `YOUR_PROJECT` stands for the project ID. |
-| No pair of records comes with a known answer. | The customer data holds no labels, so nayose must learn its weights without them. |
-| The code follows the rules of [CONTRIBUTING.md](../CONTRIBUTING.md). | The rules keep the code easy to read: one file per stage, a name for every limit, a fixed number of files and tests by kind. |
+| Every step executes inside BigQuery, the learning of the weights included. | The records must not leave BigQuery. |
+| A Python function that BigQuery executes uses only the standard library of Python 3.11. | BigQuery receives the source of a Python function as one text, without packages. |
+| People need a web browser and two roles: *BigQuery User* on the project and *BigQuery Data Editor* on the dataset. | People operate nayose by hand, without a Python installation. |
+| The method is one SQL text in BigQuery's dialect, and DuckDB can execute it too. | Tests check the method without BigQuery. |
+| The repository contains no project ID and no customer record. | The repository is public, so `YOUR_PROJECT` stands for the project ID. |
+| No pair of records comes with a known answer. | The customer data contains no labels, so nayose must learn its weights without them. |
+| The code follows the rules of [CONTRIBUTING.md](../CONTRIBUTING.md). | The rules keep the code readable. |
 
 ## 3. Context and scope
 
-Within these limits, nayose exchanges data with people and with other systems. This chapter treats nayose as one box
-and shows who sends what into it and who receives what from it.
+Within these limits, what does nayose exchange with people and other systems? The business context names the inputs
+and the outputs. The technical context names the channel and the format of each one.
+
+### Business context
 
 ```mermaid
 ---
-title: System context of nayose
+title: "System context diagram of nayose"
 ---
 flowchart LR
+%% The user comes first, so that the layout places the user on the left.
+  user(["User [Person]<br/>operates nayose and gives decisions"])
   developer(["Developer [Person]<br/>changes the method"])
-  github["GitHub [Software System]<br/>holds the repository"]
-  owner(["Data owner [Person]<br/>builds and updates runs"])
-  source[("Source system [Software System]<br/>holds the customer records<br/>in tables of the same dataset")]
-  nayose["nayose [Software System]<br/>gives each record its entity"]
-  reviewer(["Reviewer [Person]<br/>decides the pairs"])
-  downstream["Downstream systems [Software System]<br/>use each record's entity"]
-  developer -->|"Submits changes [pull request]"| github
-  github -->|"Provides the console scripts [download]"| owner
-  owner -->|"Pastes and executes the console scripts [BigQuery console]"| nayose
-  source -->|"Provides the customer records [external tables]"| nayose
-  nayose -->|"Lists the pairs to decide [match table as a spreadsheet]"| reviewer
-  reviewer -->|"Returns the decisions [CSV file uploaded as a table]"| nayose
-  nayose -->|"Gives each record its entity [table gold]"| downstream
+  github["GitHub [Software System]<br/>stores the repository"]
+  customers[("Customer data [Data store]<br/>the customer records")]
+  nayose["nayose [Software System]<br/>finds the records of one customer"]
+  developer -->|"Submits changes"| github
+  github -->|"Provides the console scripts"| user
+  user -->|"Executes the console scripts"| nayose
+  customers -->|"Provides the customer records"| nayose
+  user -->|"Gives decisions on pairs"| nayose
+  nayose -->|"Lists the open pairs and gives each record its entity"| user
 ```
 
-The diagram reads from left to right. A developer changes nayose through a pull request on GitHub. The data owner takes
-the console scripts from the repository and executes them in the BigQuery console. nayose reads the customer records
-from the source system's tables, which are external tables in the same dataset. nayose gives the reviewer the match
-table, and the reviewer returns the decisions as a CSV file, which is uploaded as a table. Downstream systems read each
-record's entity from the table `gold`. The table below lists each interface and the document that defines its format.
+A developer changes nayose through a pull request on GitHub.
+A user takes the console scripts from the repository and executes them.
+nayose reads the customer records and lists the open pairs. Decisions on these pairs come back to nayose, and nayose
+gives each record its entity.
 
-| Interface | Direction | Format | Defined in |
+### Technical context
+
+| Interface | Direction | Channel and format | Defined in |
 |---|---|---|---|
-| Records | in | The source system's tables in the dataset (`ext_tbl_`…). `run.sql` copies them into `input_records`. | [console](console.md#the-names) |
-| Column mapping | in | `nayose/mapping.sql`, which `deploy.sql` contains. It says which column holds each field. | [data](data.md#the-mapping-columns-to-fields) |
-| Match table | out | The table `matched`, which people read in the console or as a spreadsheet. | [data](data.md#the-match-table) |
-| Decisions | in | The match table with the column `decision` filled in. People upload it as a CSV file to the table `given`. | [console](console.md#after-the-smoke-run-review-decisions-and-new-records) |
-| Entities | out | The table `gold`. | [data](data.md#the-runs-answer-gold) |
-| Run summary | out | The results of `run.sql`: the counts of records, pairs and entities in the temporary table `report_counts`, and the size of the training sample. | [console](console.md#the-smoke-run-two-files-in-this-order) |
+| Customer records | in | The external tables `ext_tbl_`… in the dataset. Statement 2 of `run.sql` copies them into the table `input_records`. | [console](console.md#the-names) |
+| Column mapping | in | `nayose/mapping.sql`, which `deploy.sql` contains. It says which column contains each field. | [data](data.md#the-mapping-columns-to-fields) |
+| Review table | out | The table `matched` in the dataset, with one row per open pair. | [data](data.md#the-match-table) |
+| Decisions | in | The table `given` in the dataset, with the columns `decision`, `why`, `id_l` and `id_r`. | [data](data.md#peoples-decisions) |
+| Entities | out | The table `gold` in the dataset, with one row per record. | [data](data.md#the-runs-answer-gold) |
+| Run summary | out | The results of statements 4 and 5 of `run.sql`: the counts of the run, and the size of the training sample. | [console](console.md#the-smoke-run-two-files-in-this-order) |
+
+In this setup, people operate nayose by hand in the **BigQuery console**, the web page of Google Cloud where people
+write SQL and execute it. They take three SQL files, the **console scripts**, from the folder `data/console/`. They
+paste each script into the BigQuery console and execute it. The table lists what to execute for each task, and the
+[console guide](console.md) describes each task step by step.
+
+| Task | What to execute in the BigQuery console |
+|---|---|
+| Install or update nayose in the dataset | `data/console/deploy.sql` |
+| Build a run of the first 100,000 records, or of all records | `data/console/run.sql`. The script marks the line to delete to copy all records. |
+| Check a finished run | `data/console/checks.sql` |
+| Store the decisions | `CALL decide()`, after the table `given` contains the decisions |
+| Add a batch to the run | `CALL build(FALSE)`, after the rows of `input_records` are replaced with the batch |
 
 ## 4. Solution strategy
 
-Chapter 1 set five quality goals. This chapter states the main approach that reaches each goal, and the later chapters
-show the details.
+Chapter 3 drew the boundary of nayose. How does the design inside it reach the goals of chapter 1? nayose is SQL in
+BigQuery's dialect, with functions in JavaScript and Python for work that SQL cannot express simply. The method is
+split into stages, one SQL file per stage, and each job executes a fixed sequence of stages. The table names the
+approach to each goal and the decisions, building blocks and scenarios that belong to it.
 
-For correctness, nayose scores each pair with a Fellegi–Sunter model, which weighs how the fields of two records agree.
-People decide every match, and the entities follow from their decisions alone.
-
-For privacy, every step happens inside BigQuery. The stages are SQL, and BigQuery itself executes the JavaScript and
-Python functions that do the work that SQL cannot express simply.
-
-For reproducibility, the method is one SQL text in BigQuery's dialect. DuckDB executes a translation of it, and tests
-hold the two databases to the same results. Each run also stores the fingerprint of the method that built it
-(chapter 8).
-
-For cost at scale, nayose avoids comparing pairs that cannot match. The key plan keeps the cheapest key types that still
-find the pairs worth keeping, and the large-block check samples a large block before nayose compares all of its pairs.
-An update scores only the pairs that involve its batch.
-
-For understandability, each stage is one SQL file that executes from top to bottom, and each job is one fixed sequence
-of stages.
+| Goal | Approach | Decisions | Building blocks | Scenarios |
+|---|---|---|---|---|
+| 1 Functional correctness | A Fellegi–Sunter model scores each pair, and people decide every match. | 6, 12 | Stages score and link | Q1 |
+| 2 Confidentiality | Every stage and function executes inside BigQuery. | 1 | Procedures | none |
+| 3 Testability | One SQL text executes on both databases, and each run stores the fingerprint of its method. | 2 | All stages | Q3 |
+| 4 Resource utilization | Blocking keys and the key plan limit the pairs that nayose compares. An update scores only the pairs that its batch changes. | 4, 5, 13 | Stage score | Q4 |
+| 5 Analysability | One file per stage, a budget of files, and short chains of calls. | 2 | All | Q5, Q6 |
 
 ## 5. Building block view
 
-Chapter 3 showed nayose as one box. This chapter opens that box in three levels of detail, as the C4 model does. First
-it shows the **containers**, the parts of nayose that execute code or store data on their own. Then it shows the
-**components** inside them, and finally it points to the code.
+Chapter 3 showed nayose as one system. What is the system made of? The sections below open it at three levels of the
+C4 model. The **containers** execute code or store data on their own. The **components** are the parts of one
+container. The last level is the code.
 
 ### Containers
 
-In this setup, nayose consists of SQL inside the dataset that holds the records. The data owner pastes the console
-scripts into the BigQuery console and executes them. `deploy.sql` creates the procedures and the functions that they
-call, and `run.sql` copies the records from the source tables into the input table and then calls the procedures. The
-procedures read the input table and write the tables of the run. The reviewer reads the match table and returns the
-decisions in the table `given`, which the procedure `decide` reads.
+In this setup, nayose consists of SQL in the dataset that contains the customer data. A developer generates
+`deploy.sql` with the deploy script. A user executes the console scripts in the BigQuery console. `deploy.sql`
+creates the procedures. `run.sql` copies the customer records into the input tables and calls the procedures. The
+procedures read the input tables and write the tables of the run.
 
 ```mermaid
 ---
-title: Containers of nayose
+title: "Container diagram of nayose: BigQuery only"
 ---
 flowchart LR
-  owner(["Data owner [Person]"])
-  source[("Source tables [Software System]<br/>ext_tbl_… external tables")]
-  subgraph system ["nayose [Software System] in the dataset that holds the records"]
-    scripts["Console scripts [Container: BigQuery SQL]<br/>deploy.sql, run.sql and checks.sql"]
-    input[("Input table [Container: BigQuery table]<br/>input_records")]
-    procedures["Procedures [Container: BigQuery SQL, JavaScript and Python]<br/>build, match and decide with their functions"]
-    tables[("Run [Container: BigQuery tables]<br/>records, scored, gold, matched and others")]
+  developer(["Developer [Person]"])
+  user(["User [Person]"])
+  customers[("Customer data [Data store: BigQuery external tables]<br/>ext_tbl_… in the same dataset")]
+  subgraph system ["nayose [Software System]"]
+    deploy["Deploy script [Container: Python]<br/>deploy/deploy.py"]
+    scripts["Console scripts [Container: BigQuery SQL scripts]<br/>deploy.sql, run.sql and checks.sql"]
+    input[("Input tables [Container: BigQuery tables]<br/>input_records and given")]
+    procedures["Procedures [Container: BigQuery procedures and functions]<br/>build, match and decide"]
+    run[("Run [Container: BigQuery tables]<br/>records, scored, matched, gold and others")]
   end
-  reviewer(["Reviewer [Person]"])
-  owner -->|"Pastes and executes [BigQuery console]"| scripts
-  source -->|"Provides the records that run.sql copies"| input
-  scripts -->|"Create the procedures and call them"| procedures
-  input -->|"Provides the records"| procedures
-  procedures -->|"Write the scored pairs and the entities"| tables
-  tables -->|"Provides the match table [spreadsheet]"| reviewer
-  reviewer -->|"Uploads the decisions [table given]"| procedures
+  developer -->|"Executes with --sql [Python]"| deploy
+  deploy -->|"Writes deploy.sql [file]"| scripts
+  user -->|"Pastes and executes [BigQuery console]"| scripts
+  customers -->|"Provides the records that run.sql copies [BigQuery SQL]"| input
+  scripts -->|"Create the procedures and call them [BigQuery SQL]"| procedures
+  input -->|"Provide the records and the decisions [BigQuery SQL]"| procedures
+  procedures -->|"Write the tables of the run [BigQuery SQL]"| run
+%% Invisible links place the elements outside the frame to the left of it.
+  user ~~~ deploy
+  customers ~~~ deploy
 ```
+
+| Container | Responsibility | Inputs and outputs |
+|---|---|---|
+| Deploy script | Writes the procedures and functions of the method as SQL statements. | In: the stage files, `config.toml`, `mapping.sql` and the function sources. Out: `data/console/deploy.sql`. |
+| Console scripts | Install nayose, build a run and check it. | In: the customer data. Out: the procedures, the table `input_records` and the results of each statement. |
+| Input tables | Contain what a job reads: `input_records` for a build or an update, and `given` for the decide job. | Out: the rows for the procedures. |
+| Procedures | Execute the stages of each job in order: `build(TRUE)` for a build, `build(FALSE)` for an update, `match(threshold)` and `decide()`. | In: the input tables and the run. Out: the tables of the run. |
+| Run | Contains the tables of one run, which chapter 8 describes. | Out: the review table `matched` and the entity table `gold`. |
 
 ### Components of the method
 
-Wherever nayose executes, the method is the same SQL, so its components are the same in every setup. A job first
-executes `functions.sql`, which defines the SQL functions that the stages call, and then executes its stages in a fixed
-order. Each stage passes its results to the next stage in tables, and the header of each stage file lists the tables
-that the stage reads and writes. The table below lists the stages in the order of a build and names the step of
-chapter 1 that each stage performs. [Data](data.md#the-runs-tables) gives the columns of each table.
+The containers differ between setups, but the method inside them is the same SQL. A job first executes
+`functions.sql`, which defines the SQL functions that the stages call. Then it executes its stages in a fixed order.
+Each stage passes its results to the next stage in tables. The header of each stage file lists the tables that it
+reads and writes, and [data](data.md#the-runs-tables) gives their columns.
 
-| Stage | File | Step | Executed by | What the stage writes |
+| Stage | File | Step of chapter 1 | Executed by | Writes |
 |---|---|---|---|---|
-| Standardize | `records.sql`, which reads the input through `mapping.sql` | 1 | build, update | `records` with one row per standardized record, `set_aside` with the rows that nayose cannot use, and `placeholders` with the dummy values |
-| Learn | `fit.sql` | 3 | build | `model` with the weight of each comparison level, and `fit` with the prior and the facts of the learning |
+| Standardize | `records.sql`, which reads the input through `mapping.sql` | 1 | build, update | `records` with one row per record, `set_aside` with the rows that nayose cannot use, and `placeholders` with the dummy values |
+| Learn | `fit.sql` | 3 | build | `model` with the weight of each comparison level, and `fit` with the prior and the size of the training sample |
 | Score | `score.sql` | 2 and 3 | build and update | `scored` with the kept pairs and their scores, and the key index (`every_key` and `rule_keys`) |
 | Link | `decide.sql` | 5 | build, update and decide | `decisions` with people's decisions, and `gold` with each record's entity |
-| Count | `report.sql` | none | build and update | the counts of the run in temporary tables such as `report_counts` |
-| List | `match.sql` | 4 | match | `matched` with the open pairs at or above the review threshold, highest score first |
+| Count | `report.sql` | none | build and update | Counts of the run in temporary tables, such as `report_counts` |
+| List | `match.sql` | 4 | match | `matched`, the review table |
 
-Some work is hard to express in SQL, so the stages call functions for it. These functions compute the string
-distances, learn the model (`fit_model`), choose the key plan (`plan_keys`) and link the records into entities
-(`entities_of`).
-On BigQuery, the Levenshtein distance is BigQuery's own function `EDIT_DISTANCE`, and the other string distances are
-JavaScript functions (`comparisons.js`). The other three functions are Python functions, and each one holds the whole
-source of its module.
+The stages call functions for work that SQL cannot express simply. Each of the last three functions takes JSON and
+returns JSON.
 
-### Components of the Python package
+| Function | Responsibility | Input and output |
+|---|---|---|
+| `cl_levenshtein_cut`, `cl_damerau_levenshtein_cut`, `cl_jaro_winkler_cut` and `cl_hamming_cut` | Compare two strings. | In: two strings and a threshold. Out: the distance or the similarity. |
+| `fit_model` (`fit_model.py`) | Learns the model. | In: the counts that `fit.sql` makes, and the settings of `[fit]`. Out: the model. |
+| `plan_keys` (`plan_keys.py`) | Chooses the key plan. | In: the patterns of comparison levels and the key types. Out: the key types to keep. |
+| `entities_of` (`entities_of.py`) | Links the records into entities. | In: the pairs whose latest decision is `match`. Out: each record's entity. |
 
+On BigQuery, `cl_levenshtein_cut` uses BigQuery's own `EDIT_DISTANCE`, and the other string comparisons are
+JavaScript functions (`comparisons.js`). The other three functions are Python functions, and each one contains the
+whole source of its module.
 
-On BigQuery, the package does not execute the jobs. Instead, it creates the objects that execute them: the deploy turns
-each job's stages into one BigQuery procedure, and each function into a BigQuery function. The method component reads
-the stage files and the values, the procedures component combines each job's statements with the sources of the
-functions, and the deploy receives the resulting `CREATE` statements.
-For the SQL files in `data/console/`, `deploy/deploy.py --sql` writes these statements into
-`data/console/deploy.sql`, and a test checks that this file matches the code.
+### Components of a container
+
+The deploy script turns each job's stages into one BigQuery procedure, and each function into a BigQuery function.
+The method component reads the stage files and the values. The procedure writer combines each job's statements with
+the sources of the functions. The deploy command then writes the resulting `CREATE` statements.
+A test checks that `data/console/deploy.sql` matches what the deploy script writes.
 
 ```mermaid
 ---
-title: Components of the nayose package when it creates the procedures
+title: "Component diagram of the deploy script"
 ---
 flowchart LR
-  files[("Method files [Component: SQL and TOML]<br/>sql/*.sql, config.toml and mapping.sql")]
-  sources[("Function sources [Component: Python and JavaScript]<br/>fit_model.py, plan_keys.py,<br/>entities_of.py and comparisons.js")]
-  method["Method [Component: method.py]<br/>prepares a stage's statements and values"]
-  procedures["Procedures [Component: procedures.py]<br/>turns each job's stages into one procedure<br/>and computes the fingerprint"]
-  deploy["Deploy [Container: deploy/deploy.py]"]
-  files -->|"Provide the stage files and the values"| method
-  method -->|"Passes the statements"| procedures
-  sources -->|"Provide each module's source"| procedures
-  procedures -->|"Passes the CREATE statements"| deploy
-  deploy -->|"Writes the statements [--sql]"| sql[("deploy.sql [Component: SQL]<br/>in data/console/")]
+  files[("Method files [Component: SQL and TOML files]<br/>sql/*.sql, config.toml and mapping.sql")]
+  sources[("Function sources [Component: Python and JavaScript files]<br/>fit_model.py, plan_keys.py,<br/>entities_of.py and comparisons.js")]
+  subgraph container ["Deploy script [Container: Python]"]
+    method["Method [Component: Python module]<br/>method.py prepares a stage's statements"]
+    writer["Procedure writer [Component: Python module]<br/>procedures.py, with the fingerprint"]
+    command["Deploy command [Component: Python module]<br/>deploy/deploy.py"]
+  end
+  files -->|"Provide the stage files and the values [file]"| method
+  method -->|"Passes the statements [Python call]"| writer
+  sources -->|"Provide each module's source [file]"| writer
+  writer -->|"Passes the CREATE statements [Python call]"| command
+  command -->|"Writes deploy.sql [file]"| scripts["Console scripts [Container]"]
 ```
 
 ### Code
@@ -353,200 +317,256 @@ function that BigQuery executes and the functions that each one calls.
 
 ## 6. Runtime view
 
-Chapter 5 showed the parts of nayose. This chapter shows them at work in the main scenarios. It starts with a build,
-because a build performs most of the matching.
+Chapter 5 showed the parts of nayose. How do they work together? The scenarios start with a build, because a build
+does most of the matching. Then come the decisions, an update, the execution of a job, and the ways a job can stop.
 
 ### A build, stage by stage
 
-A build creates a run from all records. It executes its stages in order, and each stage reads the tables that the
-stages before it wrote. The numbers in the diagram are the order of the stages in a build. Each paragraph below the
-diagram has the same number as its stage.
+A build creates a run from all records. Each stage reads the tables that the stages before it wrote. Each stage in the
+diagram names the step of chapter 1 that it does.
 
 ```mermaid
 ---
-title: A build, stage by stage
+title: "Data-flow diagram: a build, stage by stage"
 ---
 flowchart LR
   input[("Input table<br/>the records as given")]
-  clean["1 Standardize<br/>records.sql"]
+  clean["Standardize (step 1)<br/>records.sql"]
   records[("records")]
-  learn["2 Learn<br/>fit.sql"]
+  learn["Learn (step 3)<br/>fit.sql"]
   model[("model")]
-  score["3 Score<br/>score.sql"]
+  score["Score (steps 2 and 3)<br/>score.sql"]
   scored[("scored")]
-  join["4 Link<br/>decide.sql"]
+  join["Link (step 5)<br/>decide.sql"]
   gold[("gold")]
   input -->|"Provides each row through the column mapping"| clean
   clean -->|"Writes the standardized records"| records
-  records -->|"Provides a training sample of 125,000 records"| learn
+  records -->|"Provides the training sample"| learn
   learn -->|"Writes the weight of each comparison level"| model
   records -->|"Provides all records"| score
   model -->|"Provides the weights"| score
-  score -->|"Writes the pairs that score −7 or more"| scored
-  records -->|"Provides all records"| join
+  score -->|"Writes the kept pairs"| scored
+  records -->|"Provides the record IDs"| join
   join -->|"Writes each record's entity"| gold
   scored ~~~ join
 ```
 
-1. The standardize stage (`records.sql`) reads each row of the input table. The **column mapping** (`mapping.sql`)
-   tells it which input column holds each field. The stage writes each value in one form, as chapter 1 describes,
-   treats dummy values as missing, and sets aside the rows that it cannot use, with the reason (`set_aside`).
-2. The learn stage (`fit.sql`) has no labelled pairs, so it learns from the records themselves. On the training sample,
-   it learns how often each comparison level occurs between two records of one customer (the m rates). On all records,
-   it measures how often each level occurs by chance (the u rates). It counts the exact agreements in full and samples
-   pairs for the other levels. It writes the weight of each level to `model`.
-3. The score stage (`score.sql`) builds the blocking keys of each record, and the key plan keeps only the key types that
-   the run needs. The large-block check lets a block of 64 records or more through only if a sample of the block holds
-   a pair that scores −7 or more. The stage then gives each candidate pair its comparison levels and its score. It keeps
-   the pairs that score −7 or more (`keep_from`) and the pairs that a strict rule finds in `scored`. It also keeps the
-   blocking keys of every record (the key index), so that an update can find the candidate pairs of a new record without
-   building all keys again.
-4. The link stage (`decide.sql`) reads people's decisions so far and writes each record's entity to `gold`. A first
-   build has no decisions yet, so each record is an entity by itself.
-5. The count stage (`report.sql`) is not in the diagram. It writes the counts of the run.
-   `run.sql` shows these counts as the **run summary**. They are in the temporary table `report_counts`, which exists
-   only until the script ends.
+The standardize stage reads each row of the input table through the column mapping. It writes each value in one form,
+and it sets aside the rows that it cannot use. The learn stage learns the weights on the training sample and writes
+them to `model`.
+
+The score stage builds the blocking keys and scores the candidate pairs. It keeps the pairs at or above the lowest
+kept score in `scored`. The link stage reads the decisions of the run and writes each record's entity
+to `gold`. A first build has no decisions, so each record is an entity by itself.
+
+The count stage, which the diagram leaves out, then counts the records, the pairs and the entities.
+Statement 4 of `run.sql` shows these counts, and statement 5 shows the size of the training sample. Together, they
+are the **run summary**.
 
 ### Match and decide
 
-After the first build, the run holds scored pairs but no decisions, so every record is still an entity by itself. The match and
-decide jobs bring in people's decisions, which are steps 4 and 5 of chapter 1.
+After the first build, the run has scored pairs but no decisions. The match and decide jobs bring in people's
+decisions, which are steps 4 and 5 of chapter 1.
 
 ```mermaid
 ---
-title: Match and decide
+title: "Dynamic diagram: match and decide in the BigQuery console"
 ---
 sequenceDiagram
-  actor owner as Data owner
-  participant run as Run
-  actor reviewer as Reviewer
-  owner->>run: Starts the match job with a review threshold
-  run->>reviewer: Lists the open pairs at or above the threshold, highest score first
-  reviewer->>reviewer: Enters match or no_match for each pair, with an optional reason
-  reviewer->>owner: Returns the filled-in match table
-  owner->>run: Uploads the table as given and starts the decide job
-  run->>run: Stores each decision that changes the standing of its pair
-  run->>run: Links the records into entities again
-  Note over owner,reviewer: The next match job lists only the pairs that are still open.
+  autonumber
+  actor user as User [Person]
+  participant procedures as Procedures [Container]
+  participant run as Run [Container]
+  user->>procedures: Calls match(threshold) [BigQuery console]
+  procedures->>run: Writes the open pairs at or above the threshold to matched [BigQuery SQL]
+  Note over run: The table given receives the decisions.
+  user->>procedures: Calls decide() [BigQuery console]
+  procedures->>run: Stores each decision that changes the standing of its pair [BigQuery SQL]
+  procedures->>run: Links the records into entities again and writes gold [BigQuery SQL]
 ```
 
-In the console, the match job is `CALL match(threshold)`. The reviewer downloads the match table as a CSV file, and the
-data owner uploads the filled-in file as the table `given` and then executes `CALL decide()`
-([console](console.md#after-the-smoke-run-review-decisions-and-new-records)).
-The match table leaves out the pairs whose latest decision is `no_match` and the pairs whose records are already one
-entity. The decide job refuses a file with errors and says what to fix ([data](data.md#peoples-decisions)). Because the
-match table never lists a pair whose records are already one entity, a person who wants to separate such records gives
-a `no_match` for the pair in a file of its own. That `no_match` separates only the records that this pair alone
-connected.
+The decide job stores only the decisions that change the standing of a pair. It refuses a set of decisions with
+errors, and it says what to fix ([data](data.md#peoples-decisions)). The next match job lists only the pairs that are
+still open. So the review table never lists a pair whose records are already one entity. People can still give
+`no_match` for such a pair. The decide job then separates the records that only this pair connected.
 
 ### An update
 
-New records arrive after the build. A new build would learn the weights again and score every pair again, so an update
-adds the batch to the existing run instead. It executes the stages of a build except the learn stage, and each stage
-does less work.
-In the console, the data owner replaces the rows of `input_records` with the batch and then executes
-`CALL build(FALSE)`.
+New records arrive after the build. A new build would learn the weights again and score every pair again. An update
+instead adds the batch to the existing run.
+In this setup, the batch replaces the rows of `input_records`, and then `CALL build(FALSE)` executes the update.
 
-The standardize stage adds the batch to the records of the run. It sets aside a record whose ID is already in the run,
-so a batch that arrives twice adds nothing the second time. The stage counts the dummy values again over all records,
-and it standardizes again each record that holds a new dummy value. The learn stage does not execute. The update keeps
-the build's weights. It adjusts the prior to the new size of the run, and the score stage counts the names again,
-because the weight of the same name depends on how many records hold it. Pairs that were scored earlier keep their
-scores. The score stage adds the blocking keys of
-the batch and of the standardized-again records to the key index, and it scores only the pairs that involve one of
-these records. A record that is standardized again first loses its old pairs from `scored`. Finally, the link stage
-forms the entities again.
+An update executes the standardize, score and link stages, but not the learn stage. The standardize stage adds the
+batch to the records, and it sets aside a record whose ID is already in the run. A batch that arrives twice therefore
+adds nothing the second time. The stage also counts the dummy values again over all records. It standardizes again
+each record that contains a new dummy value.
+
+The score stage keeps the weights of the build. It adjusts the prior to the new size of the run, and it counts the
+personal names again. It then scores only the pairs that involve a new record or a record that was standardized again.
+The other pairs keep their scores. Finally, the link stage forms the entities again.
 
 ### How a job is executed
 
-In the console, a job is a script of statements that execute in order. Nothing locks the run, and nothing undoes a
-statement. When a statement fails, the script stops, and the statements before it keep their effect.
+In the BigQuery console, a job is a script of statements that execute in order. Nothing locks the run, and nothing
+undoes a statement. When a statement fails, the script stops, and the statements before it keep their effect. The
+diagram shows a build with `run.sql`, whose statements the file numbers from 1 to 6.
 
 ```mermaid
 ---
-title: A build in the BigQuery console
+title: "Dynamic diagram: a build in the BigQuery console"
 ---
 sequenceDiagram
-  actor owner as Data owner
-  participant console as BigQuery console
-  participant dataset as Dataset
-  owner->>console: Pastes deploy.sql once and again after each new version
-  console->>dataset: Creates the functions and the procedures build, match and decide
-  owner->>console: Pastes run.sql
-  console->>dataset: 1. Checks that each column that it reads exists
-  console->>dataset: 2. Copies the first 100,000 records, or all records, into input_records
-  console->>dataset: 3. Calls build(TRUE)
-  dataset-->>owner: 4 and 5. Returns the run summary and the size of the training sample
-  console->>dataset: 6. Calls match(-7.0)
-  dataset-->>owner: Returns the 100,000 pairs with the highest scores, and matched holds every kept pair
-  owner->>console: Pastes checks.sql
-  dataset-->>owner: Returns the rows of each check, which are none for a sound run
+  autonumber
+  actor user as User [Person]
+  participant scripts as Console scripts [Container]
+  participant procedures as Procedures [Container]
+  participant run as Run [Container]
+  user->>scripts: Pastes deploy.sql and executes it [BigQuery console]
+  scripts->>procedures: Creates the functions and the procedures build, match and decide [BigQuery SQL]
+  user->>scripts: Pastes run.sql and executes it [BigQuery console]
+  scripts->>run: Statement 1 checks that each column that run.sql reads exists [BigQuery SQL]
+  scripts->>run: Statement 2 copies the first 100,000 records, or all records, into input_records [BigQuery SQL]
+  scripts->>procedures: Statement 3 calls build(TRUE) [BigQuery SQL]
+  procedures->>run: Writes the tables of the run [BigQuery SQL]
+  scripts-->>user: Statements 4 and 5 return the run summary
+  scripts->>procedures: Statement 6 calls match(-7.0) [BigQuery SQL]
+  procedures->>run: Writes every kept pair to matched [BigQuery SQL]
+  scripts-->>user: Statement 6 returns the 100,000 kept pairs with the highest scores
+  user->>scripts: Pastes checks.sql and executes it [BigQuery console]
+  scripts-->>user: Returns the rows of each check, which are none for a run without errors
 ```
 
-A build creates every table of the run again except people's decisions, which it keeps. So executing `run.sql` again
-repairs a build that failed. The
-[console guide](console.md#when-something-goes-wrong) lists the error messages and what to do about each one.
+### When a job stops or is refused
+
+A job stops with a message in the BigQuery console. Statement 1 of `run.sql` stops the script when a column that it
+reads is missing, and it names the tables that contain the column. A job refuses a run that a different method built.
+This happens after a new `deploy.sql` was installed. A job also refuses to start when the last deploy did not finish.
+
+When a job reaches the cap on billed bytes, BigQuery stops it, and the statements before it keep their effect. The
+decide job refuses a table of decisions with errors and says what to fix. The
+[console guide](console.md#when-something-goes-wrong) gives the messages and what to do about each one.
 
 ## 7. Deployment view
 
-The containers of chapter 5 need a place to execute. This chapter shows the **nodes**, the machines and services that
-each container is installed on, and the environments that nayose uses.
-
-In this setup, nayose needs no server of its own. The console scripts travel from a web browser to BigQuery, and
-everything else stays in the dataset that holds the records.
+The containers of chapter 5 need a place to execute. Where is each one installed? Each diagram shows the **nodes**, the
+machines and services that contain the containers. The table below it lists the environments.
 
 ```mermaid
 ---
-title: Deployment of nayose
+title: "Deployment diagram of nayose: BigQuery only"
 ---
 flowchart LR
-  console["BigQuery console [Node: web browser]"]
-  subgraph dataset ["BigQuery dataset that holds the records [Node] in a Google Cloud project"]
-    source[("Source tables [ext_tbl_…]")]
-    procedures["Procedures and functions [Container]"]
-    tables[("Run [Container]")]
+  subgraph dataset ["Dataset that contains the customer data [Node: BigQuery dataset]"]
+    customers[("Customer data [Data store: BigQuery external tables]")]
+    input[("Input tables [Container: BigQuery tables]")]
+    procedures["Procedures [Container: BigQuery procedures and functions]"]
+    run[("Run [Container: BigQuery tables]")]
   end
-  console -->|"Sends the console scripts [HTTPS]"| procedures
-  source -->|"Provides the customer records"| procedures
-  procedures -->|"Write the scored pairs and the entities"| tables
-  console ~~~ source
+  subgraph browser ["User's computer [Node: web browser with the BigQuery console]"]
+    scripts["Console scripts [Container: BigQuery SQL scripts]"]
+  end
+  subgraph devpc ["Developer's computer [Node: Python]"]
+    deploy["Deploy script [Container: Python]"]
+  end
+  deploy -->|"Writes deploy.sql [file in the repository]"| scripts
+  scripts --->|"Sends the statements [HTTPS]"| procedures
+  customers -->|"Provides the records that run.sql copies [BigQuery SQL]"| input
+  input -->|"Provide the records and the decisions [BigQuery SQL]"| procedures
+  procedures -->|"Write the tables of the run [BigQuery SQL]"| run
 ```
 
 | Environment | Infrastructure | What executes there |
 |---|---|---|
-| CI | GitHub Actions on Linux for each pull request, and also on Windows for `main` | The lint and the tests, which use DuckDB |
-| The project of the records | BigQuery, which bills the bytes that each query reads | The console scripts, which people execute by hand in the dataset that holds the records |
+| CI | GitHub Actions on Linux for each pull request, and also on Windows after each merge to `main` | The lint and the tests, which use DuckDB |
+| The Google Cloud project of the customer data | BigQuery | The console scripts and the procedures, in the dataset that contains the customer data |
 
-Nothing needs to be set up except the two roles of chapter 2. People can set a cap on the bytes that a query may bill
-by hand ([console](console.md#capping-what-a-job-costs)).
+**CI** (continuous integration) is the lint and the tests that GitHub Actions executes for each pull request. Nothing
+else needs to be set up except the two roles of chapter 2. A user can set a cap on the bytes that a query may bill
+([console](console.md#capping-what-a-job-costs)).
 
 ## 8. Cross-cutting concepts
 
-Some rules apply to all parts of nayose at once. This chapter explains them: the data model, the configuration, the way
-that one SQL text serves two databases, and the measures for security, monitoring and errors.
+Chapters 5 to 7 described the parts one by one. Which ideas apply to all of them? The sections below explain the
+matching method in detail, then the data model and the configuration. Then come the two databases and the measures
+for testing, release, concurrency, security and monitoring.
+
+### The matching method
+
+The first step standardizes every record. It makes full-width and half-width characters the same (Unicode NFKC). It
+folds the kana of names, so that voiced and small kana compare equal to plain kana. It removes legal forms such as
+株式会社 from company names, and the prefecture from the start of an address. A value counts as a dummy value only when
+it passes the three tests that [data](data.md#placeholders) lists. One of them is that at least 64 records share it.
+
+The first step also sets aside the rows that nayose cannot use. The table `set_aside` stores each such row with the
+reason. A row is set aside when it has no ID, or when its ID is already in the run. Rows that share an ID but differ in
+content are set aside too.
+
+The second step chooses the candidate pairs. nayose knows 30 ways to build a blocking key, the **key types**. Examples
+are the phone number, or the given name together with the postal code. A build chooses the key types that it needs in
+a **key plan**, and a later job plans again among them.
+
+For each pattern of comparison levels that can reach the lowest kept score, the plan keeps the
+cheapest key type that surely finds those pairs. When no key type surely finds them, it keeps the cheapest one that
+likely finds them. A pair that this key type misses is lost.
+
+A large block adds many pairs, because the pairs grow with the square of the block's size. So the **large-block
+gate** first scores the pairs of a sample of 64 records of each block of 64 records or more. nayose lists all pairs of
+the block only if a sampled pair reaches the lowest kept score. A block of more than 2,000 records is never listed in
+full. A pair that only such a block contains is lost.
+
+The third step scores each candidate pair. A **comparison** tests how well two records agree on one kind of fact. It
+gives the pair a **comparison level**, such as "exact", "one digit off" or "different". There are six comparisons:
+name, company name, address, phone number, customer number and birth date. Each comparison level has a **weight**.
+The pair's score is the sum of its weights and of the **prior**, a starting value that reflects how rare a true pair
+is.
+
+The score is the log₂ of the odds that the two records belong to one customer. A score of 0 means even odds, and each
+additional point doubles the odds. A score of 6 means a probability of 98.5%. In the run's tables, a weight is in the
+column `bits`, and a score is in the column `points`. The weight of one level is not fixed. When two records contain
+the same personal name, the weight depends on how many records of the run contain that name.
+
+nayose learns the weights with the Fellegi–Sunter model. For each level, the **m rate** is how often two records of
+one customer agree at that level. The **u rate** is how often two records of different customers agree at that level
+by chance. The weight is log₂(m / u). The algorithm expectation–maximization estimates the m rates without labelled
+pairs.
+
+nayose learns the m rates on a **training sample** of 125,000 records. The sample takes whole groups of records, chosen
+by a hash. A record's group is its postal area, or its name when it has no postal area. The u rates that the scores
+use come from all records. nayose counts them exactly where it can, and it estimates the others from pairs drawn at
+random.
+
+Twelve **strict rules** keep a pair whatever its score. An example is two records with the same customer number and
+the same full name. A strict rule ignores a key value that 64 or more records share. People decide these pairs as they
+decide every other pair.
+
+nayose stores each pair that a strict rule finds in the table `scored`. It also stores each pair that scores −7 or
+more. This bar of −7 is the **lowest kept score**. People review from far higher scores.
+
+The fourth step lists the open pairs at or above the review threshold, highest score first. Each row of the review
+table shows the values of both records. The fifth step links the records with the pairs whose latest decision is
+`match`. nayose keeps each decision that changes the standing of a pair. So a later `no_match` on a pair separates
+the records that only that pair connected.
 
 ### Data model and lineage
 
-Every job reads and writes the tables of one run, so the data model connects all parts of nayose. The diagram shows the
-main tables of a run, their keys and how they relate to each other. [Data](data.md#the-runs-tables) gives the columns of
-each table.
+Every job reads and writes the tables of one run, so the data model connects all parts of nayose. The diagram shows
+the main tables of a run with their key columns only. [Data](data.md#the-runs-tables) gives all columns of each table.
 
 ```mermaid
 ---
-title: Data model of a run
+title: "Entity-relationship diagram: the main tables of a run"
 ---
 erDiagram
-  records ||--|| gold : "gets its entity in"
-  records ||--|| compared : "is compared through"
-  records ||--o{ every_key : "has blocking keys in"
-  records ||--o{ rule_keys : "has strict-rule keys in"
-  planned_keys ||--o{ every_key : "selects the key types of"
-  records }o--|| name_counts : "has its name counted in"
-  records ||--o{ cands : "forms the latest batch's candidate pairs in"
-  records ||--o{ scored : "forms kept pairs in"
-  model ||--o{ scored : "gives the weights of"
-  scored ||--o| matched : "is listed for review in"
-  records ||--o{ decisions : "receives decisions in"
+  planned_keys ||--o{ every_key : "key type"
+  records ||--o{ every_key : "keys"
+  records ||--o{ rule_keys : "rule keys"
+  records ||--|| compared : "columns"
+  records ||--|| gold : "entity"
+  records }o--|| name_counts : "name"
+  records ||--o{ cands : "candidates"
+  records ||--o{ scored : "pairs"
+  scored ||--o| matched : "review"
+  records ||--o{ decisions : "decisions"
   records {
     STRING id PK
     STRING person_name
@@ -605,11 +625,13 @@ erDiagram
   }
 ```
 
-The tables `set_aside`, `placeholders`, `fit` and `method` have no relation to other tables.
+The tables `model`, `set_aside`, `placeholders`, `fit` and `method` have no key that another table refers to.
 
-The lineage diagram below shows which stage file writes each table (stage → table) and which stage files read it
-(table → stage). A test draws this diagram from the SQL, so it always matches the code.
+The lineage diagram below shows which stage file writes each table and which stage files read it. An arrow from a stage
+to a table means that the stage writes the table. An arrow from a table to a stage means that the stage reads it. A
+test compares this diagram with the SQL, so it matches the code.
 In `data/console/deploy.sql`, the build reads `input_records` instead of `input`.
+The diagram also shows `lookup.sql`, which is part of the code, although this setup does not use it.
 
 <!-- lineage: tests/standards/test_code.py's lineage() draws it from the SQL; when the SQL changes, paste what it prints -->
 ```mermaid
@@ -682,172 +704,294 @@ flowchart LR
 ```
 <!-- /lineage -->
 
-The diagram leaves out the reads that no SQL file states. These are a stage's reads of a table that it writes itself:
-the score stage reads the key index that it keeps, and the link stage reads the decisions that it adds to. The diagram
-also leaves out the reads of `placeholders`, `model` and `fit` by the code that writes `report.txt`, the use of
-`records.sql` and `score.sql` by a lookup on temporary tables, the lookup's reads of `every_key` and `rule_keys`, and
-the table `method`, which a build writes last.
+The diagram leaves out the reads that no SQL file states. The score stage reads the key index that it keeps, and the
+link stage reads the decisions that it adds to. The code that writes `report.txt` reads `placeholders`, `model` and
+`fit`. A build writes the table `method` last.
 
 ### Configuration
 
-The SQL text is the same for every run, and what changes between runs is given to it as values. The file
-`nayose/config.toml` holds these values, with one section per stage file: thresholds, seeds, lists and sizes. Each
-stage reads them as `@name` parameters. The column mapping (`nayose/mapping.sql`) says which input column holds each
-field ([data](data.md#the-mapping-columns-to-fields)). The key types and the strict rules are lists in `score.sql`, so
+The SQL text is the same for every run, and the values that change between runs come from configuration. The file
+`nayose/config.toml` contains these values, with one section per stage file. Each stage reads them as `@name`
+parameters. The column mapping (`nayose/mapping.sql`) says which input column contains each field
+([data](data.md#the-mapping-columns-to-fields)). The key types and the strict rules are lists in `score.sql`, so
 deleting a line removes one of them.
+
 On BigQuery, the deploy writes the values and the column mapping into the procedures. A change therefore reaches a
 dataset only with a new deploy.
 
-A build stores the **method fingerprint** in the table `method`. The fingerprint is a hash of the stage files and the
-column mapping without their comments, of the values as the stages read them, and of the functions. A job refuses to
-change a run that a different method built, so all runs with the same fingerprint were built by the same method.
+A build stores the **method fingerprint** in the table `method`. The fingerprint is a hash of the stage files, the
+column mapping, the values and the functions, without the comments of the SQL. A job refuses to
+change a run that a different method built. So all runs with the same fingerprint were built by the same method.
 
 ### One SQL text for two databases
 
 BigQuery executes the SQL as it is written, in one session per job, so the temporary tables disappear when the job
-ends. The deploy turns the SQL into three procedures, `build(new_run)`, `match(threshold)` and `decide()`. Each
-procedure holds the statements of its stages in order, and it declares the column mapping and the values at its top. A
-procedure has no default dataset, so the deploy adds the dataset's name to each table of the run and to each function.
-BigQuery reads a bare name as a table before it reads it as a column. So the SQL never reads a column by a bare name
-where a table of the same name is in scope, and `tests/standards/test_code.py` checks this.
+ends. The deploy turns the SQL into three procedures: `build(new_run)`, `match(threshold)` and `decide()`. Each
+procedure contains the statements of its stages in order, and it declares the column mapping and the values at its
+top. A procedure has no default dataset, so the deploy adds the dataset's name to each table and function.
 
-Some statements are needed only in some situations. Such a statement has an **execution condition** in the comment
-above it: `-- when: <condition>`, a SQL condition on the job's values and tables.
-On BigQuery, the deploy wraps the statement in `IF … THEN … END IF`, because BigQuery bills the data that a statement
-reads, whatever the statement returns. The deploy decides a condition that depends on fixed values alone, and a
-condition that several statements share is evaluated once.
+BigQuery reads a bare name as a table before a column. So the SQL never reads a column by a bare name where a table
+of that name is in scope. `tests/standards/test_code.py` checks this.
 
-CI executes the same SQL on DuckDB after the library sqlglot translates it, and the tests hold the two databases to the
-same results (chapter 10). A SQL form whose translation would give a different result is refused by name, with a hint
-on what to write instead.
+Some statements are needed only in some cases. Such a statement has an **execution condition** in the comment above
+it: `-- when: <condition>`, a SQL condition on the job's values and tables.
+On BigQuery, the deploy wraps the statement in `IF … THEN … END IF`. The deploy decides a condition that depends on
+fixed values alone. A condition that several statements share is evaluated once.
+
+The tests execute the same SQL on DuckDB after the library sqlglot translates it.
+A SQL form whose translation would give a different result is refused by name, with a hint on what to write instead.
+`AVOID` in `nayose/engines.py` lists these forms, for example `COUNTIF`, `GROUP BY ALL` and `UNPIVOT`. A decimal
+literal is refused too.
+
+### Testing
+
+Each kind of test has a folder, and CI executes all of them on every pull request. `tests/standards/` checks the shape
+of the code, and `tests/unit/` checks one function or one statement. `tests/functional/` checks a stage, a job or the
+deploy from end to end. `tests/performance/` checks what a build and an update cost BigQuery, counted on the generated
+records of the tests. [CONTRIBUTING.md](../CONTRIBUTING.md#the-tests) describes each kind, and also the checks that
+people execute by hand.
+
+### Release
+
+A new version reaches the dataset when people execute the new `deploy.sql` in the BigQuery console. If the new version
+changes the method, a job refuses to change a run that the old method built. Executing `run.sql` again then builds the
+run with the new method ([console](console.md#when-something-goes-wrong)).
+
+### Concurrency
+
+Nothing in the BigQuery console prevents two jobs at once, and two jobs at once can lose people's decisions. The
+console guide therefore asks that one person executes one job at a time.
 
 ### Security and privacy
 
-The customer records are personal data, so the design limits where they go and who can reach them.
+The customer records are personal data. So the design limits where nayose processes them and who can reach them.
 
 | Concern | Measure |
 |---|---|
-| Where the records are | Every step happens inside BigQuery, in the dataset that holds the records. The Python and JavaScript code also executes there, as functions. |
+| Where nayose processes the records | Every step executes inside BigQuery, in the dataset that contains the customer data. The Python and JavaScript code executes there too, as functions. |
 | Who has access | Each person uses their own roles: *BigQuery User* on the project and *BigQuery Data Editor* on the dataset. |
-| The source tables | nayose reads the source tables and never writes to them. None of its tables has the name of a source table. |
-| The repository | The repository holds no record and no project ID. |
+| The customer data | nayose reads the external tables and never writes to them. None of its tables has the name of an external table. |
+| What a job leaves behind | `report_counts` is a temporary table. The console guide drops the table `given` after the decide job. |
+| The repository | The repository contains no customer record and no project ID. |
 
 ### Monitoring
 
-Nobody watches a job while it executes, so each job leaves evidence of what it did. The table lists where to look.
+Each job leaves evidence of what it did. The table lists where to look.
 
 | To see | Where to look |
 |---|---|
-| What a build did | The results of `run.sql`: the run summary (the temporary table `report_counts`) and the size of the training sample (`fit`) |
-| Whether a finished run is sound | The results of `checks.sql`. A sound run returns no rows from any check. |
-| What a job cost | *Bytes billed* under *Job information* of the job |
-
-### Errors and undo
-
-When a statement fails, the script stops and says what is wrong. The statements before it keep their effect, and
-nothing undoes them. A build creates every table of the run again except people's decisions, which it keeps. So
-executing `run.sql` again repairs a build that failed. An
-update or a decide job that fails halfway cannot be repaired in this way, and chapter 11 lists this risk.
+| What a build did | The run summary that `run.sql` returns |
+| Whether a finished run has errors | The results of `checks.sql`. A run without errors returns no rows from any check. |
+| What a job cost | *Bytes billed* in the *Job information* of the job |
 
 ## 9. Architecture decisions
 
-The structure that chapters 5 to 8 describe follows from a few decisions. This chapter lists each decision with its
-reason and its cost. The source is the pull request, the commit or the file that records the decision. A decision keeps
-its number in the document of every setup, so the document of a setup that lacks a decision skips its number.
+The concepts of chapter 8 follow from a few decisions. Why was each one made? Each decision below gives its context,
+the decision, its consequences, its status and its source. A decision keeps its number in the document of every
+setup, so a setup that lacks a decision skips its number.
 
-| # | Decision | Reason | Cost | Source |
-|---|---|---|---|---|
-| 1 | Every job executes on BigQuery, and BigQuery learns its own model. Python functions (UDFs) do the work that SQL cannot express simply: the model, the key plan and the entities. | The records stay in BigQuery, and nothing else needs to be operated. | A Python function takes 13 to 15 seconds to start. | f753e2c |
-| 2 | The SQL is written in one dialect, BigQuery's. DuckDB executes a translation of it in CI. | There is one method, and it is tested without BigQuery. | SQL forms that DuckDB would answer differently are refused (`AVOID`) or rewritten. | `nayose/engines.py` |
-| 3 | nayose installs itself in the dataset that holds the records, and it keeps its run there. | No dataset needs to be created, and the roles of only one dataset need to be granted. | nayose's tables sit next to the source tables. nayose never writes to a source table, and none of its tables has the name of one. | #295 |
-| 4 | A table that is read by one column is clustered by that column. No table is partitioned or has a search index, and the cost tuning of the update was reverted. | The run is read by ID or by key, never by date. BigQuery does not fill a search index on a table smaller than 10 GB. At a few million records, the cost tuning did not pay for its complexity. | An update reads the whole key index. | #299, #301, 01a325c |
-| 5 | A run keeps every pair that scores −7 or more (`keep_from`), and the large-block check uses the same bar (`search_floor`). | The run keeps the pairs that could belong to one customer, and people choose their review threshold later. | The run stores more pairs than people review. | #282 |
-| 6 | The model is learned without labels, and no records are joined without a person's decision. | There are no labels, and a wrong join costs far more than a missed one. | People must review every match. | [guide](guide.md#the-task) |
-| 8 | The folder `data/console/` holds the SQL that people paste: `deploy.sql`, `run.sql` and `checks.sql`. | People can operate nayose without Python. | `deploy.sql` is generated (`deploy/deploy.py --sql`), and a test checks that it matches the code. | #311 |
-| 9 | The Levenshtein distance is BigQuery's own `EDIT_DISTANCE`. The other distances (Jaro–Winkler, Damerau–Levenshtein and Hamming) are JavaScript functions in `comparisons.js`. | `EDIT_DISTANCE` is the only string distance that BigQuery has. | A statement that calls JavaScript takes 20 to 30 slot-seconds. Checks of the lengths and the letter masks skip the calls that cannot pass. | `nayose/engines.py` |
-| 10 | The column `CONT_ID` is a record's ID. The customer number (CIF) is evidence, never an ID. | CIF numbers are incomplete, and one customer often has several. | No strict rule pairs records on the customer number alone. Each rule also needs a name, a company name or a phone number. | `score.sql` |
+### Decision 1: every step executes on BigQuery
+
+The records must stay in BigQuery, and some of the work is hard to express in SQL. So every job executes on BigQuery,
+and Python functions learn the model, choose the key plan and link the entities. As a consequence, nothing outside
+BigQuery needs to be operated. A Python function takes 13 to 15 seconds to start ([performance](performance.md)).
+Status: in effect. Source: commit f753e2c for the learning of the model, and `nayose/procedures.py` for the Python
+functions.
+
+### Decision 2: one SQL dialect for both databases
+
+The method must execute on BigQuery, and tests must check it without
+BigQuery. So the SQL is written in BigQuery's dialect, and DuckDB executes a translation of it. As a consequence, SQL
+forms that DuckDB would answer differently are refused (`AVOID`) or rewritten. Status: in effect. Source:
+`nayose/engines.py`.
+
+### Decision 3: nayose lives in the dataset that contains the customer data
+
+nayose needs a dataset for its procedures and its run. It installs itself in the dataset that contains the customer
+data. So no dataset needs to be created, and the roles of only one dataset need to be granted. As a consequence,
+nayose's tables are next to the external tables, which it never writes to. Status: in effect. Source: pull request
+#295.
+
+### Decision 4: clustered tables, and no cost tuning of the update
+
+A lookup reads five tables by one column, and an update also reads the key index by `key`. So the stage files cluster
+`records` and `gold` by `id`, `every_key` and `rule_keys` by `key`, and `name_counts` by `person_name`. Pull
+requests #299 and #301 reduced the bytes that an update reads, and commit 01a325c reverted both. At a few million
+records, #301 saved about a cent on an update of one record, and #299 about half a cent. Status: in effect. Source:
+the stage files and commit 01a325c.
+
+### Decision 5: a run keeps every pair from −7
+
+People choose their review threshold after a build, so the run must keep the pairs that they might review. A run
+therefore keeps every pair that scores −7 or more (`keep_from`), and the large-block gate uses the same bar
+(`search_floor`). As a consequence, the run stores more pairs than people review. Status: in effect. Source: pull
+request #282.
+
+### Decision 6: no join without a person's decision
+
+The customer data has no labels. The [guide](guide.md#the-task) explains that joining two customers costs far more
+than missing a duplicate. So nayose learns its model without labels, and it never joins records by itself. As a
+consequence, people must decide every match. Status: in effect. Source: [guide](guide.md#the-task).
+
+### Decision 8: the console scripts
+
+People must be able to operate nayose without Python. So the folder `data/console/` contains the SQL that people paste:
+`deploy.sql`, `run.sql` and `checks.sql`. As a consequence, `deploy.sql` is generated (`deploy/deploy.py --sql`), and
+a test checks that it matches the code. Status: in effect. Source: commit 5967293 and the
+[console guide](console.md).
+
+### Decision 9: string distances
+
+BigQuery has one string distance of its own, `EDIT_DISTANCE`. So the Levenshtein distance uses it, and the other
+distances (Jaro–Winkler, Damerau–Levenshtein and Hamming) are JavaScript functions in `comparisons.js`. As a
+consequence, a statement that calls these functions takes 20 to 30 slot-seconds ([performance](performance.md)).
+Cheap tests, such as equality and the lengths, come first, so most pairs never reach the JavaScript. Status: in
+effect. Source: `nayose/engines.py`.
+
+### Decision 10: the record ID is CONT_ID
+
+One customer often has several CIF numbers ([guide](guide.md#the-task)). So the column `CONT_ID` is a record's ID,
+and the customer number is evidence, never an ID. As a consequence, no strict rule pairs records on the customer
+number alone. Each such rule also needs a name, a company name or a phone number. Status: in effect. Source:
+`score.sql`.
+
+### Decision 12: the Fellegi–Sunter model
+
+The pairs must be scored without labels. So nayose uses the Fellegi–Sunter model, learned with
+expectation–maximization as Splink 5.0 learns it. As a consequence, the weights come from the data, and a score is a
+log₂ of odds. Status: in effect. Source: `nayose/sql/fit.sql`.
+
+### Decision 13: a training sample of fixed size
+
+The learning of the m rates must not grow with the size of the data. So a build learns the m rates on a sample of
+125,000 records (`fit_records`). As a consequence, the learning of the m rates does not grow with the size of the
+data. The prior and the u rates are still counted on all records, so the learn stage as a whole still grows.
+Status: in effect. Source: `nayose/sql/fit.sql` and `nayose/config.toml`.
 
 ## 10. Quality requirements
 
-Chapter 1 set the quality goals, and chapter 4 explained how the design reaches them. This chapter states how each goal
-is checked: a scenario that must hold, and the test or the measurement that checks it.
+Chapter 4 named an approach for each goal. How is each goal checked? Each scenario below names a situation, the
+required response and the test or the measurement that checks it.
 
-| Goal | Scenario | Checked by |
-|---|---|---|
-| 1 Correctness | After any job, the decisions and the entities of the run agree with each other. | `data/console/checks.sql`, which CI executes on runs that it breaks on purpose (`tests/functional/test_console.py`) |
-| 2 Privacy | What a job reports holds no value of a record. | `tests/functional/test_report.py` |
-| 3 Reproducibility | The same input gives the same tables on BigQuery and on DuckDB. | `tests/unit/test_functions.py` compares the JavaScript functions with DuckDB's versions. `tests/functional/test_results.py` compares the results with recorded digests. `tests/functional/test_deploy.py` checks the deploy's statements against a stand-in for BigQuery. On BigQuery itself, `deploy/bigquery_check.py` checks a sandbox. |
-| 4 Cost at scale | A build of 1.27 million records bills 11.1 GB, which costs about $0.06 at the US list price. An update of 9,839 records bills 3.2 GB. | [performance](performance.md#a-run-of-127-million-records) and `tests/performance/test_cost.py` |
-| 5 Understandability | The repository stays within a budget of files, and no chain of calls is deeper than 10. | `tests/standards/test_code.py` |
-| 5 Understandability | The lineage and the table definitions match the code, and this document matches its template. | `tests/standards/test_code.py` and `tests/functional/test_jobs.py` |
+| # | Quality | Scenario | Required response | Checked by |
+|---|---|---|---|---|
+| Q1 | Functional correctness | People decide pairs, and then a match job lists the pairs again. | The records of each `match` are one entity, and the review table lists no decided pair. | `tests/functional/test_jobs.py` |
+| Q1 | Functional correctness | CI puts one fault at a time into a run. | `checks.sql` returns rows for each fault. | `tests/functional/test_console.py` (`FAULTS`) |
+| Q3 | Testability | A string comparison executes on DuckDB and as JavaScript. | Each version gives the result of rapidfuzz. | `tests/unit/test_functions.py` |
+| Q3 | Testability | A build, an update and a decide job execute on the generated records of the tests. | The results are the recorded results. | `tests/functional/test_results.py` |
+| Q3 | Testability | Every job executes on a free BigQuery sandbox. | The tables are the same as on DuckDB. | `deploy/bigquery_check.py`, executed by hand |
+| Q4 | Resource utilization | A change alters the bytes that a build or an update would read on BigQuery, or the comparisons that it calls. | The test fails until the new counts are recorded. | `tests/performance/test_cost.py` |
+| Q5 | Analysability | A change adds a file or deepens a chain of calls. | The repository stays within its budget of files, and no chain of calls is deeper than 10. | `tests/standards/test_code.py` |
+| Q6 | Analysability | A stage file changes the tables that it reads or writes. | The lineage diagram of this document still matches the SQL. | `tests/standards/test_code.py` |
+
+No test checks goal 2 in this setup. The goal follows from decision 1, which keeps every step inside BigQuery.
+For goal 4, [performance](performance.md#a-run-of-127-million-records) gives one estimate, made by hand with
+`scripts/estimate_cost.py` on a generated file. By that estimate, a build of 1.27 million records bills 11.1 GB, and an
+update of 9,839 records bills 3.2 GB.
 
 ## 11. Risks and technical debt
 
-Even with these checks, some things can still go wrong. This chapter lists the known risks, the most serious first,
-with the effect of each risk and the measure against it.
+The checks of chapter 10 cover the known requirements. What can still go wrong? Each risk below names its effect and
+the measure against it.
 
-| Risk | Effect | Measure |
-|---|---|---|
-| Nothing undoes a job, and nothing prevents two jobs at once. | An update or a decide job that fails halfway leaves its tables half written. Two jobs at once can lose people's decisions. | One person executes one job at a time. A build creates the run again and keeps people's decisions. |
-| nayose has not yet been executed in a billed project. | Nobody has observed the data changes (DML), the loads, the costs and the quotas there. | Execute the build of the first 100,000 records first, which the console guide calls the smoke run ([console](console.md#the-smoke-run-two-files-in-this-order)). |
-| The blocking keys miss a true pair. This happens when no key type surely finds pairs of its kind and the pair misses the key type that nearly always does, when only a block of more than 2,000 records holds the pair, or when the large-block check does not let its block through. | The match table never lists the pair. | The key plan prefers key types that surely find a kind of pair, and the large-block check samples at the lowest kept score (−7), far below any review threshold. |
-| A run outgrows its model. | An update keeps the u rates that the build measured. A pair's score therefore drifts from the score that a new build would give it, by about k × log₂(1 + growth), where k is the number of comparisons on which the pair agrees exactly. After the run grows by 1%, the drift is 0.014 points per comparison. | Build again once the run has grown by `[fit] rebuild_after`, which is a tenth (0.14 points per comparison). The console scripts do not say when this is due, so the data owner compares the size of the run with its size at the build. |
-| JavaScript is slow on BigQuery. | Each statement that calls JavaScript takes 20 to 30 slot-seconds, even when the job is small. | Checks of the lengths and the letter masks skip the calls that cannot pass. |
-| A diagram drawn by hand drifts away from the code. | A reader trusts a wrong picture. | The review of each pull request checks the diagrams. Tests check the lineage, the table definitions and that each document matches the template. |
+### Nothing undoes a job, and nothing prevents two jobs at once
 
-The technical debt is recorded in the code. Each limit that was chosen on purpose carries the comment
-`shortcut: <the limit>, <when to raise it>` ([CONTRIBUTING.md](../CONTRIBUTING.md)), and `git grep "shortcut:"` lists
-all of them.
+An update or a decide job that fails halfway leaves its tables half written. Two jobs at once can lose people's
+decisions. The measure is that one person executes one job at a time. A build creates every table of the run again,
+except the decisions, which it keeps. So executing `run.sql` again repairs a build that failed.
+
+### The blocking keys miss a true pair
+
+A true pair is lost when the key plan keeps no key type that surely finds it. It is also lost when only a block of
+more than 2,000 records contains it, or when the large-block gate stops its block. The review table then never lists
+the pair. The key plan prefers key types that surely find a pattern's pairs, and the gate samples at the lowest kept
+score.
+
+### A run outgrows its model
+
+An update keeps the u rates that the build measured. So a pair's score drifts from the score that a new build would
+give it. The drift is about k × log₂(1 + growth) points, where k is the number of comparisons on which the pair agrees
+exactly. The measure is to build again once the run has grown by a tenth (`[fit] rebuild_after`).
+The console scripts do not say when this is due.
+
+### A wrong decision
+
+A person can give `match` for two different customers, and nayose then joins their records. The decide job refuses a
+set of decisions only for the errors that [data](data.md#peoples-decisions) lists, such as an ID that names no record.
+The measure is that the latest decision on a pair stands. So a later `no_match` separates the records that only this
+pair connected.
+
+### A job costs more than expected
+
+With on-demand billing, BigQuery bills the bytes that each query reads. The measure is a cap on the bytes that a query
+may bill, which the [console guide](console.md#capping-what-a-job-costs) describes.
+
+### A diagram drawn by hand drifts away from the code
+
+A reader would trust a wrong picture. Review checks the diagrams. A test checks the lineage diagram, and another test
+checks that the document of the setup in use matches the template.
+
+### Technical debt
+
+The code marks each limit that was chosen on purpose with a `shortcut:` comment. The comment names the limit and when
+to raise it ([CONTRIBUTING.md](../CONTRIBUTING.md)). `git grep "shortcut:"` lists them.
 
 ## 12. Glossary
 
-This chapter collects the terms that the document defines, in alphabetical order, so that a reader can look each one up.
-The [guide](guide.md#words) explains the terms of the method in more depth.
+The glossary lists the terms that the document defines, in alphabetical order.
 
 | Term | Meaning |
 |---|---|
 | batch | A group of new records that an update adds to a run. |
+| BigQuery console | The web page of Google Cloud where people write SQL and execute it. |
 | block | The group of records that share one blocking key. nayose compares only the pairs inside a block. |
-| blocking key | A value that nayose builds from a record's fields, for example the phone number. Records that share a blocking key are compared. |
+| blocking key | A value that nayose builds from a record's fields, for example the phone number. |
 | build | The job that creates a run from all records. |
 | candidate pair | Two records in the same block. Only candidate pairs get a score. |
-| column mapping | The file `mapping.sql`, which says which input column holds each field. |
-| comparison | The test of how well two records agree on one kind of fact. There are six: name, company name, address, phone number, customer number and birth date. |
+| CI | Continuous integration: the lint and the tests that GitHub Actions executes for each pull request. |
+| CIF number | The customer number. It is evidence, never a record's ID. |
+| column mapping | The file `mapping.sql`, which says which input column contains each field. |
+| comparison | The test of how well two records agree on one kind of fact. There are six. |
 | comparison level | The result of a comparison, for example "exact", "one digit off" or "different". |
+| component | A part of a container, such as one Python module. |
 | console scripts | The three SQL files in `data/console/` that people paste into the BigQuery console: `deploy.sql`, `run.sql` and `checks.sql`. |
-| decide | The job that stores people's decisions and forms the entities again. |
+| container | A part of nayose that executes code or stores data on its own. It is not a Docker container. |
+| decide job | The job that stores people's decisions and forms the entities again. |
 | decision | A person's answer for one pair: `match` or `no_match`, with an optional reason. |
 | deploy | The step that creates or replaces nayose's functions and procedures in a BigQuery dataset. |
-| dummy value | A value that far more records share than any one customer could have. nayose treats it as missing. The tables call it a placeholder. |
+| dummy value | A value that far more records share than one customer could. nayose treats it as missing. The tables call it a placeholder. |
 | DuckDB | A database that works inside the Python process. The tests use it in place of BigQuery. |
-| entity | The group of records that belong to one customer. Its ID is the smallest record ID among its records. |
+| entity | The records that belong to one customer. Its ID is the smallest record ID among its records. |
 | entity table | The table `gold`, which gives each record its entity. |
-| execution condition | A comment `-- when: <condition>` above a SQL statement, which says when the statement must execute. |
+| execution condition | A comment `-- when: <condition>` above a SQL statement, which says when the statement executes. |
 | field | One fact in a record, such as a name, an address or a phone number. |
-| input table | The table that a build or an update reads the records from: `input_records`. |
+| input table | The table that a build or an update reads the records from, `input_records`. The decide job reads the table `given`. |
 | job | One operation on a run: build, update, match or decide. |
-| key plan | The choice of key types for a run: the cheapest set that still finds the pairs worth keeping. |
+| key index | The tables `every_key` and `rule_keys`, which keep every record's blocking keys for later jobs. |
+| key plan | The key types that a run uses: the cheapest set that still finds the pairs that could reach the lowest kept score. |
 | key type | One of the 30 ways to build a blocking key. |
-| large-block check | The check that compares all pairs of a block of 64 records or more only if a sample of the block holds a pair worth keeping. |
+| large-block gate | The test that lists all pairs of a block of 64 records or more only if a pair of a sample of the block reaches the lowest kept score. |
 | lineage | The diagram that shows which stage writes and reads each table. |
-| link | Step 5: forming the entities from the `match` decisions. |
 | lowest kept score | The bar of −7. A run stores every pair that scores −7 or more. |
 | m rate | How often two records of one customer agree at a comparison level. |
-| match | The job that writes the match table. |
-| match table | The table `matched`, which lists the open pairs at or above the review threshold for people to decide. |
-| method fingerprint | A hash of everything that defines the method, stored in the table `method`. A job refuses a run that a different method built. |
+| match job | The job that writes the review table. |
+| method fingerprint | A hash of everything that defines the method, stored in the table `method`. |
 | model | The weights of all comparison levels, and the prior. |
-| prior | The starting value of every score. It reflects how rare a true pair is among all pairs. |
+| node | A machine or a service that contains containers, such as a PC or a BigQuery dataset. |
+| open pair | A kept pair whose records are not yet one entity and whose latest decision is not `no_match`. |
+| prior | The starting value of every score. It reflects how rare a true pair is. |
 | procedure | A BigQuery stored procedure that executes the stages of a job in order: `build` for a build or an update, `match` or `decide`. |
 | record | One row of the customer data. Its ID is in the column `CONT_ID`. |
+| review table | The table `matched`, which lists the open pairs at or above the review threshold. [Data](data.md#the-match-table) calls it the match table. |
 | review threshold | The lowest score that people choose to review. |
-| run | The set of tables that a build creates and that later jobs read and change, in the dataset that holds the records. |
-| run summary | The counts of records, pairs and entities after a build or an update, in the temporary table `report_counts`. |
-| score | The sum of a pair's weights and the prior, as a log₂ of the odds that the two records belong to one customer. The tables call it `points`. |
+| run | The set of tables that a build creates and that later jobs read and change. |
+| run summary | The results of statements 4 and 5 of `run.sql`: the counts of the run, and the size of the training sample. |
+| score | The sum of a pair's weights and the prior, as the log₂ of the odds that the two records belong to one customer. The tables call it `points`. |
 | setup | One of the four ways to operate nayose. The first paragraph of this document names them. |
 | stage | One SQL file in `nayose/sql/`. A job executes its stages in a fixed order. |
-| strict rule | One of 12 conditions that keep a pair whatever its score, because the two records share strong evidence. |
+| strict rule | One of 12 conditions that keep a pair whatever its score. |
 | training sample | The 125,000 records on which a build learns the m rates. |
 | u rate | How often two records of different customers agree at a comparison level by chance. |
 | update | The job that adds a batch to a run. It keeps the weights of the build. |
+| user | A person who operates nayose or gives decisions on pairs. |
 | weight | How much one comparison level raises or lowers a pair's score. The tables call it `bits`. |

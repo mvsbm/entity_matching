@@ -124,6 +124,6 @@ messages and pull requests. In practice, it means the rules below.
 8. Write "one row per record", not "one row a record".
 9. Use tables for facts that readers look up, such as commands, files and settings. Write explanations as paragraphs.
 10. In a diagram, each arrow points the way data or a request moves. Its label is a verb phrase whose subject is the
-    element at the tail of the arrow, followed by the technology in brackets: "Sends the match table
-    [spreadsheet]". People and systems that start work stand on the left, nayose stands in the middle, and what nayose
+    element at the tail of the arrow, followed by the technology in brackets: "Writes the tables of the run
+    [BigQuery SQL]". People and systems that start work stand on the left, nayose stands in the middle, and what nayose
     keeps and gives out stands on the right.

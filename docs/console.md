@@ -77,11 +77,11 @@ One person runs one job at a time: nothing here stops two, and two at once can l
 
 - **Each record's entity:** `` SELECT * FROM `YOUR_PROJECT.cif_dm_masked_data`.gold; ``. `entity` is the record's
   entity, named by its smallest ID; records with one `entity` are one customer.
-- **Review.** In the sheet `run.sql` lists, people write `match` or `no_match` in the column `decision`, row by
-  row, and a reason in `why` if they like. A row left empty is skipped. Keep the columns as they are: the next step
-  reads the first four (`decision`, `why`, `id_l`, `id_r`) by their place.
-- **Give the decisions back.** Download the sheet as CSV (*File* → *Download* → *CSV*). On the dataset
-  `cif_dm_masked_data`, click ⋮ → *Create table*. Source: *Upload*, that CSV, format *CSV*. Table: `given`. Schema:
+- **Review.** The table `matched` lists the pairs to decide. A decision is `match` or `no_match` in the column
+  `decision`, with a reason in `why` if wanted. A row left empty is skipped.
+- **Give the decisions back** in the table `given`, with the columns `decision`, `why`, `id_l` and `id_r`. To load
+  them from a CSV file whose first four columns are these: on the dataset `cif_dm_masked_data`, click ⋮ →
+  *Create table*. Source: *Upload*, the CSV file, format *CSV*. Table: `given`. Schema:
   click *Edit as text* and paste `decision:STRING,why:STRING,id_l:STRING,id_r:STRING`. Under *Advanced options*: *Write
   preference* *Overwrite table*, *Unknown values* ticked (the other columns are left out), and *Header rows to skip*
   `1`. Click *Create table*. Then run:
@@ -93,7 +93,7 @@ One person runs one job at a time: nothing here stops two, and two at once can l
 
   `gold` then holds the entities as people decided them. A wrong file is refused with what to fix, for example
   "given: a decision is match or no_match, not maybe; correct those rows, or leave them empty". IDs that lost their
-  leading zeros (`151` for `0000000151`) mean the sheet read them as numbers: tell your technical contact.
+  leading zeros (`151` for `0000000151`) were read as numbers before the upload: tell your technical contact.
 - **New records later.** Replace the contents of `input_records` with only the new records, then run
   `` CALL `YOUR_PROJECT.cif_dm_masked_data`.build(FALSE); `` and `SELECT * FROM report_counts;`. `build(FALSE)` is the
   update: it adds the batch to the run and scores it with the run's model.
