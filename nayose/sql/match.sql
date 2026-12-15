@@ -1,8 +1,10 @@
--- The match job. It makes one table of pairs for people to decide on, with the highest points first. The table holds
--- every pair the run scored at @threshold points or more, except the pairs whose latest decision is no_match and the
--- pairs whose two records are one entity already (gold): people's match decisions joined them, directly or through
--- other records, so deciding such a pair again changes no entity. To part records an entity joined, give the decide
--- job no_match for the pair whose match joined them (decisions).
+-- The match job. It makes one table of pairs for people to decide on. The table holds every pair the run scored at
+-- @threshold points or more, except the pairs whose latest decision is no_match and the pairs whose two records are
+-- one entity already (gold): people's match decisions joined them, directly or through other records, so deciding such
+-- a pair again changes no entity. To part records an entity joined, give the decide job no_match for the pair whose
+-- match joined them (decisions). The table is not sorted: BigQuery's guide says that a sort of millions of rows with
+-- no LIMIT can fail with "Resources exceeded". Whatever reads the table sorts it, best first: the job's file, and
+-- run.sql with a LIMIT.
 -- Each row holds:
 --   an empty decision, for people to fill in with match or no_match, and an empty why, for a reason if they like;
 --   the pair, its points and its probability;
@@ -83,5 +85,4 @@ JOIN shown AS b ON b.comparison = 'birth' AND b.gamma = s.gamma_birth
 WHERE s.points >= @threshold
   AND x.entity <> y.entity
   AND NOT EXISTS (SELECT 1 FROM decisions AS d
-                  WHERE d.id_l = s.id_l AND d.id_r = s.id_r AND d.latest AND d.decision = 'no_match')
-ORDER BY s.points DESC, s.id_l, s.id_r;
+                  WHERE d.id_l = s.id_l AND d.id_r = s.id_r AND d.latest AND d.decision = 'no_match');

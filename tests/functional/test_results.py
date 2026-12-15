@@ -14,7 +14,7 @@ from nayose.lookup import lookup
 from scripts.generate import Generated
 from tests.helpers import TABLES, check_recorded, digest, short_hash
 
-MATCHED = "SELECT * FROM matched"
+MATCHED = "SELECT * FROM matched ORDER BY points DESC, id_l, id_r"  # the order the job's file has
 
 
 def tables_after(engine: DuckDB, job: str) -> dict[str, str]:
@@ -72,7 +72,7 @@ def test_a_build_its_matches_and_its_decisions_are_as_recorded(population: Gener
 
     by_points = engine.frame(
         "SELECT id_l, id_r, CASE WHEN rule IS NOT NULL OR points >= 12 THEN 'match' ELSE 'no_match' END AS decision "
-        "FROM matched"
+        "FROM matched ORDER BY points DESC, id_l, id_r"
     )
     other = by_points["decision"].map({"match": "no_match", "no_match": "match"})
     changed = by_points.assign(decision=by_points["decision"].where(by_points.index % 3 > 0, other))

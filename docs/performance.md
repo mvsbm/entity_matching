@@ -32,7 +32,7 @@ How much work does each stage do? The second table gives it in big-O notation, w
 | fit | O(n + P_em·K) + O(N + S·K) | EM learns on a sample of fixed size. u is counted on the file, or on a sample of pairs. |
 | score | O(Δ·b + C_Δ·K·L²) + O(N·G) | The batch's blocks are joined, and their pairs are compared. The whole key index is read. |
 | decide | O(D log D) + O(N) | The match decisions are linked into entities, and then every record is placed. |
-| match | O(C + P·F + P log P) | The scored pairs are read, those kept are joined to their records, and they are sorted. |
+| match | O(C + P·F) | The scored pairs are read, and those kept are joined to their records. |
 | lookup | O(G + b·K·L²) | One record's keys find the records of its blocks, and each of those is compared with it. |
 | report | O(N·F) + O(C) | Each field's fill is counted, and so are the pairs of each band of points. |
 
@@ -55,16 +55,17 @@ shorter with more slots:
 | fit | The sample, the pairs and the counts of their levels. | `fit_model` runs EM on the counts of each pattern of levels. That number doesn't grow with the records. | O((n + P_em·K + N + S·K) / p), plus a part that doesn't grow |
 | score | The keys, the blocks, the candidate pairs and their comparisons. | `plan_keys` chooses keys from the model's levels and the generators. Their number doesn't grow with the records. | O((Δ·b + C_Δ·K·L² + N·G) / p), plus a part that doesn't grow |
 | decide | Placing every record. | `entities_of` links every match decision, in O(D log D). | O(N / p) + O(D log D) |
-| match | Reading the pairs, and joining them to their records. | None. | O((C + P·F) / p), plus the sort of P pairs |
+| match | Reading the pairs, and joining them to their records. | None. | O((C + P·F) / p) |
 | report | All of the work. | None. | O((N·F + C) / p) |
 
 So the slots share the comparisons of the candidate pairs, which grow with the pairs. The linking of the entities also
 grows with the data, but one call does it, so the slots don't share it. `decide.sql` names the way past that limit:
 past millions of decisions, the entities would be computed in SQL.
 
-The match job also sorts every pair that it keeps, with no `LIMIT`. Google advises against such a sort of a very large
-result, because the query can fail with *Resources exceeded*
-([compute](https://cloud.google.com/bigquery/docs/best-practices-performance-compute)).
+The match job leaves its table unsorted. Google advises against a sort of a very large result without a `LIMIT`,
+because the query can fail with *Resources exceeded*
+([compute](https://cloud.google.com/bigquery/docs/best-practices-performance-compute)). So whatever reads the table
+sorts it: `run.sql` sorts it with a `LIMIT`, and on a PC the match job sorts the file that it writes.
 
 How does a project get more slots? With on-demand pricing, BigQuery chooses how many slots a query uses, up to a limit
 per project, and nobody can add more. With capacity pricing, a reservation sets the slots: a baseline that is always

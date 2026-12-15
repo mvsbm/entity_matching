@@ -1308,11 +1308,13 @@ CREATE OR REPLACE FUNCTION `YOUR_PROJECT.cif_dm_masked_data`.probability_of(poin
   END
 );
 
--- The match job. It makes one table of pairs for people to decide on, with the highest points first. The table holds
--- every pair the run scored at @threshold points or more, except the pairs whose latest decision is no_match and the
--- pairs whose two records are one entity already (gold): people's match decisions joined them, directly or through
--- other records, so deciding such a pair again changes no entity. To part records an entity joined, give the decide
--- job no_match for the pair whose match joined them (decisions).
+-- The match job. It makes one table of pairs for people to decide on. The table holds every pair the run scored at
+-- @threshold points or more, except the pairs whose latest decision is no_match and the pairs whose two records are
+-- one entity already (gold): people's match decisions joined them, directly or through other records, so deciding such
+-- a pair again changes no entity. To part records an entity joined, give the decide job no_match for the pair whose
+-- match joined them (decisions). The table is not sorted: BigQuery's guide says that a sort of millions of rows with
+-- no LIMIT can fail with "Resources exceeded". Whatever reads the table sorts it, best first: the job's file, and
+-- run.sql with a LIMIT.
 -- Each row holds:
 --   an empty decision, for people to fill in with match or no_match, and an empty why, for a reason if they like;
 --   the pair, its points and its probability;
@@ -1404,7 +1406,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '04eb1a24499424ddbeb2e07d18262ba9455a025431e392f210e270a6ccd4f02c', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'fd5749907266546a474d52f57be34e16a746d08a280123420557beb4b3282f33', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 -- This file maps the input's columns to the fields that records.sql reads. It reads two inputs, each column a file
 -- lacks read as missing:
@@ -2946,14 +2948,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.cif_dm_masked_data`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT '04eb1a24499424ddbeb2e07d18262ba9455a025431e392f210e270a6ccd4f02c' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT 'fd5749907266546a474d52f57be34e16a746d08a280123420557beb4b3282f33' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '04eb1a24499424ddbeb2e07d18262ba9455a025431e392f210e270a6ccd4f02c', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'fd5749907266546a474d52f57be34e16a746d08a280123420557beb4b3282f33', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -3050,7 +3052,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '04eb1a24499424ddbeb2e07d18262ba9455a025431e392f210e270a6ccd4f02c', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'fd5749907266546a474d52f57be34e16a746d08a280123420557beb4b3282f33', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.
@@ -3091,6 +3093,5 @@ JOIN shown AS b ON b.comparison = 'birth' AND b.gamma = s.gamma_birth
 WHERE s.points >= v_threshold
   AND x.entity <> y.entity
   AND NOT EXISTS (SELECT 1 FROM `YOUR_PROJECT.cif_dm_masked_data`.decisions AS d
-                  WHERE d.id_l = s.id_l AND d.id_r = s.id_r AND d.latest AND d.decision = 'no_match')
-ORDER BY s.points DESC, s.id_l, s.id_r;
+                  WHERE d.id_l = s.id_l AND d.id_r = s.id_r AND d.latest AND d.decision = 'no_match');
 END;
