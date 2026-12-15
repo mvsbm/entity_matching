@@ -1,306 +1,163 @@
 # nayose: entity resolution for Japanese customer records
 
-nayose finds the customer records that belong to the same person or company. It reads names in katakana, addresses in
-any format, phones, customer IDs and birth dates, and it needs no labels. It never merges by itself. It scores the pairs
-worth comparing, people decide the pairs above a threshold they set, and their decisions make the entities.
+nayose finds the customer records that belong to one person or one company. This page is for everyone who works with
+nayose. It says what nayose does and where it runs, and it points each reader to the page for their task.
 
-The method is BigQuery SQL, one file per stage ([nayose/sql/](nayose/sql/)). BigQuery runs it as written. DuckDB runs
-it on a laptop or in CI after sqlglot translates it. A run is a set of tables: a BigQuery dataset, or a DuckDB file.
+## What nayose does
+
+How does nayose find the records of one customer? One customer often has several records, and these records can write
+the same fact in different ways. nayose compares the records on their names in katakana, their addresses, phone
+numbers, customer numbers (CIF numbers) and birth dates. It needs no examples of known matches. It never joins two
+records by itself: people decide the pairs that it lists, and their decisions form the entities. An **entity** is the
+person or company behind one or more records.
 
 ```mermaid
+---
+title: "Data-flow diagram: the five steps of nayose"
+---
 flowchart LR
-  I["records"] --> R["records.sql<br/>standardize, set aside"]
-  R --> F["fit.sql<br/>learn the model, no labels"]
-  F --> S["score.sql<br/>rules, candidates, points"]
-  S --> M["match.sql<br/>the pairs at a threshold"]
-  M --> P["people decide"]
-  P --> D["decide.sql<br/>entities from decisions"]
+  input[("Customer data<br/>one row per record")]
+  clean["1 Standardize<br/>writes each value in one form"]
+  pairs["2 Find candidate pairs<br/>pairs the records that share a blocking key"]
+  score["3 Score<br/>weighs how each pair agrees"]
+  people(["4 Decide<br/>people give match or no_match"])
+  join["5 Link<br/>forms entities from the match decisions"]
+  entities[("Entities<br/>each record's entity")]
+  input -->|"Provides each record"| clean
+  clean -->|"Passes the standardized records"| pairs
+  pairs -->|"Passes the candidate pairs"| score
+  score -->|"Lists the open pairs at or above the review threshold"| people
+  people -->|"Return a decision for each pair"| join
+  join -->|"Writes each record's entity"| entities
 ```
 
-## Run it on your own records, on a Windows PC
+1. nayose standardizes every record, so that one fact written in two ways compares equal. It treats a **dummy value**,
+   such as a phone number that far more records share than one customer could, as missing.
+2. nayose finds the **candidate pairs**. One million records make 500 billion pairs, which is too many to compare. So
+   nayose compares only the records that share a **blocking key**, such as a phone number.
+3. nayose scores each candidate pair. The **score** adds up how much the agreement of each field counts. nayose learns
+   these weights from the records themselves.
+4. People decide. They choose a **review threshold**, and nayose lists the **open pairs** at or above it. An open pair
+   is a pair whose records are not one entity yet and that nobody has called `no_match`. For each pair that people
+   decide, they give the decision `match` or `no_match`.
+5. nayose links the records. The records that `match` decisions connect form one entity, and the table `gold` gives
+   each record its entity.
 
-It needs Python 3.12 or later. In PowerShell, in this folder:
+The [guide](docs/guide.md) explains each step with an example and with numbers.
+
+## Where nayose runs
+
+Where can these steps execute? The method is BigQuery SQL, with one file per stage in `nayose/sql/`. BigQuery executes
+the SQL as it is written, and DuckDB executes it after sqlglot translates it. The results of the steps form a **run**:
+a set of tables in a BigQuery dataset or in a DuckDB file.
+
+| Setup | How the jobs start | Status | Page |
+|---|---|---|---|
+| BigQuery console | A user pastes the SQL files of `data/console/` into the BigQuery console. | In use | [Console guide](docs/console.md) |
+| PC | A user runs `python -m nayose` on a PC, and DuckDB executes the SQL. | Planned | [Run nayose on a Windows PC](#run-nayose-on-a-windows-pc) |
+| Jenkins | Jenkins deploys nayose to BigQuery and runs each job that a user starts. | Planned | [Operations](docs/operations.md) |
+| Dataform | A Dataform workflow executes the SQL files of `data/console/`. | Planned | [Dataform guide](docs/dataform.md) |
+
+The code of every setup is in this repository. Each setup has its own design document, which
+`python scripts/design.py SETUP` writes. The design document of the setup in use is
+[architecture.md](docs/architecture.md).
+
+## Which page to read
+
+Which page answers your question? Each page serves one need. A how-to guide gives the steps of a task, a reference
+lists facts to look up, and an explanation says how something works and why.
+
+| To | Read | Kind |
+|---|---|---|
+| operate nayose in the BigQuery console, and review and decide pairs | [Console guide](docs/console.md) | How-to guide |
+| understand how nayose matches records, and why it works this way | [Guide](docs/guide.md) | Explanation |
+| look up the input's columns, the tables of a run or the format of the decisions | [Data](docs/data.md) | Reference |
+| look up what a job costs on BigQuery and on a PC | [Performance](docs/performance.md) | Reference |
+| see the quality that nayose reaches on generated records | [Benchmark](reports/benchmark.md) | Reference |
+| understand how nayose is built and why | [Architecture](docs/architecture.md) | Explanation |
+| change the method or the code | [CONTRIBUTING.md](CONTRIBUTING.md) | How-to guide |
+| set up the planned Jenkins setup, or run nayose on a PC | [Operations](docs/operations.md) | How-to guide |
+| set up the planned Dataform setup | [Dataform guide](docs/dataform.md) | How-to guide |
+| know where the names and addresses of the generated records come from | [Sources](data/reference/SOURCES.md) | Reference |
+
+## Run nayose on a Windows PC
+
+This setup is planned. The steps below run nayose on a Windows PC with Python 3.12 or later. Open PowerShell in this
+folder, and run the commands in order.
 
 ```powershell
-# 1. once, and after each `git pull`: the Python packages, in .venv
+# 1. Install the Python packages in .venv. Do it once, and again after each git pull.
 powershell -ExecutionPolicy Bypass -File setup_venv.ps1
 
-# 2. put your Parquet files in records\, then match them: the run is the folder runs\prod
+# 2. Put the Parquet files in records\. Then build the run in the folder runs\prod.
 .venv\Scripts\python -m nayose build records\ --out runs\prod --compute temp_directory=runs\spill
 
-# 3. every pair the run kept, the highest first, for people to decide: runs\prod\matched\points--7.parquet
+# 3. List the open pairs from -7 points up, the highest first, in runs\prod\matched\points--7.parquet.
 .venv\Scripts\python -m nayose match --out runs\prod --threshold -7
 
-# 4. their decisions, read back: the same table, its column `decision` filled in with match or no_match
+# 4. Fill in the column decision with match or no_match, and save the file. The decide job reads it.
 .venv\Scripts\python -m nayose decide decided.parquet --out runs\prod
 ```
 
-- **The files** have the columns that `nayose/config.toml` `[input]` lists; one that is missing is read as empty. They
-  are read in place, never copied, and git ignores `records\` and `runs\`.
-- **Build again** with `--overwrite` when the code or your files change. People's decisions are kept.
-- **`runs\prod\report.txt`** describes the run on a page, with counts alone and no record's value, so it can be shared.
-- **Memory:** nayose takes a quarter of the machine's, then uses the disk. `--compute memory_limit=8GB
-  temp_directory=runs\spill` gives it more ([performance](docs/performance.md#memory-and-disk-on-a-pc)).
-- **The threshold** is yours to choose. −7 points is the least a run keeps (`keep_from` in `nayose/config.toml`), and a
-  higher one lists fewer pairs. Adding `--sample N` lists N pairs of every band of points: once people decide them,
-  report.txt shows how many of each band are matches.
+- **The input files** need the columns that `[input]` in `nayose/config.toml` lists. A missing column is read as
+  empty. nayose reads the files in place and never copies them. git ignores the folders `records\` and `runs\`.
+- **To build again** after the code or the files change, add `--overwrite`. People's decisions stay.
+- **`runs\prod\report.txt`** describes the run on one page. It contains counts and no value of a record.
+- **Memory:** nayose uses a quarter of the machine's memory by default, and then it uses the disk. `--compute
+  memory_limit=8GB temp_directory=runs\spill` gives it more memory
+  ([performance](docs/performance.md#memory-and-disk-on-a-pc)).
+- **The threshold** is the user's choice, and a higher threshold lists fewer pairs. A run keeps no pair below −7 points
+  (`keep_from` in `nayose/config.toml`). `--sample N` lists N pairs of every band of points. Once people decide them,
+  report.txt shows how many pairs of each band are matches.
 
-Two more jobs:
+Two more jobs add new records and look up one record:
 
 ```powershell
-# new records added to the run
+# Add new records to the run.
 .venv\Scripts\python -m nayose update new_records.parquet --out runs\prod
 
-# the customers one record would join: a stored record, or values typed in
+# Show the entities that one record would join: a record of the run, or values typed in.
 .venv\Scripts\python -m nayose lookup --out runs\prod --record 1234
 .venv\Scripts\python -m nayose lookup --out runs\prod FULL_NAME_KANA=ヤマダタロウ PHONE_NUM_PHONE=0312345678
 ```
 
-Each job prints one JSON object. Exit code 2 means a mistake that people fix, and the JSON's `fix` says how. Exit code
-75 means another job is writing the run ([operations](docs/operations.md#running-on-a-pc)).
+Each job prints one JSON object. Exit code 2 means a mistake that the user can fix, and the field `fix` of the JSON says
+how. Exit code 75 means that another job is writing the run ([operations](docs/operations.md#running-on-a-pc)).
 
-## On Linux or macOS, with generated data
+## Try nayose on Linux or macOS with generated records
+
+The commands below make generated records, build a run from them, and run the tests.
 
 ```bash
 python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python scripts/generate.py      # data/medallion/bronze/{train,val,test}.parquet
+.venv/bin/python scripts/generate.py      # writes data/medallion/bronze/{train,val,test}.parquet
 .venv/bin/python -m nayose build data/medallion/bronze/train.parquet --out workspaces/demo
 .venv/bin/python -m nayose match --out workspaces/demo --threshold 6
-.venv/bin/python -m pytest -n auto        # the tests
+.venv/bin/python -m pytest -n auto        # runs the tests
 ```
 
-The generator writes synthetic records from real names, companies and addresses, and knows which customer each one
-belongs to. The other jobs are as above.
-
-## On BigQuery
-
-On BigQuery, nayose executes the same SQL, and BigQuery also learns the model, so no PC takes part. Today, people
-run nayose [by hand in the BigQuery console](docs/console.md). Running it [by Jenkins](docs/operations.md) or
-[as a Dataform workflow](docs/dataform.md) is planned but not set up yet, although the code for both is already here.
+The generator writes synthetic records from public names, companies and addresses
+([sources](data/reference/SOURCES.md)). It knows which customer each record belongs to, so the benchmark can measure
+how many true pairs nayose finds. The other jobs work as on a Windows PC.
 
 ## The repository
 
-| Path | Holds |
+| Path | What it contains |
 |---|---|
-| `nayose/sql/` | the method: functions, records, fit, score, decide, match, lookup, report |
-| `nayose/config.toml` | the values the SQL reads, a section a stage |
-| `nayose/mapping.sql` | the input's columns as fields (each deployment has its own) |
-| `nayose/__init__.py` | where to start reading: the files in order, the words they use, and the jobs |
-| `nayose/__main__.py`, `lookup.py`, `reporting.py` | the commands and the run's folder; one record looked up; report.txt |
-| `nayose/method.py` | the SQL files' statements and config.toml's values, read for whoever runs them |
-| `nayose/engines.py` | DuckDB and BigQuery: the translation, the function twins |
-| `nayose/procedures.py` | the deploy's statements: the functions, and one procedure a job |
-| `nayose/fit_model.py`, `plan_keys.py`, `entities_of.py`, `comparisons.js` | EM, the key plan and connected components (Python UDFs); the comparisons in JavaScript |
-| `config/` | `generator.toml` (the synthetic data) |
-| `deploy/` | The deploy to BigQuery. It also holds the Jenkinsfile, the job runner and the Terraform for the planned Jenkins setup. |
-| `scripts/` | The tools for design time: generate (synthetic records), benchmark, estimate_cost and design (the design document of each setup). |
-| `data/reference/` | public names, companies and addresses the generator reads |
-| `data/console/` | the SQL run on BigQuery by hand or by Dataform: the deploy (written by `deploy/deploy.py --sql`), the run, its checks |
-| `definitions/`, `workflow_settings.yaml` | The files that make the repository a BigQuery Dataform project. This setup is planned. |
-| `reports/` | what the benchmark measured on synthetic data |
-| `tests/` | the tests, by kind: standards, unit, functional and performance ([CONTRIBUTING.md](CONTRIBUTING.md)) |
-
-## The call tree
-
-Every function BigQuery runs, and what it calls: the code level of the [architecture](docs/architecture.md)'s C4
-views. Grey is a SQL file, blue a SQL function, green Python, yellow JavaScript and dashed BigQuery's own. A pale box
-is opened elsewhere in its diagram, and a purple one in another.
-
-**1. The three jobs.** Read it top to bottom: `build` cleans your records, learns what each agreement is worth, scores
-the likely pairs and groups the confirmed ones into entities; `match` then lists the pairs for people to review, and
-`decide` reads their answers and groups again.
-
-```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 10, "rankSpacing": 90, "curve": "bumpX", "padding": 8}}}%%
-flowchart LR
-  n0(["build"]):::job
-  n0 --> n1[/"mapping.sql<br/>your columns → fields"/]:::file
-  n1 --> n2["first_item"]:::sql
-  n1 --> n3["read_value"]:::sql
-  n3 --> n4["whole_number"]:::sql
-  n3 --> n5["cut_short_marked"]:::sql
-  n3 --> n6["unlisted"]:::sql
-  n6 --> n7["item_read"]:::sql
-  n7 --> n8["whole_number"]:::again
-  n7 --> n9["cut_short_marked"]:::again
-  n1 --> n10["nfkc"]:::sql
-  n0 --> n11[/"records.sql<br/>clean"/]:::file
-  n11 --> n12["blank"]:::sql
-  n11 --> n13["read_value"]:::again
-  n11 --> n14["row_hash"]:::sql
-  n11 --> n15["nfkc"]:::again
-  n11 --> n16["pairs_of"]:::sql
-  n11 --> n17["trimmed"]:::sql
-  n0 --> n18[/"fit.sql<br/>learn"/]:::file
-  n18 --> n19["er_hash"]:::sql
-  n18 --> n20["pairs_of"]:::again
-  n18 --> n21["records_for_pairs"]:::sql
-  n18 --> n22["the comparisons: diagram 2"]:::link
-  n18 --> n23["fit_model: diagram 3"]:::link
-  n0 --> n24[/"score.sql<br/>find and score"/]:::file
-  n24 --> n25["plan_keys"]:::sql
-  n25 --> n26("plan"):::py
-  n24 --> n27["er_hash"]:::again
-  n24 --> n28["points_of"]:::sql
-  n28 --> n29["name_bits"]:::sql
-  n29 --> n30["bits_at"]:::sql
-  n28 --> n31["bits_at"]:::again
-  n24 --> n32["the comparisons: diagram 2"]:::link
-  n24 --> n33["pairs_of"]:::again
-  n24 --> n34["the rules' fuzzy tests: diagram 2"]:::link
-  n24 --> n35["probability_of"]:::sql
-  n0 --> n36[/"decide.sql<br/>group into entities"/]:::file
-  n36 --> n37["blank"]:::again
-  n36 --> n38["trimmed"]:::again
-  n36 --> n39["entities_of"]:::sql
-  n39 --> n40("of"):::py
-  n40 --> n41("root"):::py
-  n0 --> n42[/"report.sql<br/>count"/]:::file
-  n42 --> n43["er_hash"]:::again
-  n44(["match"]):::job
-  n44 --> n45[/"match.sql<br/>list the pairs"/]:::file
-  n45 --> n46["household: diagram 2"]:::link
-  n47(["decide"]):::job
-  n47 --> n48[/"decide.sql"/]:::again
-  classDef job fill:#1f2937,stroke:#1f2937,color:#ffffff
-  classDef file fill:#e5e7eb,stroke:#6b7280,color:#111827
-  classDef sql fill:#dbeafe,stroke:#2563eb,color:#111827
-  classDef py fill:#dcfce7,stroke:#15803d,color:#111827
-  classDef again fill:#f9fafb,stroke:#d1d5db,color:#6b7280
-  classDef link fill:#ffffff,stroke:#7c3aed,color:#5b21b6
-```
-
-<details>
-<summary><b>2. Comparing two records</b> (called by fit.sql, score.sql and match.sql)</summary>
-
-Each field of a pair has its own function, which tries cheap tests first (are the values equal? are the lengths too
-different?) and runs the slower letter-by-letter comparison (`cl_…`) only when those can't decide.
-
-```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 10, "rankSpacing": 90, "curve": "bumpX", "padding": 8}}}%%
-flowchart LR
-  n0["name_score"]:::sql
-  n0 --> n1["name_jw_most"]:::sql
-  n1 --> n2["jaro_winkler_most"]:::sql
-  n2 --> n3["winkler"]:::sql
-  n2 --> n4["common_start"]:::sql
-  n1 --> n5["winkler"]:::again
-  n1 --> n6["letter_count"]:::sql
-  n1 --> n7["common_start"]:::again
-  n0 --> n8["cut_from"]:::sql
-  n0 --> n9["cl_jaro_winkler_cut"]:::sql
-  n9 --> n10{{"jaro_winkler"}}:::js
-  n10 --> n11{{"jaro_double"}}:::js
-  n11 --> n12{{"chars"}}:::js
-  n10 --> n13{{"chars"}}:::again
-  n14["name_level"]:::sql
-  n15["gamma_company"]:::sql
-  n15 --> n16["cl_jaro_winkler_cut"]:::again
-  n17["gamma_address"]:::sql
-  n17 --> n18["address_close"]:::sql
-  n18 --> n19["cl_levenshtein_cut"]:::sql
-  n19 --> n20["EDIT_DISTANCE"]:::bq
-  n21["gamma_phone"]:::sql
-  n21 --> n22["may_be_one_edit"]:::sql
-  n21 --> n23["cl_hamming_cut"]:::sql
-  n23 --> n24{{"hamming"}}:::js
-  n24 --> n25{{"chars"}}:::again
-  n26["gamma_cif"]:::sql
-  n26 --> n27["may_be_one_edit"]:::again
-  n26 --> n28["cl_damerau_levenshtein_cut"]:::sql
-  n28 --> n29{{"damerau_levenshtein"}}:::js
-  n29 --> n30{{"chars"}}:::again
-  n31["gamma_birth"]:::sql
-  n31 --> n32["may_be_one_edit"]:::again
-  n31 --> n33["cl_damerau_levenshtein_cut"]:::again
-  n34["near_name"]:::sql
-  n34 --> n35["cl_damerau_levenshtein_cut"]:::again
-  n36["near_company"]:::sql
-  n36 --> n37["cl_levenshtein_cut"]:::again
-  n38["near_address"]:::sql
-  n38 --> n39["cl_jaro_winkler_cut"]:::again
-  n40["near_phone"]:::sql
-  n40 --> n41["may_be_one_edit"]:::again
-  n40 --> n42["cl_hamming_cut"]:::again
-  n43["household"]:::sql
-  n43 --> n44["two_edits_apart"]:::sql
-  n44 --> n45["may_be_one_edit"]:::again
-  n44 --> n46["cl_damerau_levenshtein_cut"]:::again
-  n43 --> n47["cl_damerau_levenshtein_cut"]:::again
-  classDef sql fill:#dbeafe,stroke:#2563eb,color:#111827
-  classDef js fill:#fef3c7,stroke:#b45309,color:#111827
-  classDef bq fill:#ffffff,stroke:#2563eb,color:#111827,stroke-dasharray:4 3
-  classDef again fill:#f9fafb,stroke:#d1d5db,color:#6b7280
-```
-
-</details>
-
-<details>
-<summary><b>3. Learning the model</b> (called by fit.sql)</summary>
-
-`fit` takes the SQL's counts, works out how often values agree by chance, learns how often they agree for the same
-customer by guessing and correcting in rounds (`session`), and returns what each agreement is worth.
-
-```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 10, "rankSpacing": 90, "curve": "bumpX", "padding": 8}}}%%
-flowchart LR
-  n0["fit_model"]:::sql
-  n0 --> n1("fit"):::py
-  n1 --> n2("scope_counts"):::py
-  n2 --> n3("rows_of"):::py
-  n1 --> n4("exact_u"):::py
-  n4 --> n5("comparisons"):::py
-  n4 --> n6("counted_u"):::py
-  n1 --> n7("given"):::py
-  n1 --> n8("learn"):::py
-  n8 --> n9("comparisons"):::again
-  n8 --> n10("sample_u"):::py
-  n10 --> n11("exact_u"):::again
-  n10 --> n12("sampled_u"):::py
-  n10 --> n13("u_bound"):::py
-  n8 --> n14("anchor_counts"):::py
-  n8 --> n15("prior_rate"):::py
-  n8 --> n16("learn_m"):::py
-  n16 --> n17("session"):::py
-  n17 --> n18("odds"):::py
-  n17 --> n19("first_m"):::py
-  n17 --> n20("bits"):::py
-  n17 --> n21("seen"):::py
-  n17 --> n22("expect"):::py
-  n17 --> n23("maximise"):::py
-  n23 --> n24("share"):::py
-  n8 --> n25("usable"):::py
-  n8 --> n26("sensible_m"):::py
-  n26 --> n27("comparisons"):::again
-  n26 --> n28("fuzzy_without_exact"):::py
-  n26 --> n29("at_least_else"):::py
-  n26 --> n30("at_least_looser"):::py
-  n1 --> n31("sampled_u"):::again
-  n1 --> n32("comparisons"):::again
-  n1 --> n33("fitted"):::py
-  n33 --> n34("bits"):::again
-  n1 --> n35("assemble"):::py
-  n35 --> n36("exact_u"):::again
-  n35 --> n37("u_bound"):::again
-  n35 --> n38("sensible_m"):::again
-  classDef sql fill:#dbeafe,stroke:#2563eb,color:#111827
-  classDef py fill:#dcfce7,stroke:#15803d,color:#111827
-  classDef again fill:#f9fafb,stroke:#d1d5db,color:#6b7280
-```
-
-</details>
-
-## Read next
-
-| To | Read |
-|---|---|
-| understand how it matches, and why so | [guide](docs/guide.md) |
-| see how nayose is built in the setup in use today, where people run it by hand on BigQuery (arc42 and C4) | [architecture](docs/architecture.md) |
-| see how another setup would be built, on a PC alone or with Jenkins or with Jenkins and Dataform | `python scripts/design.py SETUP` |
-| run it by hand in the BigQuery console, no Python | [console](docs/console.md) |
-| run it on a PC, or deploy and run it by Jenkins, which is planned | [operations](docs/operations.md) |
-| run it from BigQuery Dataform, which is planned | [dataform](docs/dataform.md) |
-| know what each stage costs | [performance](docs/performance.md) |
-| check the numbers (synthetic data only) | [benchmark](reports/benchmark.md) |
-| know where the data comes from | [data](docs/data.md) |
-| change the code | [contributing](CONTRIBUTING.md) |
+| `nayose/sql/` | The method: one SQL file per stage (functions, records, fit, score, decide, match, lookup and report). |
+| `nayose/config.toml` | The values that the SQL reads, with one section per stage. |
+| `nayose/mapping.sql` | The mapping of the input's columns to fields. Each deployment can have its own. |
+| `nayose/__init__.py` | The place to start reading: the files in order, the words that they use, and the jobs. |
+| `nayose/__main__.py`, `lookup.py`, `reporting.py` | The commands and the folder of a run on a PC, the lookup of one record, and report.txt. |
+| `nayose/method.py` | The code that reads the statements of the SQL files and the values of config.toml. |
+| `nayose/engines.py` | DuckDB and BigQuery: the translation of the SQL, and DuckDB's twins of the functions. |
+| `nayose/procedures.py` | The statements of the deploy: the functions, and one procedure per job. |
+| `nayose/fit_model.py`, `plan_keys.py`, `entities_of.py`, `comparisons.js` | The Python functions that BigQuery calls (the learning of the model, the key plan and the linking), and the comparisons in JavaScript. |
+| `config/generator.toml` | The settings of the generated records. |
+| `deploy/` | The deploy to BigQuery. It also holds the Jenkinsfile, the job runner and the Terraform of the planned Jenkins setup. |
+| `scripts/` | The tools for development: generate (generated records), benchmark, estimate_cost and design (the design document of each setup). |
+| `data/reference/` | The public names, companies and addresses that the generator reads. |
+| `data/console/` | The SQL files that a user pastes into the BigQuery console: the deploy (written by `deploy/deploy.py --sql`), the run and its checks. |
+| `definitions/`, `workflow_settings.yaml` | The files that make the repository a BigQuery Dataform project, for the planned Dataform setup. |
+| `reports/` | What the benchmark measured on generated records. |
+| `tests/` | The tests, by kind: standards, unit, functional and performance ([CONTRIBUTING.md](CONTRIBUTING.md#the-tests)). |

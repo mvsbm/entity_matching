@@ -2,11 +2,13 @@
 
 # Contributing
 
-A change reaches `main` through a pull request, rebased onto it, whose checks pass. `.github/workflows/tests.yml` runs
-the lint and the tests on Python 3.12 and 3.14. `terraform.yml` checks the Terraform when a change touches it, and
-`checklist.yml` checks the pull request's checklist. After a merge, `main` runs the tests on Windows too, and so does a
-run started by hand on a branch (`gh workflow run tests.yml --ref BRANCH`). Each rule below says why it holds and what
-checks it: a test, the pipeline, or the review that every pull request gets. Where code can check a rule, it does.
+This page is for developers who change the code or the method. A change reaches `main` through a pull request,
+rebased onto it, whose checks pass. `.github/workflows/tests.yml` runs the lint and the tests on Python 3.12 and 3.14.
+`terraform.yml` checks the Terraform when a change touches it, and `checklist.yml` checks the pull request's checklist.
+After a merge, `main` runs the tests on Windows too. A run started by hand on a branch does the same
+(`gh workflow run tests.yml --ref BRANCH`).
+
+Each rule below says why it holds and what checks it: a test, the pipeline, or a review.
 
 ## The rules
 
@@ -22,7 +24,7 @@ checks it: a test, the pipeline, or the review that every pull request gets. Whe
 | 8 | **Every pull request is reviewed before it merges**, with its checklist ticked | an author's own walk follows only the paths the author thought of | `.github/workflows/checklist.yml` fails while a box of `.github/pull_request_template.md` is unticked |
 | 9 | **Readable at first sight.** Lines keep to 120 characters (the SQL's string literals aside). A function has at most 10 paths through it and a cognitive complexity of 10, and each argument and result names its type, a `dict`'s and a `list`'s contents included. A statement in SQL says what it means: each alias with `AS`, each join with `ON`. A docstring says, in sentences, what a function does or returns (PEP 257), and one name means one thing. A comment explains the code beside it: it names no project, company, person or date, and doesn't address the reader | the code is read far more often than it is written, mostly by someone who didn't write it | `ruff format --check`, `ruff check`, `mypy` (strict), `complexipy` and `sqlfluff`, each with its rules in `pyproject.toml`; `tests/standards/test_code.py` for the SQL's lines; review |
 | 10 | **No new file without one going.** The repository holds at most `FILE_BUDGET` tracked files (`tests/standards/test_code.py`). A pull request that needs one more raises the number and says why; one that removes files lowers it | a few deep files are quicker to learn than many shallow ones (Ousterhout, *A Philosophy of Software Design*) | `tests/standards/test_code.py`; review |
-| 11 | **One thing calls many; a call never goes far.** A module imports only those below it (`nayose/__init__.py` lists them), so none imports another in a circle. From a command to the last function it reaches, at most 10 functions stand one inside another. A step is a function where its name says more than its lines; a helper used once, of a line or two, is written in place | a reader holds one caller and its steps in mind, not a chain of small functions | `tests/standards/test_code.py`; review |
+| 11 | **One thing calls many; a call never goes far.** A module imports only those below it (`nayose/__init__.py` lists them), so none imports another in a circle. From a command to the last function it reaches, at most 10 functions stand one inside another. A step is a function where its name says more than its lines; a helper used once, of a line or two, is written in place | a reader holds one caller and its steps in mind, not a chain of small functions | `tests/standards/test_code.py`: no import in a circle, and the depth of calls; review |
 
 The tests keep the same layout, lint, type and complexity rules as the code.
 
@@ -35,23 +37,24 @@ Each kind of test has a folder, and CI runs them all on every pull request:
 | `tests/standards/` | the code's own shape: how many files, which module imports which, how deep the calls go, how the SQL is written. Nothing is run |
 | `tests/unit/` | one function, or one statement |
 | `tests/functional/` | a stage, a job or the deploy from end to end, on DuckDB or on a stand-in for BigQuery (`tests/fake_bigquery.py`) |
-| `tests/performance/` | what a build and an update cost BigQuery: the bytes they read and the comparisons they call |
+| `tests/performance/` | what a build and an update would cost BigQuery, as estimated on DuckDB: the bytes they read and the comparisons they call |
 
 Some checks need a real BigQuery, or minutes, so people run them:
 
 | Check | What it holds |
 |---|---|
-| `data/console/checks.sql` | a finished run on BigQuery is sound. Dataform runs each check as an assertion of its name |
-| `deploy/compare_engines.py` | one file gives the same scores and entities on a deployed dataset as on DuckDB |
+| `data/console/checks.sql` | A finished run on BigQuery is sound. In the planned Dataform setup, each check becomes an assertion of the same name. |
+| `deploy/compare_engines.py` | One file gives the same scores and entities on a deployed dataset as on DuckDB. It needs the bucket and `deploy/run.py` of the planned Jenkins setup. |
 | `deploy/bigquery_check.py` | every job leaves the same tables on a free BigQuery sandbox as on DuckDB |
 | `scripts/benchmark.py` | how many true pairs are found, how many found are true, and how long it takes |
-| `scripts/estimate_cost.py` | what each statement costs BigQuery, on a file of any size |
+| `scripts/estimate_cost.py` | An estimate of what each statement would cost BigQuery: the bytes billed and the comparisons called, from a run on DuckDB. |
 
 How a test is written, so that a failure says what broke before anyone opens the file:
 
-- **One situation a test.** Its name is a sentence that says what holds: `test_a_batch_given_twice_leaves_the_run_as_it_is`.
+- **One situation per test.** The test's name is a sentence that says what holds:
+  `test_a_batch_given_twice_leaves_the_run_as_it_is`.
 - **Three parts, a blank line between them:** what is set up, the one act, and the checks.
-- **One fact an `assert`.** Several cases of one rule are one test, its cases listed by `parametrize`.
+- **One fact per `assert`.** Several cases of one rule are one test, its cases listed by `parametrize`.
 - **The reason, if it needs one, is in the docstring:** why it matters on BigQuery, or what goes wrong without it.
 - **A test file reads alone.** It imports no other test. `tests/conftest.py` holds the fixtures that several share,
   among them 500 generated customers, and `tests/helpers.py` the functions.
@@ -74,15 +77,21 @@ NAYOSE_RECORD=1 .venv/bin/python -m pytest tests      # a change of results: rec
 
 The tests run this checkout's code, a git worktree's too: the processes they start get its root on `PYTHONPATH`.
 
-A pull request that changes SQL quotes BigQuery's cost before and after, as measured by
-`scripts/estimate_cost.py FILE [FILE ...]` (bytes billed and work, statement by statement, on DuckDB).
-A pull request that changes the method (anything deploy.sql holds: the SQL, config.toml, the mapping, the Python
-functions) writes data/console/deploy.sql again
-(`python deploy/deploy.py YOUR_PROJECT.cif_dm_masked_data --sql data/console`), which a test holds to the code.
-One that changes which function calls which draws README.md's call tree again by hand: no test holds it.
-A check added to data/console/checks.sql comes with the fault it finds (`FAULTS` in `tests/functional/test_console.py`).
-The tests that compile the repository with Dataform are skipped on a machine without it
-(`npm install --global @dataform/cli@VERSION`, the version `workflow_settings.yaml` names), never in CI.
+Some changes need more than the tests. A pull request that changes one of these things does the step beside it:
+
+- **The SQL:** the pull request quotes BigQuery's cost before and after. `scripts/estimate_cost.py FILE [FILE ...]`
+  estimates the bytes billed and the work, statement by statement, on DuckDB.
+- **The method:** the pull request writes `data/console/deploy.sql` again with
+  `python deploy/deploy.py YOUR_PROJECT.cif_dm_masked_data --sql data/console`. The method is anything that
+  `deploy.sql` holds: the SQL, config.toml, the mapping and the Python functions. A test holds that file to the code.
+- **Which function calls which:** the pull request draws the call trees again by hand, in chapter 5 of the design
+  template. No test holds the call trees.
+- **The checks in `data/console/checks.sql`:** a new check comes with the fault that it finds (`FAULTS` in
+  `tests/functional/test_console.py`).
+
+The tests that compile the repository with Dataform are skipped on a machine without the Dataform command, but never in
+the Linux job of CI. To install the command, run `npm install --global @dataform/cli@VERSION`, with the version that
+`workflow_settings.yaml` names.
 
 ## Docs
 
@@ -90,12 +99,14 @@ Docs describe the code as it is now, in the present tense, and git keeps the his
 inside the Markdown. GitHub draws them, so no image file needs to be rendered or kept.
 
 The design document follows the chapters of arc42 and the views of the C4 model. When a decision shapes the design, it
-gets a row in chapter 9. nayose can be operated in four setups (`local`, `bigquery`, `local-bigquery-jenkins` and
-`local-bigquery-dataform-jenkins`), and each setup has its own design document. All four come from one template,
-`docs/architecture.template.md`. In the template, text that only some setups have stands between `<!-- only: TAGS -->`
-and `<!-- /only -->`. To change a design document, edit the template and then execute `python scripts/design.py
-bigquery`. Only the document of the setup in use, [architecture.md](docs/architecture.md), is tracked, and the test
-`test_the_architecture_doc_is_what_the_template_writes` fails when it differs from the template.
+gets a row in chapter 9. nayose has four setups (`local`, `bigquery`, `local-bigquery-jenkins` and
+`local-bigquery-dataform-jenkins`), and only `bigquery` is in use. Each setup has its own design document.
+
+All four design documents come from one template, `docs/architecture.template.md`. In the template, text that only some
+setups have stands between `<!-- only: TAGS -->` and `<!-- /only -->`. To change a design document, edit the template,
+and then execute `python scripts/design.py bigquery`. Only the document of the setup in use,
+[architecture.md](docs/architecture.md), is tracked. The test `test_the_architecture_doc_is_what_the_template_writes`
+fails when it differs from the template.
 
 Three more tests keep the docs in line with the code. When a stage file starts to write or read another table,
 `test_the_architecture_s_lineage_is_the_code_s` fails and prints the lineage diagram to paste into the template. When
@@ -105,25 +116,54 @@ clustering changes, `test_the_data_docs_cluster_each_table_as_the_sql_does` fail
 
 ### How to write
 
-All new and changed text follows three sources: ISO 24495-1 (plain language), the writing rules of ASD-STE100
-(Simplified Technical English), and the C4 model's rules for diagrams. This applies to docs, code comments, commit
-messages and pull requests. In practice, it means the rules below.
+A text is good when its readers get what they need, find it quickly, understand it, and can act on it. These are the
+four principles of ISO 24495-1 (plain language). The rules below apply them. They also draw on the four kinds of page
+of [Diátaxis](https://diataxis.fr), on ASD-STE100 (Simplified Technical English), and on the C4 model's rules for
+diagrams. The rules apply to docs, code comments, commit messages and pull requests.
 
-1. Each chapter or section opens with the question it answers and a short answer. Its first sentence links it to the
+**Pages**
+
+1. Each page serves one need of its readers. A how-to guide gives the steps of a task, a reference lists facts to look
+   up, and an explanation says how something works and why. The [README](README.md#which-page-to-read) gives each
+   page's kind.
+2. The first paragraph of a page names its readers and says what they can do after reading it. A page about a planned
+   setup says so in its first sentence.
+3. Every fact has a source: the code, a test, a recorded measurement, a commit, or the documentation of the product
+   that the fact is about. Leave out what no source supports, such as a person's role, an owner, a reason or a number.
+   Claim no more than the source shows. An estimate is not a bill, and a result on generated records is not a result
+   on real records.
+
+**Sections and paragraphs**
+
+4. Each chapter or section opens with the question it answers and a short answer. Its first sentence links it to the
    section before it.
-2. Each paragraph holds one idea. The first sentence states the idea, and the other sentences support it.
-3. Each sentence starts with what the reader already knows and ends with what is new. Words such as *because*, *so*,
+5. Each paragraph holds one idea. The first sentence states the idea, and the other sentences support it. A paragraph
+   has at most six sentences.
+6. Each sentence starts with what the reader already knows and ends with what is new. Words such as *because*, *so*,
    *instead*, *then* and *finally* state how a sentence follows from the one before it.
-4. Each step of a process says which problem it solves. Usually that is the problem that the step before it leaves
+7. Each step of a process says which problem it solves. Usually that is the problem that the step before it leaves
    open.
-5. Text and diagram follow the same order. When a diagram numbers its steps, the paragraphs use the same numbers.
-6. Every sentence is complete, with a subject and a verb. Do not leave out words to make a sentence shorter. For
-   example, do not write "the mapping, in prod". Write "In prod, the deploy reads the column mapping from the secret."
-7. One word has one meaning. Define each term in bold where it first appears, and never use it in another sense. In
-   the design document, for example, a **run** is a set of tables, so the document does not use "run" as a verb.
-8. Write "one row per record", not "one row a record".
-9. Use tables for facts that readers look up, such as commands, files and settings. Write explanations as paragraphs.
-10. In a diagram, each arrow points the way data or a request moves. Its label is a verb phrase whose subject is the
-    element at the tail of the arrow, followed by the technology in brackets: "Writes the tables of the run
-    [BigQuery SQL]". People and systems that start work stand on the left, nayose stands in the middle, and what nayose
-    keeps and gives out stands on the right.
+8. Text and diagram follow the same order. When a diagram numbers its steps, the paragraphs use the same numbers.
+
+**Steps of a task**
+
+9. A how-to guide numbers its steps in the order that the reader takes them. Each step starts with a verb and holds
+   one action. After the action, the step says what the reader sees when the action worked.
+
+**Sentences and words**
+
+10. Every sentence is complete, with a subject and a verb. Do not leave out words to make a sentence shorter. For
+    example, do not write "the input, from run.sql". Write "run.sql makes the table that the build reads."
+11. A sentence has at most 25 words, and a sentence in a step has at most 20.
+12. One word has one meaning. Define each term in bold where it first appears, and never use it in another sense. In
+    the design document, for example, a **run** is a set of tables, so the document does not use "run" as a verb.
+13. Write "one row per record", not "one row a record". Write "for example", not "e.g.", and spell out each other
+    abbreviation where it first appears.
+
+**Tables and diagrams**
+
+14. Use tables for facts that readers look up, such as commands, files and settings. Write explanations as paragraphs.
+15. In a diagram, each arrow points the way data or a request moves. Its label is a verb phrase whose subject is the
+    element at the tail of the arrow. In a C4 container, component or deployment diagram, the technology follows in
+    brackets: "Writes the tables of the run [BigQuery SQL]". People and systems that start work stand on the left, and
+    nayose stands in the middle. What nayose keeps and gives out stands on the right.

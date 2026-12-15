@@ -1,16 +1,19 @@
+[← README](../README.md) · [Console guide](console.md) · [Architecture](architecture.md)
+
 # Operations: nayose on Google Cloud
 
-Jenkins, its Terraform and the Google Cloud resources below are planned but not set up yet. Today, people run nayose by
-hand in the BigQuery console ([console](console.md)) or [on a PC](#running-on-a-pc).
+The Jenkins setup, its Terraform and the Google Cloud resources below are planned, and they are not set up yet. Today,
+users operate nayose by hand in the BigQuery console ([console guide](console.md)).
 
-For the DevOps team and the people who run the jobs. The code is in `deploy/`. This page covers what people do: once per
-environment, on every release, for each job, and when something goes wrong.
+This guide is for the DevOps team and for the users who would start the jobs in Jenkins. It says what to do once per
+environment, on each release, for each job, and when something goes wrong. It also covers [a PC](#running-on-a-pc),
+which is planned too. The code is in `deploy/`.
 
 ## What runs where
 
 | Part | What it does | Defined in |
 |---|---|---|
-| GitHub Actions | gates every pull request: the lint, the tests, the Terraform formatted and valid | `.github/workflows/` |
+| GitHub Actions | checks every pull request with the lint and the tests, and checks that the Terraform is formatted and valid when a change touches it | `.github/workflows/` |
 | Jenkins | ships what main holds: staging, a person's approval, then prod; runs one job in prod when asked | `deploy/Jenkinsfile` |
 | dataset `nayose` | the run: its tables, the functions, one procedure per job | `deploy/terraform/main.tf`; its contents by `deploy/deploy.py` |
 | bucket `PROJECT-nayose-runs` | the jobs' input files, in `in/`; a deleted object can be brought back for a week | `deploy/terraform/main.tf` |
@@ -24,10 +27,11 @@ is its dataset's tables. The bucket holds only inputs.
 
 ## Setting up an environment
 
-Once per project, staging first.
+What does a new environment need? Each project is set up once, staging first, in four steps.
 
-1. **Terraform** (`deploy/terraform/`: Terraform 1.6 or later; the google provider 6.x, at `.terraform.lock.hcl`'s
-   hashes). Copy `staging.tfvars.example` or `prod.tfvars.example` to `ENV.tfvars` and fill it in. Then run:
+1. **Apply the Terraform** of `deploy/terraform/`. It needs Terraform 1.6 or later, and the google provider 6.x at the
+   hashes of `.terraform.lock.hcl`. Copy `staging.tfvars.example` or `prod.tfvars.example` to `ENV.tfvars`, and fill
+   it in. Then run these commands:
    ```
    terraform init -backend-config="bucket=STATE_BUCKET" -backend-config="prefix=nayose/ENV"
    terraform apply -var-file=ENV.tfvars
@@ -46,28 +50,30 @@ Once per project, staging first.
    | `alert_emails` | who the budget emails | none |
    | `billing_account`, `monthly_budget`, `budget_currency` | the budget; with no billing account there is none | empty, 0, `JPY` |
 
-   Outputs: `dataset`, `bucket`, `runtime_service_account`, `deployer_service_account`, `mapping_secret`,
-   `workload_identity_provider`.
-2. **The column mapping, in prod:** `gcloud secrets versions add nayose-mapping --project=PROD_PROJECT
-   --data-file=mapping.sql`. The file is the deployment's mapping, in `nayose/mapping.sql`'s form
-   ([data](data.md#the-mapping-columns-to-fields)). It holds column names, never a record. Staging deploys the
-   repository's `nayose/mapping.sql` instead, because the smoke test's generated file needs it; staging's secret stays
-   empty.
-3. **Credentials:** four Jenkins file credentials, one per account and project: `nayose-staging-deployer`,
-   `nayose-staging-runtime`, `nayose-prod-deployer`, `nayose-prod-runtime`.
-   - **Best:** a Workload Identity Federation configuration, where Jenkins issues OIDC tokens (its OpenID Connect
-     Provider plugin): `gcloud iam workload-identity-pools create-cred-config WORKLOAD_IDENTITY_PROVIDER
-     --service-account=ACCOUNT_EMAIL --credential-source-file=TOKEN_FILE --output-file=FILE`. No key exists to leak.
-   - **Otherwise:** a key of the account, rotated at least every 90 days.
-4. **The Jenkins job:** a multibranch pipeline on the repository, with script path `deploy/Jenkinsfile`.
-   - **Environment:** `STAGING_PROJECT`, `PROD_PROJECT`, and `APPROVERS` (the Jenkins users or group that may promote to
-     prod). Where Terraform's `dataset` or staging's `bucket` isn't the default, also `NAYOSE_DATASET` and
-     `NAYOSE_STAGING_BUCKET`, set to the same.
-   - **A mapping that reads a table of yours** (its `FROM` names one, and jobs are given no file): grant
-     `nayose-runtime` *BigQuery Data Viewer* on that table's dataset, or every job is denied.
-   - **Agents need:** Python 3.12 or later with `venv`, and the gcloud CLI. The BigQuery client comes from pip
+   The Terraform outputs `dataset`, `bucket`, `runtime_service_account`, `deployer_service_account`,
+   `mapping_secret` and `workload_identity_provider`.
+2. **Store the column mapping of prod** in the secret:
+   `gcloud secrets versions add nayose-mapping --project=PROD_PROJECT --data-file=mapping.sql`. The file is the
+   deployment's mapping, in the form of `nayose/mapping.sql` ([data](data.md#the-mapping-columns-to-fields)). It holds
+   column names and never a record. Staging deploys the repository's `nayose/mapping.sql` instead, because the smoke
+   test's generated file needs it. So the secret of staging stays empty.
+3. **Make the credentials.** Jenkins needs four file credentials, one per account and project:
+   `nayose-staging-deployer`, `nayose-staging-runtime`, `nayose-prod-deployer` and `nayose-prod-runtime`.
+   - **Best:** each credential is a Workload Identity Federation configuration, where Jenkins issues OIDC tokens with
+     its OpenID Connect Provider plugin. Then no service-account key exists. The command is
+     `gcloud iam workload-identity-pools create-cred-config WORKLOAD_IDENTITY_PROVIDER
+     --service-account=ACCOUNT_EMAIL --credential-source-file=TOKEN_FILE --output-file=FILE`.
+   - **Otherwise:** each credential is a key of the account.
+4. **Make the Jenkins job:** a multibranch pipeline on the repository, with the script path `deploy/Jenkinsfile`.
+   - **Environment:** set `STAGING_PROJECT`, `PROD_PROJECT` and `APPROVERS`, the Jenkins users or group that may
+     promote to prod. If Terraform's `dataset` or staging's `bucket` isn't the default, set `NAYOSE_DATASET` and
+     `NAYOSE_STAGING_BUCKET` to the same values.
+   - **A mapping that reads a table of yours:** a job that is given no file reads the table that the mapping's `FROM`
+     names. For that, grant `nayose-runtime` *BigQuery Data Viewer* on the dataset of that table. Without the grant,
+     every job is denied.
+   - **Agents:** they need Python 3.12 or later with `venv`, and the gcloud CLI. The BigQuery client comes from pip
      (`deploy/requirements.txt`).
-   - **Plugins:** Pipeline and Credentials Binding.
+   - **Plugins:** the Jenkinsfile uses the plugins Pipeline and Credentials Binding.
 
 ## A release
 
@@ -80,10 +86,9 @@ Every push to main goes through these stages (`deploy/Jenkinsfile`, one build at
 | Approve | someone in `APPROVERS` promotes the commit; this waits up to 7 days | — |
 | Prod | the same commit made in prod's dataset, with the secret's mapping | deployer |
 
-Every deploy statement is `CREATE OR REPLACE`, so deploying again gives the same result, and rolling back means
-replaying an earlier commit. A deploy leaves the run's tables alone: a change to the method reaches them only through a
-build. Nobody changes the datasets, the bucket or the accounts by hand: a change is a pull request, applied by Jenkins
-or Terraform.
+Every deploy statement is `CREATE OR REPLACE`, so deploying again gives the same result. Jenkins deploys only what
+`main` holds, so a rollback is a revert on `main`, which Jenkins then deploys like any change. No test has tried a
+rollback. A deploy leaves the run's tables alone: a change to the method reaches them only through a build.
 
 ## Running a job in prod
 
@@ -95,21 +100,24 @@ Start the Jenkins job on main with `JOB` and `ARGS` (space-separated). Only the 
 | `build` | `gs://PROJECT-nayose-runs/in/…parquet` …, or none | makes the run again from these records (with none, from the table the mapping's `FROM` names); people's decisions stay |
 | `update` | the batch's `gs://` files, or none | adds a batch to the run (with none, the table the mapping's `FROM` names) |
 | `decide` | a filled-in match table's `gs://` files | stores people's decisions and makes the entities again |
-| `match` | a threshold, in points (`8`) | writes the table `nayose.matched`: the pairs at that threshold or more |
+| `match` | a threshold in points, −7 or more | writes the table `nayose.matched`: the pairs at that threshold or more |
 | `undo` | none | undoes a job whose process died: every table as that job found it |
 | `lookup` | `--record ID`, or `COLUMN=VALUE` words (no spaces: Jenkins splits `ARGS` on them) | looks a record up. The answer holds records' values, so it goes to the table `nayose.looked_up` (`asked`, `asked_at`, `answer` as JSON), and the job prints only that it did. It refuses while a job runs (exit 75). Look up by `--record ID`: Jenkins keeps a build's `ARGS`, so typed values would stay with it |
 
-build and update print `report.txt`, which Jenkins archives. It holds no record's value, so it can be shared. On
-BigQuery it has no COLUMNS NOT MAPPED section, STEPS has one line, for the whole job, and SLOWEST STATEMENTS, the job's
-ten slowest statements on DuckDB, is left out. A refusal, such as a decisions file with a bad row, fails the build with
-BigQuery's error, which says what to fix. People put the input files in `in/`; the runtime account only reads them.
+build and update print `report.txt`, which Jenkins archives. It holds no record's value. On BigQuery, report.txt has
+no section COLUMNS NOT MAPPED, and its section STEPS has one line for the whole job. It also leaves out SLOWEST
+STATEMENTS, which lists a job's ten slowest statements on DuckDB.
+
+A refusal, such as a decisions file with a bad row, fails the Jenkins build with BigQuery's error, which says what to
+fix. People put the input files in `in/`. In prod, the runtime account only reads them. In staging, it may also write
+them, for the smoke test's file.
 
 **All or nothing.** A job that fails leaves the run as it found it:
 
 1. The job makes the table `job_running` and clones each table it will write, as `before__<table>`. A clone bills no
    bytes.
-2. If it fails, each table is made again from its clone, a table the job made is dropped, and the job exits 1 with a
-   JSON line that says what failed.
+2. If the job fails, each table is made again from its clone, and a table that the job made is dropped. The job exits
+   1, with a JSON line that says what failed.
 3. Either way the clones go, and so do the tables its files were loaded into (`input`, `given`): the raw records and
    decisions outlive no job.
 
@@ -123,23 +131,25 @@ A procedure called other than through `deploy/run.py` is neither marked nor undo
 
 ## Running from the BigQuery console, or from Dataform
 
-By hand, with no Python, Terraform or Jenkins: [console](console.md). As a Dataform workflow, the same SQL:
-[dataform](dataform.md). The deploy is the file `deploy/deploy.py --sql DIR` writes; the records are the table the
-mapping's `FROM` names, which a build or an update given no file reads (`deploy/run.py PROJECT.DATASET build`).
+The [console guide](console.md) runs nayose by hand in the BigQuery console. The planned
+[Dataform setup](dataform.md) runs the same SQL as a workflow. In both, the deploy is the file that
+`deploy/deploy.py --sql DIR` writes. The records are the table that the mapping's `FROM` names. A build or an update
+that is given no file reads that table (`deploy/run.py PROJECT.DATASET build`).
 
 ## Running on a PC
 
-The commands are in the [README](../README.md#run-it-on-your-own-records-on-a-windows-pc).
+The commands are in the [README](../README.md#run-nayose-on-a-windows-pc).
 
 - **A run is a folder:** `run.duckdb` (its tables), `report.txt`, `matched/`, and `timings.json` (each statement's
   seconds, for the next progress line).
-- **One writer at a time.** build, update and decide take the folder's lock (`.lock`), which the system frees when the
-  process ends, even if it dies. A writer works on `run.duckdb.new` and puts it in place when done, so a job that fails
-  leaves `run.duckdb` as it was. match and lookup never wait. Every job but a lookup needs free disk for one more copy
-  of `run.duckdb` (a lookup on Windows too).
-- **What a job prints:** one JSON object on stdout, and each stage's seconds as a JSON line on stderr. In a terminal, a
-  build or an update also shows a progress line: the share done, the time so far, the time left and the statement
-  running. On Windows, run it in PowerShell or Windows Terminal: Git Bash may not count as a terminal to Python.
+- **One writer at a time.** build, update and decide take the folder's lock (`.lock`). The system frees the lock when
+  the process ends, even if the process dies. A writer works on `run.duckdb.new` and puts it in place when it is done.
+  So a job that fails leaves `run.duckdb` as it was. match and lookup never wait. Every job except a lookup needs free
+  disk for one more copy of `run.duckdb`, and on Windows a lookup needs it too.
+- **What a job prints:** one JSON object on stdout, and the seconds of each stage as a JSON line on stderr. In a
+  terminal, a build or an update also shows a progress line. The line shows the share done, the time so far, the time
+  left and the statement that runs. On Windows, run the job in PowerShell or Windows Terminal, because Git Bash may not
+  count as a terminal to Python.
 
 | Exit | Means | Then |
 |---|---|---|
@@ -169,13 +179,15 @@ python deploy/bigquery_check.py PROJECT [--entities 400] [--plans plans.json] [-
 
 - **What it does:** it deploys nayose in `PROJECT.nayose_check`, made anew, and runs every job on generated records, on
   BigQuery and on DuckDB. Every table each job keeps, each lookup's answer and the functions must be the same on both.
-  It prints a line a check (PASS, FAIL, or SKIP for a table temporary on BigQuery) and exits 1 if any failed.
-- **What it costs: nothing.** It runs only where billing is off, and stops if the project takes an INSERT.
-- **A sandbox's limits:** 10 GiB of storage in its whole life (deleting a table gives none of it back), 1 TiB of queries
-  a month, and tables gone after 60 days.
-- **How it differs from prod:** a sandbox refuses DML, so the check sends each INSERT, DELETE and UPDATE as the DDL that
-  leaves its table the same rows. It loads files from this machine, as a sandbox has no Cloud Storage. DML, Cloud
-  Storage and a billed project's costs are left to staging's smoke test.
+  It prints one line per check: PASS, FAIL, or SKIP for a table that is temporary on BigQuery. It exits 1 if any
+  check failed.
+- **What it costs:** it is meant for a project without billing. Before it runs a job, it checks that the project
+  refuses an INSERT, and it stops if the project takes one.
+- **A sandbox's limits:** a sandbox stores at most 10 GB and allows 1 TB of queries a month. Its tables expire after
+  60 days.
+- **How it differs from prod:** a sandbox refuses DML. So the check sends each INSERT, DELETE and UPDATE as the DDL
+  that leaves its table with the same rows. It loads files from this machine, because a sandbox has no Cloud Storage.
+  DML, Cloud Storage and a billed project's costs are left to staging's smoke test.
 - **`--plans`:** each statement with what BigQuery measured (time, slot time, bytes) and its query plan, as JSON.
 
 Run it after a change to `nayose/sql/`, to the procedures (`nayose/procedures.py`) or to `deploy/`.
@@ -194,8 +206,9 @@ These are good practice the repository can't set for you:
 - **A VPC Service Controls perimeter** around both projects: Storage, BigQuery and Secret Manager.
 - **Customer-managed encryption keys** for the bucket, the datasets and the secret, where policy asks for them.
 - **Data Access audit logs** for Storage and BigQuery, and how long logs and the bucket's soft delete keep things. The
-  run's dataset is billed by its compressed bytes and keeps 2 days of time travel, the least BigQuery keeps
-  (`deploy/terraform/main.tf`); lengthen it only if people restore by hand, as storage bills each day.
-- **A daily query quota** for `nayose-runtime` (BigQuery's query usage per user per day), above the largest job's bytes
-  billed (its `nayose_job` label in `INFORMATION_SCHEMA.JOBS`), so that a runaway scan stops there.
+  run's dataset is billed by its compressed bytes. It keeps 2 days of time travel, the least that BigQuery keeps
+  (`deploy/terraform/main.tf`). Lengthen it only if people restore by hand, because storage bills each day.
+- **A daily query quota** for `nayose-runtime` (BigQuery's query usage per user per day). Set it above the largest
+  bytes billed by a job, so that a runaway scan stops there. The label `nayose_job` in `INFORMATION_SCHEMA.JOBS` finds
+  each job's bytes.
 - **Who is in `APPROVERS`,** who receives `alert_emails`, and who may write prod's `in/`.

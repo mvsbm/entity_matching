@@ -2,9 +2,10 @@
 
 # How nayose matches records
 
-This page explains the method in the order a run applies it, with the reason for each step. It assumes no background.
-The numbers come from generated data, whose true answers are known: its train split of 31,226 records, unless another
-file is named.
+This explanation is for anyone who wants to know how nayose decides which records match, and why each step is needed.
+It assumes no background, and it takes the steps in the order in which a build applies them. The numbers come from
+generated records, whose true answers are known. Unless another file is named, they come from its train split of
+31,226 records.
 
 ## The task
 
@@ -21,16 +22,16 @@ digit. A computer sees four fields that don't match.
 nayose makes that call for every record of a file. It is hard for five reasons:
 
 - **One fact is written many ways.** A name loses its voicing marks (ガ becomes カ) or is typed in half-width katakana,
-  and an address has a dozen formats.
-- **Fields are empty, and identifiers are weak.** One customer often has several customer IDs and phones.
+  and an address can be written in many forms.
+- **Fields are empty, and identifiers are weak.** A record can hold no customer ID or several, and the records of one
+  customer can hold different phones.
 - **Different people look alike.** In the train split, 49,342 pairs of different customers share the last four phone
   digits, and 2,359 pairs of the same customer do.
 - **There are too many pairs.** 31,226 records make 488 million pairs, and a million records make 500 billion.
 - **Nobody knows the true answers.** Real records have no labels to learn from.
 
-Missing a duplicate costs little. Joining two customers costs a lot: one gets the other's letters. So nayose never
-merges by itself. It scores the pairs, people decide those above a threshold they set, and their decisions make the
-entities.
+nayose never joins records by itself. It scores the pairs, people decide the pairs at or above a threshold that they
+set, and their decisions form the entities.
 
 ## 1. Clean the values
 
@@ -50,8 +51,8 @@ The values as given are kept beside the copies.
 
 ## 2. Say how close two values are
 
-A comparison gives each pair a **level**: the first that holds, from the top. Fields that say one thing, such as an
-address, its code and its postal code, share one comparison, so that one agreement isn't counted three times.
+A comparison gives each pair a **level**: the first that holds, from the top. Fields that say one thing share one
+comparison, such as an address, its code and its postal code. So one agreement isn't counted three times.
 
 | Comparison | Levels, the strongest first |
 |---|---|
@@ -62,29 +63,29 @@ address, its code and its postal code, share one comparison, so that one agreeme
 | cif (the customer ID) | exact · one digit off · else |
 | birth (the birth date) | exact · one digit off · else |
 
-The similarity of two names, or of two companies, is Jaro–Winkler, from 0 to 1: it counts the characters they share in
-about the same place, and favours a common start. The other comparisons count edits. All of them count characters, never
-bytes, as a katakana character is three bytes. A field that one side lacks is **missing**, and counts for nothing either
-way.
+The similarity of two names, or of two companies, is Jaro–Winkler, from 0 to 1. It counts the characters that the
+two share in about the same place, and it favours a common start. The other comparisons count edits. All of them count
+characters, never bytes, because a katakana character is three bytes. A field that one side lacks is **missing**, and
+it counts for nothing either way.
 
 ## 3. Find the pairs worth comparing
 
 Comparing 500 billion pairs is out of reach, so nayose compares only records that share a **key**: a value made from
 their fields. Records with the same key form a **block**, and the pairs inside blocks are the candidates.
 
-- **30 generators** each make one kind of key: the customer ID, the phone and the postal area, the name, the given name
-  and the postal code, and so on (`generators` in `score.sql`).
-- **Six of them forgive a typo.** They make a key from the value with each character left out in turn. マエハラアサ without ラ
-  is マエハアサ, so records A and B share a key though their names differ.
+- **30 generators** each make one kind of key (`generators` in `score.sql`). Examples are the customer ID, the phone
+  number, and the given name together with the postal code.
+- **Six of them forgive a typo.** They make a key from the value with each character left out in turn. For example,
+  マエハラアサ without ラ is マエハアサ. So records A and B share a key, though their names differ.
 - **The key plan uses only the keys that are needed.** It lists every combination of levels that could reach the floor
   (−7 points), and keeps the cheapest generator that lists each. On the train split it uses 25 of the 30. A few
   combinations have no key, such as two records that share an address and nothing else: report.txt names them, under
   COVERAGE.
-- **Big blocks are checked first.** A block of 64 records or more is listed only if a sample of its pairs holds one
-  worth keeping, and a block of more than 2,000 never is.
+- **Big blocks are checked first.** A block of 64 records or more is listed only if a sample of its pairs holds a pair
+  worth keeping. A block of more than 2,000 records is never listed.
 
-On the train split this leaves 5.5 million candidates of 488 million pairs. They hold 84% of the true pairs. Most of the
-others share no field at all, so no method can find them.
+On the train split, this leaves 5.5 million candidates of 488 million pairs. They hold 84% of the true pairs. Most of
+the others share no field, and their names don't look alike.
 
 ## 4. Recognize the near-certain pairs
 
@@ -140,9 +141,8 @@ A different customer ID costs almost nothing, as one customer's records rarely s
 more**. In a file of 1.27 million records, the same name gives 19.9 bits if only two records hold it, and 13.3 if a
 hundred do.
 
-Why this model: it needs no labels, it explains each decision in plain numbers, and it is the standard for linking
-records of people (the UK Ministry of Justice's Splink computes it the same way). A neural network needs labelled
-pairs, and can't say why.
+This model needs no labels, and it explains each score field by field, in bits. Splink, the record-linkage library of
+the UK Ministry of Justice, fits the same model, and `fit.sql` learns the weights as Splink 5.0 does.
 
 ## 6. Learn the weights without labels
 
@@ -158,15 +158,17 @@ pairs, and can't say why.
   moves. The same is done on the pairs that share an address, a birth date and a name. Each time teaches the other
   fields, and m is the median of what they teach.
 
-m is learned on a sample of 125,000 records, so a bigger file doesn't cost more. Limits keep a rare level from getting
-an extreme weight: each m counts one more match, shared among the levels; a level that no random pair reached gets
-its u's upper bound; and a level never seen in training gets 0 bits.
+m is learned on a sample of 125,000 records, so the learning of m doesn't grow with the file. The exact counts of u
+still read every record. Three limits keep a rare level from getting an extreme weight. Each m counts one more match,
+shared among the levels. A level that no random pair reached gets the upper bound of its u. A level never seen in
+training gets 0 bits.
 
 ## 7. Let people decide
 
 A run keeps every pair of −7 points or more, and each rule's pairs. `match` lists those at the threshold people set, the
 highest first, with both records side by side and each field's bits. The threshold trades the pairs to read against the
-customers found. On the test split of 10,393 records:
+customers found. The table below shows this trade on the test split of 10,393 records. It assumes that people accept
+every true pair that a list holds, and no other pair.
 
 | Listed from | Pairs to read | True | One household | Wrong | Recall |
 |---|---|---|---|---|---|
@@ -177,10 +179,11 @@ customers found. On the test split of 10,393 records:
 
 **Recall** is the share of all true pairs that end up together. [The benchmark](../reports/benchmark.md) has every
 threshold, other populations and the cost. Two people of one household share a family name, an address and often a
-phone, so they can score like a duplicate: the column `household` marks them.
+phone. So they can score like a duplicate, and the column `household` marks them.
 
-On a real file, the threshold is a choice to measure, not to guess: `match --sample N` lists N pairs of every band of
-points, and once people decide them, report.txt's REVIEWED shows how many of each band are matches.
+On a real file, the threshold is a choice to measure, not to guess. On a PC, `match --sample N` lists N pairs of every
+band of points. Once people decide them, the section REVIEWED of report.txt shows how many pairs of each band are
+matches.
 
 ## 8. Make the entities
 
@@ -190,11 +193,11 @@ called `no_match` later comes apart again.
 
 ## Where the generated data comes from
 
-`scripts/generate.py` writes 40,000 customers with 52,115 records. Their names, companies and towns are public data
-([sources](../data/reference/SOURCES.md)), and how they go wrong is set in `config/generator.toml`: typos, customers who
-move and change phones, empty fields, and households that look alike. It is hard on purpose: 1.1% of the true pairs meet
-the plainest rules, and 11.3% share nothing ([data](data.md#generated-data)). The customers are split 60/20/20 into
-train, val and test, and test serves only to report.
+`scripts/generate.py` writes 41,578 entities with 52,115 records. Their names, companies and towns come from public
+data ([sources](../data/reference/SOURCES.md)). `config/generator.toml` sets how the records go wrong: typos, customers
+who move and change phones, empty fields, and households that look alike. The data is hard on purpose: 1.1% of the true
+pairs meet the plainest rules, and 11.3% share nothing ([data](data.md#generated-data)). The entities are split
+60/20/20 by household into train, val and test, and the benchmark reports on test.
 
 ## Words
 

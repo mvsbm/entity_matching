@@ -4,16 +4,16 @@
 
 This document describes the setup **BigQuery only** (`bigquery`), which is in use today. nayose has three other setups: `local`, `local-bigquery-jenkins` and `local-bigquery-dataform-jenkins`. All four documents come from one template, [architecture.template.md](architecture.template.md). To change this document, edit the template and then execute `python scripts/design.py bigquery`.
 
-The design document explains how nayose is built and why. It follows the twelve chapters of [arc42](https://arc42.org),
-and its diagrams follow the [C4 model](https://c4model.com). Chapter 1 says what nayose does. Chapters 3, 5 and 7 show
-its structure at three levels of detail, and chapter 6 shows its parts at work. Chapter 8 explains the matching method
-in detail.
+The design document explains how nayose is built and why. It is for developers, and for anyone who needs to know how
+nayose works inside. It follows the twelve chapters of [arc42](https://arc42.org), and its diagrams follow the
+[C4 model](https://c4model.com). Chapter 1 says what nayose does. Chapters 3, 5 and 7 show its structure at three levels
+of detail, and chapter 6 shows its parts at work. Chapter 8 explains the matching method in detail.
 
 ## How to read the diagrams
 
 Each diagram's title names the type of the diagram. The context, container, component, dynamic and deployment
-diagrams are the diagrams of the C4 model. The data-flow, entity-relationship and lineage diagrams are not part of the
-C4 model. The legend below shows the shapes that the flowcharts use.
+diagrams are the diagrams of the C4 model. The call trees and the data-flow, entity-relationship and lineage
+diagrams are not part of the C4 model. The legend below shows the shapes that the flowcharts use.
 
 ```mermaid
 ---
@@ -82,9 +82,8 @@ flowchart LR
 3. nayose scores each candidate pair. It compares the two records field by field and adds up the evidence into a
    **score**. A higher score means that the two records more likely belong to one customer. No pair comes with a known
    answer, so nayose learns from the records themselves how much each kind of agreement counts.
-4. People decide. Joining two customers costs far more than missing a duplicate, so nayose joins no records by
-   itself. People choose a **review
-   threshold**, and nayose lists the **open pairs** at or above it in the **review table**. An open pair is a pair
+4. People decide. nayose joins no records by itself. Instead, people choose a **review threshold**, and nayose lists
+   the **open pairs** at or above it in the **review table**. An open pair is a pair
    whose records are not yet one entity and whose latest decision is not `no_match`. For each pair that people
    decide, they give a **decision**: `match` or `no_match`.
 5. nayose links the records. The records that `match` decisions connect, directly or through other records, form one
@@ -171,12 +170,12 @@ gives each record its entity.
 
 | Interface | Direction | Channel and format | Defined in |
 |---|---|---|---|
-| Customer records | in | The external tables `ext_tbl_`… in the dataset. Statement 2 of `run.sql` copies them into the table `input_records`. | [console](console.md#the-names) |
+| Customer records | in | The external tables `ext_tbl_`… in the dataset. Statement 2 of `run.sql` copies them into the table `input_records`. | [console](console.md#before-you-start) |
 | Column mapping | in | `nayose/mapping.sql`, which `deploy.sql` contains. It says which column contains each field. | [data](data.md#the-mapping-columns-to-fields) |
 | Review table | out | The table `matched` in the dataset, with one row per open pair. | [data](data.md#the-match-table) |
 | Decisions | in | The table `given` in the dataset, with the columns `decision`, `why`, `id_l` and `id_r`. | [data](data.md#peoples-decisions) |
 | Entities | out | The table `gold` in the dataset, with one row per record. | [data](data.md#the-runs-answer-gold) |
-| Run summary | out | The results of statements 4 and 5 of `run.sql`: the counts of the run, and the size of the training sample. | [console](console.md#the-smoke-run-two-files-in-this-order) |
+| Run summary | out | The results of statements 4 and 5 of `run.sql`: the counts of the run, and the size of the training sample. | [console](console.md#2-build-a-smoke-run) |
 
 In this setup, people operate nayose by hand in the **BigQuery console**, the web page of Google Cloud where people
 write SQL and execute it. They take three SQL files, the **console scripts**, from the folder `data/console/`. They
@@ -312,8 +311,208 @@ flowchart LR
 
 ### Code
 
-The last level of the C4 model is the code itself. The README's [call tree](../README.md#the-call-tree) shows every
-function that BigQuery executes and the functions that each one calls.
+The last level of the C4 model is the code itself.
+The three call trees below show every function that BigQuery executes, and the functions that each one calls.
+
+A grey box is a SQL file, and a blue box is a SQL function. A green box is a Python function, and a yellow box is a
+JavaScript function. A dashed box is a function of BigQuery itself. A pale box is expanded elsewhere in the same call
+tree, and a purple box is expanded in another call tree. No test checks the call trees, so a pull request that changes
+which function calls which draws them again by hand.
+
+Call tree 1 reads from top to bottom. The build standardizes the records, learns the model, and scores the candidate
+pairs. Then it links the records into entities and counts the results. The match job lists the open pairs, and the
+decide job links the records again.
+
+```mermaid
+---
+title: "Call tree 1: the functions that the build, the match job and the decide job call"
+---
+%%{init: {"flowchart": {"nodeSpacing": 10, "rankSpacing": 90, "curve": "bumpX", "padding": 8}}}%%
+flowchart LR
+  n0(["build"]):::job
+  n0 --> n1[/"mapping.sql<br/>columns → fields"/]:::file
+  n1 --> n2["first_item"]:::sql
+  n1 --> n3["read_value"]:::sql
+  n3 --> n4["whole_number"]:::sql
+  n3 --> n5["cut_short_marked"]:::sql
+  n3 --> n6["unlisted"]:::sql
+  n6 --> n7["item_read"]:::sql
+  n7 --> n8["whole_number"]:::again
+  n7 --> n9["cut_short_marked"]:::again
+  n1 --> n10["nfkc"]:::sql
+  n0 --> n11[/"records.sql<br/>standardize"/]:::file
+  n11 --> n12["blank"]:::sql
+  n11 --> n13["read_value"]:::again
+  n11 --> n14["row_hash"]:::sql
+  n11 --> n15["nfkc"]:::again
+  n11 --> n16["pairs_of"]:::sql
+  n11 --> n17["trimmed"]:::sql
+  n0 --> n18[/"fit.sql<br/>learn"/]:::file
+  n18 --> n19["er_hash"]:::sql
+  n18 --> n20["pairs_of"]:::again
+  n18 --> n21["records_for_pairs"]:::sql
+  n18 --> n22["the comparisons: diagram 2"]:::link
+  n18 --> n23["fit_model: diagram 3"]:::link
+  n0 --> n24[/"score.sql<br/>find and score"/]:::file
+  n24 --> n25["plan_keys"]:::sql
+  n25 --> n26("plan"):::py
+  n24 --> n27["er_hash"]:::again
+  n24 --> n28["points_of"]:::sql
+  n28 --> n29["name_bits"]:::sql
+  n29 --> n30["bits_at"]:::sql
+  n28 --> n31["bits_at"]:::again
+  n24 --> n32["the comparisons: diagram 2"]:::link
+  n24 --> n33["pairs_of"]:::again
+  n24 --> n34["the rules' fuzzy tests: diagram 2"]:::link
+  n24 --> n35["probability_of"]:::sql
+  n0 --> n36[/"decide.sql<br/>link into entities"/]:::file
+  n36 --> n37["blank"]:::again
+  n36 --> n38["trimmed"]:::again
+  n36 --> n39["entities_of"]:::sql
+  n39 --> n40("of"):::py
+  n40 --> n41("root"):::py
+  n0 --> n42[/"report.sql<br/>count"/]:::file
+  n42 --> n43["er_hash"]:::again
+  n44(["match"]):::job
+  n44 --> n45[/"match.sql<br/>list the pairs"/]:::file
+  n45 --> n46["household: diagram 2"]:::link
+  n47(["decide"]):::job
+  n47 --> n48[/"decide.sql"/]:::again
+  classDef job fill:#1f2937,stroke:#1f2937,color:#ffffff
+  classDef file fill:#e5e7eb,stroke:#6b7280,color:#111827
+  classDef sql fill:#dbeafe,stroke:#2563eb,color:#111827
+  classDef py fill:#dcfce7,stroke:#15803d,color:#111827
+  classDef again fill:#f9fafb,stroke:#d1d5db,color:#6b7280
+  classDef link fill:#ffffff,stroke:#7c3aed,color:#5b21b6
+```
+
+<details>
+<summary><b>Call tree 2: the functions that compare two records.</b> fit.sql, score.sql and match.sql call them.</summary>
+
+Each comparison has its own function. The function tries cheap tests first, such as whether the two values are equal
+or their lengths differ too much. It runs the slower comparison of letters (`cl_…`) only when the cheap tests cannot
+decide.
+
+```mermaid
+---
+title: "Call tree 2: the functions that compare two records"
+---
+%%{init: {"flowchart": {"nodeSpacing": 10, "rankSpacing": 90, "curve": "bumpX", "padding": 8}}}%%
+flowchart LR
+  n0["name_score"]:::sql
+  n0 --> n1["name_jw_most"]:::sql
+  n1 --> n2["jaro_winkler_most"]:::sql
+  n2 --> n3["winkler"]:::sql
+  n2 --> n4["common_start"]:::sql
+  n1 --> n5["winkler"]:::again
+  n1 --> n6["letter_count"]:::sql
+  n1 --> n7["common_start"]:::again
+  n0 --> n8["cut_from"]:::sql
+  n0 --> n9["cl_jaro_winkler_cut"]:::sql
+  n9 --> n10{{"jaro_winkler"}}:::js
+  n10 --> n11{{"jaro_double"}}:::js
+  n11 --> n12{{"chars"}}:::js
+  n10 --> n13{{"chars"}}:::again
+  n14["name_level"]:::sql
+  n15["gamma_company"]:::sql
+  n15 --> n16["cl_jaro_winkler_cut"]:::again
+  n17["gamma_address"]:::sql
+  n17 --> n18["address_close"]:::sql
+  n18 --> n19["cl_levenshtein_cut"]:::sql
+  n19 --> n20["EDIT_DISTANCE"]:::bq
+  n21["gamma_phone"]:::sql
+  n21 --> n22["may_be_one_edit"]:::sql
+  n21 --> n23["cl_hamming_cut"]:::sql
+  n23 --> n24{{"hamming"}}:::js
+  n24 --> n25{{"chars"}}:::again
+  n26["gamma_cif"]:::sql
+  n26 --> n27["may_be_one_edit"]:::again
+  n26 --> n28["cl_damerau_levenshtein_cut"]:::sql
+  n28 --> n29{{"damerau_levenshtein"}}:::js
+  n29 --> n30{{"chars"}}:::again
+  n31["gamma_birth"]:::sql
+  n31 --> n32["may_be_one_edit"]:::again
+  n31 --> n33["cl_damerau_levenshtein_cut"]:::again
+  n34["near_name"]:::sql
+  n34 --> n35["cl_damerau_levenshtein_cut"]:::again
+  n36["near_company"]:::sql
+  n36 --> n37["cl_levenshtein_cut"]:::again
+  n38["near_address"]:::sql
+  n38 --> n39["cl_jaro_winkler_cut"]:::again
+  n40["near_phone"]:::sql
+  n40 --> n41["may_be_one_edit"]:::again
+  n40 --> n42["cl_hamming_cut"]:::again
+  n43["household"]:::sql
+  n43 --> n44["two_edits_apart"]:::sql
+  n44 --> n45["may_be_one_edit"]:::again
+  n44 --> n46["cl_damerau_levenshtein_cut"]:::again
+  n43 --> n47["cl_damerau_levenshtein_cut"]:::again
+  classDef sql fill:#dbeafe,stroke:#2563eb,color:#111827
+  classDef js fill:#fef3c7,stroke:#b45309,color:#111827
+  classDef bq fill:#ffffff,stroke:#2563eb,color:#111827,stroke-dasharray:4 3
+  classDef again fill:#f9fafb,stroke:#d1d5db,color:#6b7280
+```
+
+</details>
+
+<details>
+<summary><b>Call tree 3: the functions that learn the model.</b> fit.sql calls them.</summary>
+
+`fit` takes the counts that the SQL makes. It works out how often two values agree by chance. Then it learns how often
+they agree for one customer, by guessing and correcting in rounds (`session`). Finally, it returns what each
+agreement is worth.
+
+```mermaid
+---
+title: "Call tree 3: the functions that learn the model"
+---
+%%{init: {"flowchart": {"nodeSpacing": 10, "rankSpacing": 90, "curve": "bumpX", "padding": 8}}}%%
+flowchart LR
+  n0["fit_model"]:::sql
+  n0 --> n1("fit"):::py
+  n1 --> n2("scope_counts"):::py
+  n2 --> n3("rows_of"):::py
+  n1 --> n4("exact_u"):::py
+  n4 --> n5("comparisons"):::py
+  n4 --> n6("counted_u"):::py
+  n1 --> n7("given"):::py
+  n1 --> n8("learn"):::py
+  n8 --> n9("comparisons"):::again
+  n8 --> n10("sample_u"):::py
+  n10 --> n11("exact_u"):::again
+  n10 --> n12("sampled_u"):::py
+  n10 --> n13("u_bound"):::py
+  n8 --> n14("anchor_counts"):::py
+  n8 --> n15("prior_rate"):::py
+  n8 --> n16("learn_m"):::py
+  n16 --> n17("session"):::py
+  n17 --> n18("odds"):::py
+  n17 --> n19("first_m"):::py
+  n17 --> n20("bits"):::py
+  n17 --> n21("seen"):::py
+  n17 --> n22("expect"):::py
+  n17 --> n23("maximise"):::py
+  n23 --> n24("share"):::py
+  n8 --> n25("usable"):::py
+  n8 --> n26("sensible_m"):::py
+  n26 --> n27("comparisons"):::again
+  n26 --> n28("fuzzy_without_exact"):::py
+  n26 --> n29("at_least_else"):::py
+  n26 --> n30("at_least_looser"):::py
+  n1 --> n31("sampled_u"):::again
+  n1 --> n32("comparisons"):::again
+  n1 --> n33("fitted"):::py
+  n33 --> n34("bits"):::again
+  n1 --> n35("assemble"):::py
+  n35 --> n36("exact_u"):::again
+  n35 --> n37("u_bound"):::again
+  n35 --> n38("sensible_m"):::again
+  classDef sql fill:#dbeafe,stroke:#2563eb,color:#111827
+  classDef py fill:#dcfce7,stroke:#15803d,color:#111827
+  classDef again fill:#f9fafb,stroke:#d1d5db,color:#6b7280
+```
+
+</details>
 
 ## 6. Runtime view
 
@@ -482,7 +681,7 @@ flowchart LR
 
 **CI** (continuous integration) is the lint and the tests that GitHub Actions executes for each pull request. Nothing
 else needs to be set up except the two roles of chapter 2. A user can set a cap on the bytes that a query may bill
-([console](console.md#capping-what-a-job-costs)).
+([console](console.md#cap-what-a-job-costs)).
 
 ## 8. Cross-cutting concepts
 
@@ -735,6 +934,7 @@ of that name is in scope. `tests/standards/test_code.py` checks this.
 
 Some statements are needed only in some cases. Such a statement has an **execution condition** in the comment above
 it: `-- when: <condition>`, a SQL condition on the job's values and tables.
+
 On BigQuery, the deploy wraps the statement in `IF … THEN … END IF`. The deploy decides a condition that depends on
 fixed values alone. A condition that several statements share is evaluated once.
 
@@ -829,9 +1029,9 @@ request #282.
 
 ### Decision 6: no join without a person's decision
 
-The customer data has no labels. The [guide](guide.md#the-task) explains that joining two customers costs far more
-than missing a duplicate. So nayose learns its model without labels, and it never joins records by itself. As a
-consequence, people must decide every match. Status: in effect. Source: [guide](guide.md#the-task).
+The customer data has no labels, so no score comes with a known answer. nayose learns its model without labels, and
+it never joins records by itself: only a `match` decision joins two records. As a consequence, people must decide every
+match. Status: in effect. Source: `nayose/sql/decide.sql`.
 
 ### Decision 8: the console scripts
 
@@ -850,10 +1050,10 @@ effect. Source: `nayose/engines.py`.
 
 ### Decision 10: the record ID is CONT_ID
 
-One customer often has several CIF numbers ([guide](guide.md#the-task)). So the column `CONT_ID` is a record's ID,
-and the customer number is evidence, never an ID. As a consequence, no strict rule pairs records on the customer
-number alone. Each such rule also needs a name, a company name or a phone number. Status: in effect. Source:
-`score.sql`.
+A record can hold no CIF number or several, because `run.sql` reads the CIF numbers of a `CONT_ID` as a list. So the
+column `CONT_ID` is a record's ID, and the customer number is evidence, never an ID. As a consequence, no strict rule
+pairs records on the customer number alone. Each such rule also needs a name, a company name or a phone number.
+Status: in effect. Source: `score.sql`.
 
 ### Decision 12: the Fellegi–Sunter model
 
@@ -924,7 +1124,7 @@ pair connected.
 ### A job costs more than expected
 
 With on-demand billing, BigQuery bills the bytes that each query reads. The measure is a cap on the bytes that a query
-may bill, which the [console guide](console.md#capping-what-a-job-costs) describes.
+may bill, which the [console guide](console.md#cap-what-a-job-costs) describes.
 
 ### A diagram drawn by hand drifts away from the code
 
