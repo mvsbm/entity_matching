@@ -46,7 +46,7 @@ Some checks need a real BigQuery, or minutes, so people run them:
 | `data/console/checks.sql` | A finished run on BigQuery is sound. In the planned Dataform setup, each check becomes an assertion of the same name. |
 | `deploy/compare_engines.py` | One file gives the same scores and entities on a deployed dataset as on DuckDB. It needs the bucket and `deploy/run.py` of the planned Jenkins setup. |
 | `deploy/bigquery_check.py` | every job leaves the same tables on a free BigQuery sandbox as on DuckDB |
-| `scripts/benchmark.py` | how many true pairs are found, how many found are true, and how long it takes |
+| `scripts/benchmark.py` | how many true pairs are found, and how many found are true |
 | `scripts/estimate_cost.py` | An estimate of what each statement would cost BigQuery: the bytes billed and the comparisons called, from a run on DuckDB. |
 
 How a test is written, so that a failure says what broke before anyone opens the file:

@@ -1,7 +1,7 @@
 """What a build and an update cost BigQuery, counted by scripts/estimate_cost.py on the generated customers: the bytes
 their statements read, which on-demand bills, and the comparisons they call, the costliest work a row.
 
-Both are counts, the same on every machine. How long a build takes isn't: scripts/benchmark.py measures that by hand."""
+Both are counts, the same on every machine. How long a build takes isn't, so no test holds it."""
 
 from collections.abc import Callable
 from pathlib import Path

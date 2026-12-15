@@ -54,8 +54,8 @@ TIMES: dict[str, float] = {}  # each statement's seconds, by '<file>: <table it 
 # the CLI's progress line, if any (__main__.Progress): told a statement's label, then its seconds
 ON_STATEMENT: Callable[..., None] | None = None
 # The temporary tables of a build's stages that nothing reads past the statement of that stage naming them last: stage()
-# drops each there, as DuckDB holds it in memory, or spills it to disk, until the job ends. The tables of 1M rows or
-# more at 1.27M records (made_keys: 34.5M). A lookup's are kept: it reads made_keys (lookup.py).
+# drops each there, as DuckDB holds it in memory, or spills it to disk, until the job ends. It lists the largest of
+# them. A lookup's are kept: it reads made_keys (lookup.py).
 SPENT = {
     "records": ("standardized", "sided"),
     "fit": ("u_values", "fit_sample"),

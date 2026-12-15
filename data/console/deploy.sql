@@ -2105,8 +2105,7 @@ WHERE share >= 1 OR MOD(`YOUR_PROJECT.cif_dm_masked_data`.er_hash(id || '_' || v
 -- Each pattern of levels that the drawn pairs make is counted as the pairs are made, so no pair is stored. A
 -- comparison that u_plan doesn't sample is NULL.
 -- pairs groups the pairs' IDs before they are compared, so that the comparisons are spread over many workers. u_drawn
--- holds a few thousand records, so BigQuery would otherwise make and compare all its ~10^7 pairs on one worker: 146 s
--- against 21 s, measured, for the same slot time and bytes.
+-- holds a few thousand records, so BigQuery would otherwise make and compare all its pairs on one worker.
 CREATE OR REPLACE TEMP TABLE u_patterns AS
 WITH pairs AS (
   SELECT x.scope, x.id AS l, y.id AS r
