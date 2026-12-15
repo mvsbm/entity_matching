@@ -1,6 +1,7 @@
 """data/console's SQL, for people to run by hand in the BigQuery console (docs/console.md), and the repository as a
 Dataform project, which sends the same SQL (definitions/, docs/dataform.md)."""
 
+import copy
 import json
 import os
 import re
@@ -24,7 +25,7 @@ from scripts import generate
 
 ROOT = Path(__file__).resolve().parents[2]
 CONSOLE = ROOT / "data" / "console"
-CONSOLE_DATASET = "YOUR_PROJECT.cif_dm_masked_data"  # what its files name: people put their own project's name in
+CONSOLE_DATASET = method.dataset()  # what its files name: config.toml's [bigquery] project and dataset
 INPUT = method.config()["input"]
 KEEP_FROM = float(method.config()["score"]["keep_from"])
 
@@ -49,18 +50,47 @@ CHECKS = {  # each check of a finished run by its name, its tables named as Duck
 # ---------- the files ----------
 
 
-def test_deploy_sql_is_what_the_code_writes_now(tmp_path: Path) -> None:
-    deploy.main([CONSOLE_DATASET, "--sql", str(tmp_path)])
+def test_each_file_that_config_toml_decides_is_what_it_writes_now() -> None:
+    written = deploy.written()
 
-    assert (tmp_path / "deploy.sql").read_bytes() == (CONSOLE / "deploy.sql").read_bytes(), (
-        f"data/console/deploy.sql is stale: python deploy/deploy.py {CONSOLE_DATASET} --sql data/console"
-    )
+    stale = [path for path, text in written.items() if (ROOT / path).read_text(encoding="utf-8") != text]
+    assert stale == [], f"{', '.join(stale)}: stale. python deploy/deploy.py --write"
 
 
-def test_the_files_name_one_dataset_and_no_real_project() -> None:
-    """The repository is public."""
-    for name in ("deploy.sql", "run.sql", "checks.sql"):
-        assert set(re.findall(r"`([\w-]+\.cif_dm\w*)", text_of(name))) == {CONSOLE_DATASET}, name
+def sources_changed(change: str) -> list[dict[str, Any]]:
+    """Return config.toml's source tables with one change made: a way to describe them wrongly."""
+    sources: list[dict[str, Any]] = copy.deepcopy(method.config()["bigquery"]["sources"])
+    one_row, addresses, phones = sources[0], sources[1], sources[2]
+    if change == "a column of no [input] column":
+        one_row["columns"].append("NOT_READ")
+    elif change == "a column made twice":
+        sources.append({**one_row, "table": "another"})
+    elif change == "via without on":
+        del phones["on"]
+    elif change == "a list without its suffix":
+        del addresses["suffix"]
+    elif change == "dates of a column it lacks":
+        one_row["dates"] = ["NOT_A_COLUMN"]
+    return sources
+
+
+@pytest.mark.parametrize(
+    ("change", "named"),
+    [
+        ("a column of no [input] column", "NOT_READ: not a column of [input]"),
+        ("a column made twice", "FULL_NAME_KANA: made twice"),
+        ("via without on", "ext_tbl_phone: via comes with on, and dates names columns of columns"),
+        ("a list without its suffix", "ext_tbl_address: suffix missing or not taken (SOURCE_KEYS in deploy/deploy.py)"),
+        ("dates of a column it lacks", "ext_tbl_contactstd: via comes with on, and dates names columns of columns"),
+    ],
+)
+def test_a_source_table_described_wrongly_is_refused_by_what_is_wrong(change: str, named: str) -> None:
+    """run.sql would otherwise drop the table, or read a column twice: a mistake that only BigQuery would name."""
+    sources = sources_changed(change)
+
+    faults = deploy.source_faults(sources, INPUT["id"], INPUT["columns"])
+
+    assert named in faults
 
 
 def test_the_deploy_reads_the_table_the_run_makes() -> None:
@@ -127,7 +157,7 @@ def compiled(*options: str) -> dict[str, Any]:
         ),
         pytest.param(
             "full",
-            "some-project.cif_dm_masked_data_dev",
+            f"some-project.{CONSOLE_DATASET.split('.')[1]}_dev",
             ["--default-database=some-project", "--schema-suffix=dev"],
             id="a developer's workspace",
         ),

@@ -131,7 +131,7 @@ the platform, from the data and from the repository.
 | A Python function that BigQuery executes uses only the standard library of Python 3.11. | BigQuery receives the source of a Python function as one text, without packages. |
 | People need a web browser and two roles: *BigQuery User* on the project and *BigQuery Data Editor* on the dataset. | People operate nayose by hand, without a Python installation. |
 | The method is one SQL text in BigQuery's dialect, and DuckDB can execute it too. | Tests check the method without BigQuery. |
-| The repository contains no project ID and no customer record. | The repository is public, so `YOUR_PROJECT` stands for the project ID. |
+| The repository contains no customer record. | The repository is public. `nayose/config.toml` names the project and the dataset, and Python writes every file that names them. |
 | No pair of records comes with a known answer. | The customer data contains no labels, so nayose must learn its weights without them. |
 | The code follows the rules of [CONTRIBUTING.md](../CONTRIBUTING.md). | The rules keep the code readable. |
 
@@ -185,7 +185,7 @@ paste each script into the BigQuery console and execute it. The table lists what
 | Task | What to execute in the BigQuery console |
 |---|---|
 | Install or update nayose in the dataset | `data/console/deploy.sql` |
-| Build a run of the first 100,000 records, or of all records | `data/console/run.sql`. The script marks the line to delete to copy all records. |
+| Build a run of the first records (`smoke_records` of `config.toml`), or of all records | `data/console/run.sql`. The script marks the line to delete to copy all records. |
 | Check a finished run | `data/console/checks.sql` |
 | Store the decisions | `CALL decide()`, after the table `given` contains the decisions |
 | Add a batch to the run | `CALL build(FALSE)`, after the rows of `input_records` are replaced with the batch |
@@ -620,13 +620,13 @@ sequenceDiagram
   scripts->>procedures: Creates the functions and the procedures build, match and decide [BigQuery SQL]
   user->>scripts: Pastes run.sql and executes it [BigQuery console]
   scripts->>run: Statement 1 checks that each column that run.sql reads exists [BigQuery SQL]
-  scripts->>run: Statement 2 copies the first 100,000 records, or all records, into input_records [BigQuery SQL]
+  scripts->>run: Statement 2 copies the first records, or all records, into input_records [BigQuery SQL]
   scripts->>procedures: Statement 3 calls build(TRUE) [BigQuery SQL]
   procedures->>run: Writes the tables of the run [BigQuery SQL]
   scripts-->>user: Statements 4 and 5 return the run summary
-  scripts->>procedures: Statement 6 calls match(-7.0) [BigQuery SQL]
+  scripts->>procedures: Statement 6 calls match with keep_from [BigQuery SQL]
   procedures->>run: Writes every kept pair to matched [BigQuery SQL]
-  scripts-->>user: Statement 6 returns the 100,000 kept pairs with the highest scores
+  scripts-->>user: Statement 6 returns the kept pairs with the highest scores
   user->>scripts: Pastes checks.sql and executes it [BigQuery console]
   scripts-->>user: Returns the rows of each check, which are none for a run without errors
 ```

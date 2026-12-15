@@ -81,13 +81,14 @@ Some changes need more than the tests. A pull request that changes one of these 
 
 - **The SQL:** the pull request quotes BigQuery's cost before and after. `scripts/estimate_cost.py FILE [FILE ...]`
   estimates the bytes billed and the work, statement by statement, on DuckDB.
-- **The method:** the pull request writes `data/console/deploy.sql` again with
-  `python deploy/deploy.py YOUR_PROJECT.cif_dm_masked_data --sql data/console`. The method is anything that
-  `deploy.sql` holds: the SQL, config.toml, the mapping and the Python functions. A test holds that file to the code.
+- **The method or `config.toml`:** the pull request writes the files that come from them again, with
+  `python deploy/deploy.py --write`. These are data/console's three SQL files, `workflow_settings.yaml` and
+  `deploy/terraform/config.auto.tfvars.json`. The method is anything that `deploy.sql` holds: the SQL, config.toml,
+  the mapping and the Python functions. A test holds each written file to the code.
 - **Which function calls which:** the pull request draws the call trees again by hand, in chapter 5 of the design
   template. No test holds the call trees.
-- **The checks in `data/console/checks.sql`:** a new check comes with the fault that it finds (`FAULTS` in
-  `tests/functional/test_console.py`).
+- **The checks of `data/console/checks.sql`** (`CHECKS` in `deploy/deploy.py`): a new check comes with the fault that it
+  finds (`FAULTS` in `tests/functional/test_console.py`).
 
 The tests that compile the repository with Dataform are skipped on a machine without the Dataform command, but never in
 the Linux job of CI. To install the command, run `npm install --global @dataform/cli@VERSION`, with the version that

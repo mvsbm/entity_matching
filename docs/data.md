@@ -24,6 +24,20 @@ table `input`.
 | `lists` | those of them that are lists (arrays) |
 | `nulls` | the values that mean missing (`NULL`, `\N`, `N/A`, `-` …), spaces around them or not |
 
+`nayose/config.toml` `[bigquery]` says where the run is on BigQuery, and which source tables `run.sql` reads.
+`python deploy/deploy.py --write` writes the files that use these settings. A change here needs no new build, because
+the run's fingerprint leaves this section out.
+
+| Key | Holds |
+|---|---|
+| `project`, `dataset` | the project, and the one dataset that holds the source tables, the procedures and the run's tables |
+| `location` | where the dataset is, and in the planned Jenkins setup the bucket too |
+| `smoke_records` | how many IDs the smoke run of `run.sql` takes |
+| `pairs_shown` | how many pairs `run.sql` shows: those with the most points |
+| `ids` | the source table that holds every record's ID, in the column `id` of `[input]` |
+| `sources` | the other source tables, each with its `table` and `columns`. In a table with `order`, a record has several rows, and each column becomes a list named `COLUMN_SUFFIX`. A table with `via` is joined through that table, on the column `on`. `dates` cuts a column to a date |
+| `dataform_core_version` | the version of Dataform that `workflow_settings.yaml` names |
+
 ## The mapping: columns to fields
 
 `nayose/mapping.sql` turns the input's columns into the fields the method reads. It reads two inputs alike: the real
@@ -59,7 +73,7 @@ A record with neither code may still hold one name in both fields. It is kept on
 written legal form, else in the person fields.
 
 **A mapping of your own** has the same form. For the console, `deploy/deploy.py --mapping FILE` builds it into
-`deploy.sql` ([console guide](console.md#another-table-or-other-columns)). On a PC, `NAYOSE_MAPPING` names its file. In
+`deploy.sql` ([console guide](console.md#another-project-dataset-or-table)). On a PC, `NAYOSE_MAPPING` names its file. In
 the planned Jenkins setup, the secret `nayose-mapping` holds it.
 
 The mapping makes the temporary table `mapped`, with one row per record. nayose checks the mapping before anything runs

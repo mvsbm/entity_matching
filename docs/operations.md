@@ -15,7 +15,7 @@ which is planned too. The code is in `deploy/`.
 |---|---|---|
 | GitHub Actions | checks every pull request with the lint and the tests, and checks that the Terraform is formatted and valid when a change touches it | `.github/workflows/` |
 | Jenkins | ships what main holds: staging, a person's approval, then prod; runs one job in prod when asked | `deploy/Jenkinsfile` |
-| dataset `nayose` | the run: its tables, the functions, one procedure per job | `deploy/terraform/main.tf`; its contents by `deploy/deploy.py` |
+| the dataset of `config.toml` | the source tables, and the run: its tables, the functions, one procedure per job | made before Terraform, which grants the accounts their roles on it (`deploy/terraform/iam.tf`); the run by `deploy/deploy.py` and the jobs |
 | bucket `PROJECT-nayose-runs` | the jobs' input files, in `in/`; a deleted object can be brought back for a week | `deploy/terraform/main.tf` |
 | secret `nayose-mapping` | prod's `mapping.sql`, which the prod deploy builds the procedures with | `deploy/terraform/main.tf`; the value is the DevOps team's |
 | service accounts | `nayose-deployer` makes the dataset's functions and procedures; `nayose-runtime` loads inputs and calls the procedures | `deploy/terraform/iam.tf` |
@@ -37,14 +37,16 @@ What does a new environment need? Each project is set up once, staging first, in
    terraform apply -var-file=ENV.tfvars
    ```
    The state lives in a bucket of the team's, never in the repository. The apply also turns on the APIs the jobs use
-   (`main.tf` `services`).
+   (`main.tf` `services`). Terraform also reads `config.auto.tfvars.json`, which `python deploy/deploy.py --write`
+   writes from `nayose/config.toml`. That file gives the dataset and the bucket's region. The dataset must exist before
+   the apply, because Terraform only reads it and grants the accounts their roles on it.
 
    | Variable | Sets | Default |
    |---|---|---|
    | `project` | the environment's project | required |
    | `environment` | `staging` or `prod`. Staging's runtime account may write the bucket (for the smoke test's file) | required |
-   | `region`, `bigquery_location` | where the bucket and the datasets are | `asia-northeast1` |
-   | `dataset` | the run's dataset; the same in both projects, as Jenkins' `NAYOSE_DATASET` names both | `nayose` |
+   | `region` | where the bucket is | `location` of `config.toml`'s `[bigquery]` |
+   | `dataset` | the run's dataset, the same in both projects. It must exist before the apply | `dataset` of `config.toml`'s `[bigquery]` |
    | `bucket` | the bucket of the jobs' input files | `PROJECT-nayose-runs` |
    | `jenkins_oidc_issuer`, `jenkins_oidc_subject` | Jenkins' OIDC issuer, and the token subject of its job; empty means keys instead | empty |
    | `alert_emails` | who the budget emails | none |
@@ -66,8 +68,8 @@ What does a new environment need? Each project is set up once, staging first, in
    - **Otherwise:** each credential is a key of the account.
 4. **Make the Jenkins job:** a multibranch pipeline on the repository, with the script path `deploy/Jenkinsfile`.
    - **Environment:** set `STAGING_PROJECT`, `PROD_PROJECT` and `APPROVERS`, the Jenkins users or group that may
-     promote to prod. If Terraform's `dataset` or staging's `bucket` isn't the default, set `NAYOSE_DATASET` and
-     `NAYOSE_STAGING_BUCKET` to the same values.
+     promote to prod. If staging's `bucket` in Terraform isn't the default, set `NAYOSE_STAGING_BUCKET` to the same
+     value. The dataset needs no setting, because Jenkins and Terraform both read it from `config.toml`.
    - **A mapping that reads a table of yours:** a job that is given no file reads the table that the mapping's `FROM`
      names. For that, grant `nayose-runtime` *BigQuery Data Viewer* on the dataset of that table. Without the grant,
      every job is denied.
@@ -82,7 +84,7 @@ Every push to main goes through these stages (`deploy/Jenkinsfile`, one build at
 | Stage | What happens | Runs as |
 |---|---|---|
 | Checks | each pull request, and each push to main: the code's and the SQL's rules (`ruff`, `mypy`, `complexipy`, `sqlfluff`) and every test | — |
-| Staging | `deploy/deploy.py STAGING_PROJECT.DATASET` (`DATASET`: Terraform's `dataset`, `nayose` by default): a stub of each job's procedure that refuses, then the functions, then the procedures in the stubs' place, so a deploy stopped partway leaves every job refusing ("deploy again"). Then the smoke test (`deploy/compare_engines.py`): a generated file of 2,000 entities is built by BigQuery and by DuckDB on the agent, and the two runs' scored pairs and entities are compared row for row | deployer, then runtime |
+| Staging | `deploy/deploy.py STAGING_PROJECT`, into the dataset that `config.toml` names: a stub of each job's procedure that refuses, then the functions, then the procedures in the stubs' place, so a deploy stopped partway leaves every job refusing ("deploy again"). Then the smoke test (`deploy/compare_engines.py`): a generated file of 2,000 entities is built by BigQuery and by DuckDB on the agent, and the two runs' scored pairs and entities are compared row for row | deployer, then runtime |
 | Approve | someone in `APPROVERS` promotes the commit; this waits up to 7 days | — |
 | Prod | the same commit made in prod's dataset, with the secret's mapping | deployer |
 
@@ -206,8 +208,7 @@ These are good practice the repository can't set for you:
 - **A VPC Service Controls perimeter** around both projects: Storage, BigQuery and Secret Manager.
 - **Customer-managed encryption keys** for the bucket, the datasets and the secret, where policy asks for them.
 - **Data Access audit logs** for Storage and BigQuery, and how long logs and the bucket's soft delete keep things. The
-  run's dataset is billed by its compressed bytes. It keeps 2 days of time travel, the least that BigQuery keeps
-  (`deploy/terraform/main.tf`). Lengthen it only if people restore by hand, because storage bills each day.
+  run's dataset is not Terraform's, so Terraform sets neither its storage billing nor its time travel.
 - **A daily query quota** for `nayose-runtime` (BigQuery's query usage per user per day). Set it above the largest
   bytes billed by a job, so that a runaway scan stops there. The label `nayose_job` in `INFORMATION_SCHEMA.JOBS` finds
   each job's bytes.

@@ -125,9 +125,10 @@ def fingerprint(mapping_file: Path | None = None) -> str:
     """Return the hash of what every job after a build needs unchanged since it.
 
     It covers the code of every stage file and of the input's mapping (code_of: a comment may change), config.toml's
-    values, every function the deploy makes outside the SQL files (functions: the comparisons, the hash, nfkc and the
-    Python UDFs, each its module whole, comments too), and every value the stages read as the Python makes it from
-    config.toml (values_of: the regexes, the kana maps). DuckDB's twins of the comparisons are held to them by
+    values but those of [bigquery], which says where the run is, not how it matches. It also covers every function the
+    deploy makes outside the SQL files (functions: the comparisons, the hash, nfkc and the Python UDFs, each its module
+    whole, comments too), and every value the stages read as the Python makes it from config.toml (values_of: the
+    regexes, the kana maps). DuckDB's twins of the comparisons are held to them by
     tests/unit/test_functions.py. A build stores the hash in the table method; every other job (update, decide, match,
     lookup) refuses a run whose hash differs. `mapping_file` is the deployment's mapping, where the deploy has one.
     """
@@ -136,7 +137,8 @@ def fingerprint(mapping_file: Path | None = None) -> str:
         digest.update(f"{path.name}\0{method.code_of(path.read_text(encoding='utf-8'))}\0".encode())
     digest.update("\0".join(functions("dataset.d")).encode() + b"\0")  # as the deploy makes them, any dataset alike
     stages = [stage for job in JOBS.values() for stage, _ in job]
-    values = {"config": method.config()} | {stage: method.values_of(stage) for stage in stages}
+    method_values = {name: part for name, part in method.config().items() if name != "bigquery"}
+    values = {"config": method_values} | {stage: method.values_of(stage) for stage in stages}
     digest.update(json.dumps(values, sort_keys=True, ensure_ascii=False, default=str).encode())  # the Python's part
     return digest.hexdigest()
 

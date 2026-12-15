@@ -3,45 +3,42 @@
 # Running nayose from the BigQuery console
 
 This guide is for users who operate nayose by hand in the BigQuery console, in a web browser. It needs no Python, no
-Terraform and no Jenkins, unless the records are in [another table](#another-table-or-other-columns). After reading
-it, you can install nayose, build a run, give decisions on pairs and add new records.
+Terraform and no Jenkins, unless the project, the dataset or the tables change
+([another project, dataset or table](#another-project-dataset-or-table)). After reading it, you can install nayose,
+build a run, give decisions on pairs and add new records.
 
-Each job is a SQL file of this repository. You open the file, replace one name, paste the file into the console and
-click **Run**. The sections below take the jobs in the order of a first run.
+Each job is a SQL file of this repository. You open the file, paste it into the console and click **Run**. The sections
+below take the jobs in the order of a first run.
 
 ## Before you start
 
-Which names do the files use, and which rights do the jobs need? Every file names its project and dataset in full:
+Which names do the files use, and which rights do the jobs need? Every file names its project and dataset in full. The
+`[bigquery]` section of `nayose/config.toml` gives them, and Python wrote the files from it. The same section lists
+the **source tables**: the tables of the dataset that hold the records.
 
-- `YOUR_PROJECT` stands for your project ID, and it is the only name in the files that you replace. Open the file in
-  a text editor, replace all `YOUR_PROJECT` with your project ID, and save the file.
-- `cif_dm_masked_data` is the dataset. It holds the records in six external tables: `ext_tbl_contact`,
-  `ext_tbl_contactstd`, `ext_tbl_address`, `ext_tbl_contactmethod`, `ext_tbl_phone` and `ext_tbl_identifier`.
-  `ext_tbl_contactstd` holds one row per `CONT_ID`, with the names, the birth date and `PERSON_ORG_CODE`.
+nayose installs its functions and jobs in the same dataset, and it keeps its run there too. It reads the source tables
+and never writes them.
 
-nayose installs its functions and jobs in the same dataset, and it keeps its run there too. It reads the `ext_tbl_`
-tables and never writes them. None of the tables that it makes has a name that starts with `ext_tbl_`.
-
-The jobs need the right to run queries in the project, and the right to make tables and routines in
-`cif_dm_masked_data`. The role *BigQuery User* on the project and the role *BigQuery Data Editor* on the dataset give
+The jobs need the right to run queries in the project, and the right to make tables and routines in the dataset. The role *BigQuery User* on the project and the role *BigQuery Data Editor* on the dataset give
 these rights. The external tables can also need the right to read the files behind them.
 
 ## 1. Install nayose
 
 The first job installs nayose's functions and its jobs in the dataset.
 
-1. Open [data/console/deploy.sql](../data/console/deploy.sql), and replace `YOUR_PROJECT` with your project ID.
+1. Open [data/console/deploy.sql](../data/console/deploy.sql).
 2. Paste the whole file into a new query tab, and click **Run**.
 
-When the file has finished, `cif_dm_masked_data` holds the jobs `build`, `match` and `decide`. Install again with each
+When the file has finished, the dataset holds the jobs `build`, `match` and `decide`. Install again with each
 new version of the repository. A new version can change the method, its values or the mapping. Then the run refuses
 its next match, decide or update, until step 2 builds it again.
 
 ## 2. Build a smoke run
 
-A smoke run checks the whole process on the first 100,000 records, before the full run takes them all.
+A smoke run checks the whole process on the first records, before the full run takes them all. `smoke_records` in
+`nayose/config.toml` says how many records the smoke run takes.
 
-1. Open [data/console/run.sql](../data/console/run.sql), and replace `YOUR_PROJECT` with your project ID.
+1. Open [data/console/run.sql](../data/console/run.sql).
 2. Paste the whole file into a query tab, and click **Run**.
 3. To see the result of a statement, open *Results*, and click *View results* on that statement.
 
@@ -50,21 +47,21 @@ The file executes six statements in order:
 | # | What the statement does |
 |---|---|
 | 1 | It checks that each column that the file reads is in the table that it reads the column from. |
-| 2 | It makes `input_records`, the table that the build reads, from the first 100,000 `CONT_ID`s. The table has one row per `CONT_ID`, and the columns of the address, phone and CIF tables become lists. |
+| 2 | It makes `input_records`, the table that the build reads, from the first `smoke_records` IDs. The table has one row per record. The columns of each source table that holds several rows per record become lists. |
 | 3 | It builds the run (`CALL build(TRUE)`). The build standardizes and compares the records, learns the model, scores the pairs and links the records into entities. |
 | 4 | It shows the counts of the run: records, pairs and entities. |
 | 5 | It shows how many records the model was learned on. |
-| 6 | It writes every pair from −7 points up to the table `matched`, and it shows the 100,000 pairs with the most points. |
+| 6 | It writes every pair from `keep_from` points up to the table `matched`. Then it shows the pairs with the most points, as many as `pairs_shown` says. |
 
-Statement 6 takes −7 points from `keep_from` in `nayose/config.toml`. To list fewer pairs, give `match` a higher
-number, because it lists the pairs from that many points up. Statement 2 bills its read of the external tables, even
+Statement 6 takes its lowest points from `keep_from` in `nayose/config.toml`. To list fewer pairs, give `match` a
+higher number, because it lists the pairs from that many points up. Statement 2 bills its read of the external tables, even
 in the smoke run.
 
 ## 3. Check the run
 
 The checks find a run that breaks one of nayose's own rules.
 
-1. Open [data/console/checks.sql](../data/console/checks.sql), and replace `YOUR_PROJECT` with your project ID.
+1. Open [data/console/checks.sql](../data/console/checks.sql).
 2. Paste the whole file into a query tab, and click **Run**.
 3. Look at the result of each statement.
 
@@ -74,10 +71,10 @@ Each statement lists what is wrong with the run. So in a sound run, every statem
 
 Once the smoke run has passed its checks, the full run takes every record.
 
-1. In `run.sql`, delete this line of statement 2:
+1. In `run.sql`, delete the line of statement 2 that ends with this comment:
 
    ```sql
-     ORDER BY CONT_ID LIMIT 100000  -- the smoke run: delete this line for every record
+   -- the smoke run: delete this line for every record
    ```
 
 2. Paste the whole file into a query tab, and click **Run**.
@@ -92,20 +89,20 @@ decide job links the records again.
 
 1. Prepare one row per decided pair, with the columns `decision`, `why`, `id_l` and `id_r`. `decision` is `match` or
    `no_match`, and `why` can hold a reason. A row without a decision is skipped.
-2. Load the rows into the table `given` of `cif_dm_masked_data`. The steps below load them from a CSV file whose first
-   four columns are these, in this order.
-   1. On the dataset `cif_dm_masked_data`, click ⋮, and then *Create table*.
+2. Load the rows into the table `given` of the dataset. The steps below load them from a CSV file whose first four
+   columns are these, in this order.
+   1. On the dataset, click ⋮, and then *Create table*.
    2. Under *Source*, choose *Upload*, select the CSV file, and choose the format *CSV*.
    3. Name the table `given`.
    4. Under *Schema*, click *Edit as text*, and paste `decision:STRING,why:STRING,id_l:STRING,id_r:STRING`.
    5. Under *Advanced options*, set *Write preference* to *Overwrite table*. Tick *Unknown values*, so that the file's
       other columns are left out. Set *Header rows to skip* to `1`.
    6. Click *Create table*.
-3. Run these two statements:
+3. Run these two statements, with the project and the dataset of `config.toml` in place of `PROJECT.DATASET`:
 
    ```sql
-   CALL `YOUR_PROJECT.cif_dm_masked_data`.decide();
-   DROP TABLE `YOUR_PROJECT.cif_dm_masked_data`.given;
+   CALL `PROJECT.DATASET`.decide();
+   DROP TABLE `PROJECT.DATASET`.given;
    ```
 
 The table `gold` then holds the entities as people decided them. The decide job refuses a table with a mistake, and its
@@ -116,10 +113,11 @@ message says what to fix. [When something goes wrong](#when-something-goes-wrong
 An update adds new records to the run and scores them with the run's model.
 
 1. Replace the rows of `input_records` with the new records only.
-2. Paste these two statements into one query tab, and click **Run**:
+2. Paste these two statements into one query tab, with the project and the dataset in place of `PROJECT.DATASET`.
+   Then click **Run**:
 
    ```sql
-   CALL `YOUR_PROJECT.cif_dm_masked_data`.build(FALSE);
+   CALL `PROJECT.DATASET`.build(FALSE);
    SELECT * FROM report_counts;
    ```
 
@@ -131,7 +129,7 @@ An update adds new records to the run and scores them with the run's model.
 The table `gold` gives each record its entity:
 
 ```sql
-SELECT * FROM `YOUR_PROJECT.cif_dm_masked_data`.gold;
+SELECT * FROM `PROJECT.DATASET`.gold;
 ```
 
 The column `entity` is the record's entity, named after its smallest record ID. Records with the same `entity` belong
@@ -165,22 +163,33 @@ Each message below comes from a job of nayose or from BigQuery. The table says w
 
 | Message | What it means | What to do |
 |---|---|---|
-| `not found: ext_tbl_contactstd.FULL_NAME_KANA (in no table)` | Statement 1 of `run.sql` found a column missing. The brackets name the tables that hold the column. | Check the external tables. For other columns, see [Another table or other columns](#another-table-or-other-columns). |
+| `not found: ext_tbl_contactstd.FULL_NAME_KANA (in no table)` | Statement 1 of `run.sql` found a column missing. The brackets name the source tables that hold the column. | Check the source tables. For other tables or columns, see [Another project, dataset or table](#another-project-dataset-or-table). |
 | `the method, its values or the mapping changed since the run was built` | A new `deploy.sql` was installed after the run was built. | Run `run.sql` again. |
 | `deploy: the last deploy did not finish; deploy again` | `deploy.sql` stopped partway. | Run `deploy.sql` again. |
 | `Query exceeded limit for bytes billed` | The job needed more bytes than the cap allows. | Raise the cap, and run the file again. |
 | `given: a decision is match or no_match, not …` | A row of `given` has another decision. | Correct those rows or leave them empty, and load `given` again. |
 | `given: … IDs name no record of the run …` | An ID in `given` names no record, for example because it lost its leading zeros. | Give each ID as the run wrote it, with its leading zeros, and load `given` again. |
 
-## Another table or other columns
+## Another project, dataset or table
 
-A `deploy.sql` for another table, or for other column names, is made from the repository with Python:
+The `[bigquery]` section of `nayose/config.toml` names the project, the dataset and the source tables with their
+columns. To change one of them, edit that section, and then write the files again with Python:
 
 ```bash
-python deploy/deploy.py YOUR_PROJECT.DATASET --mapping your_mapping.sql --sql files/
+python deploy/deploy.py --write
+```
+
+The command writes `deploy.sql`, `run.sql` and `checks.sql`. It also writes the settings that the planned Dataform and
+Terraform setups read. Each column that a source table gives must be one of the columns of `[input]`, which the mapping
+reads. Otherwise the command stops and names the column.
+
+A table of another shape needs its own mapping, and Python makes its `deploy.sql`:
+
+```bash
+python deploy/deploy.py --mapping your_mapping.sql --sql files/
 ```
 
 `your_mapping.sql` is a copy of `nayose/mapping.sql`. Its `FROM` lines name your table, and its column names are yours.
 Each column that the mapping names must be in your table, or the build stops with "Unrecognized name". A column that
-isn't text is read as text: `CAST(x AS STRING)`. Without `--mapping`, the command writes a file for the repository's
-mapping in a dataset of another name.
+isn't text is read as text: `CAST(x AS STRING)`. The command takes the project and the dataset from `config.toml`,
+unless `PROJECT.DATASET` comes first.

@@ -45,16 +45,11 @@ resource "google_secret_manager_secret" "mapping" {
   depends_on = [google_project_service.on]
 }
 
-# The run: its tables, functions and procedures (deploy/deploy.py). The run's storage is billed by its compressed bytes
-# (PHYSICAL), which pays where the tables compress by more than a physical byte's price over a logical byte's. Physical
-# billing also bills time travel, so it keeps 2 days, the least BigQuery keeps: every job
-# replaces some of the run's tables (gold, cands, matched). Undo needs none: it clones.
-resource "google_bigquery_dataset" "runs" {
-  dataset_id            = var.dataset
-  location              = var.bigquery_location
-  storage_billing_model = "PHYSICAL"
-  max_time_travel_hours = 48
-  depends_on            = [google_project_service.on]
+# The run's dataset: config.toml's, which already holds the source tables. Terraform reads it and grants the accounts
+# their roles on it (iam.tf), but it makes and changes nothing of the dataset, so its storage billing and time travel
+# stay as they are. deploy/deploy.py makes the run's functions and procedures in it, and the jobs make its tables.
+data "google_bigquery_dataset" "runs" {
+  dataset_id = var.dataset
 }
 
 # Told: the month's spending.

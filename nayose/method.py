@@ -70,6 +70,17 @@ def config() -> Config:
     return tomllib.loads(Path(os.environ.get("NAYOSE_CONFIG") or HERE / "config.toml").read_text(encoding="utf-8"))
 
 
+def dataset(given: str | None = None) -> str:
+    """Return a BigQuery dataset as PROJECT.DATASET: `given` if it names both, else config.toml's [bigquery] fills in.
+
+    A project given alone takes config.toml's dataset, and nothing given takes config.toml's project and dataset.
+    """
+    if given and "." in given:
+        return given
+    c = config()["bigquery"]
+    return f"{given or c['project']}.{c['dataset']}"
+
+
 def values_of(stage: str, refit: bool = True, lookup: bool = False, given: bool = True) -> Values:
     """Return the values the stage reads as @name, from config.toml.
 
