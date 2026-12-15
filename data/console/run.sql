@@ -4,8 +4,6 @@
 -- In the BigQuery console: put the project's ID in place of the placeholder before each dataset (Replace all), paste it
 -- all, click Run.
 -- Each statement's result is under Results: click View results on it.
--- It bills about 1.5 GB for the build and match of 100,000 records, and about 11 GB for 1.27 million (docs/performance.md,
--- on generated records), plus statement 2's read of the columns it names of the whole external tables.
 
 -- 1. Every column this file reads is in the table it reads it from. Else it stops here, naming each column missing
 --    and the external tables that hold it.

@@ -72,7 +72,7 @@ lists facts to look up, and an explanation says how something works and why.
 | operate nayose in the BigQuery console, and review and decide pairs | [Console guide](docs/console.md) | How-to guide |
 | understand how nayose matches records, and why it works this way | [Guide](docs/guide.md) | Explanation |
 | look up the input's columns, the tables of a run or the format of the decisions | [Data](docs/data.md) | Reference |
-| look up what a job costs on BigQuery and on a PC | [Performance](docs/performance.md) | Reference |
+| look up how each job's work grows, and what more BigQuery slots shorten | [Performance](docs/performance.md) | Reference |
 | see the quality that nayose reaches on generated records | [Benchmark](reports/benchmark.md) | Reference |
 | understand how nayose is built and why | [Architecture](docs/architecture.md) | Explanation |
 | change the method or the code | [CONTRIBUTING.md](CONTRIBUTING.md) | How-to guide |

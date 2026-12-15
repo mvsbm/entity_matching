@@ -57,9 +57,8 @@ The file executes six statements in order:
 | 6 | It writes every pair from −7 points up to the table `matched`, and it shows the 100,000 pairs with the most points. |
 
 Statement 6 takes −7 points from `keep_from` in `nayose/config.toml`. To list fewer pairs, give `match` a higher
-number, because it lists the pairs from that many points up. The estimates in [performance](performance.md) put the
-build and the match of 100,000 generated records at about 1.5 GB. Statement 2 bills its read of the external tables
-on top.
+number, because it lists the pairs from that many points up. Statement 2 bills its read of the external tables, even
+in the smoke run.
 
 ## 3. Check the run
 
@@ -85,8 +84,6 @@ Once the smoke run has passed its checks, the full run takes every record.
 
 The full run replaces the tables of the smoke run, and people's decisions stay. It can keep many more pairs than the
 smoke run. To look at them, open the table `matched` in the Explorer and use its *Preview* tab, which bills nothing.
-The estimates in [performance](performance.md) put the build of 1.27 million generated records at about 11.1 GB,
-plus the read of the external tables.
 
 ## 5. Give decisions on pairs
 
@@ -154,16 +151,10 @@ than the cap. When the cap stops a job partway, the statements that ran before s
 1. On the query tab, open *More*, then *Query settings*, then *Advanced options*.
 2. Set *Maximum bytes billed*, in bytes.
 
-Choose a cap above what the job bills, so that the cap stops only a job that reads far more than expected. The table
-gives the estimates of [performance](performance.md), on generated records. After a job, its *Job information* shows
-the bytes that it billed.
-
-| Job | Records | Estimated bytes billed |
-|---|---|---|
-| Build and match | 100,000 | about 1.5 GB, plus the read of the external tables |
-| Build | 1.27 million | about 11.1 GB, plus the read of the external tables |
-| Match from −7 points | 1.27 million | about 0.29 GB |
-| Update with 9,839 new records | 1.27 million | about 3.2 GB |
+What a job bills depends on the keys and the pairs of your records, so this guide gives no figure.
+[Performance](performance.md#what-a-job-bills) says what the bytes grow with. After a job, its *Job information* shows
+the bytes that it billed. Set the cap of the next job of the same kind above that figure. Then the cap stops only a job
+that reads far more than the one before.
 
 A cap limits one query tab. A quota on *Query usage per day* (*IAM & Admin* → *Quotas*) limits everything that the
 project runs. A budget alert only sends a notice, and it stops nothing.

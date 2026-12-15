@@ -178,7 +178,7 @@ every true pair that a list holds, and no other pair.
 | 10 points | 762 | 746 | 16 | 0 | 33% |
 
 **Recall** is the share of all true pairs that end up together. [The benchmark](../reports/benchmark.md) has every
-threshold, other populations and the cost. Two people of one household share a family name, an address and often a
+threshold and other populations. Two people of one household share a family name, an address and often a
 phone. So they can score like a duplicate, and the column `household` marks them.
 
 On a real file, the threshold is a choice to measure, not to guess. On a PC, `match --sample N` lists N pairs of every
