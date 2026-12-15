@@ -1356,7 +1356,7 @@ erDiagram
   }
   every_key {
     INT64 g FK
-    STRING key
+    INT64 key
     STRING id FK
   }
   rule_keys {
@@ -1553,7 +1553,7 @@ The SQL calls each function by one name, and each database has its own version o
 |---|---|---|
 | `cl_levenshtein_cut` | BigQuery's own `EDIT_DISTANCE` | DuckDB's own function when both strings have only one-byte characters, and rapidfuzz otherwise |
 | `cl_jaro_winkler_cut`, `cl_damerau_levenshtein_cut` and `cl_hamming_cut` | JavaScript functions in `comparisons.js` | DuckDB's own function when both strings have only one-byte characters, and rapidfuzz otherwise |
-| `er_hash`, which every random draw and every ordering by hash uses | The first 15 hex digits of MD5 as a number | The same computation as a macro |
+| `er_hash`, which every random draw, every ordering by hash and every key of the index uses | The first 15 hex digits of MD5 as a number | The same computation as a macro |
 | `first_item`, which returns the first item of a list column that is not NULL | A subquery over `UNNEST … WITH OFFSET` | A macro over `list_any_value` |
 | `row_hash`, which tells whether two rows are identical | `FARM_FINGERPRINT` of the row as JSON | `hash` of the row. The two hashes differ, and each one is compared within one run only. |
 | `nfkc` | `NORMALIZE(x, NFKC)` | Arrow's `utf8_normalize` |

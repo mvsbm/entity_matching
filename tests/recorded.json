@@ -435,7 +435,7 @@
   "build.model": "24:40c639667c476225",
   "build.fit": "1:861cfe1c5ab3ba82",
   "build.scored": "1493:34431c593ed127d9",
-  "build.gated": "13:6b5dd090f1fe9906",
+  "build.gated": "13:9f562d9506f21390",
   "build.placeholders": "0:5a840908a33383ca",
   "build.gold": "632:42179a1ded12f4ae",
   "match": "174:810ca97ce593f215",
@@ -479,11 +479,11 @@
  },
  "costs": {
   "build": {
-   "bytes": 2284289,
+   "bytes": 2039175,
    "comparisons": 14210
   },
   "update": {
-   "bytes": 2204184,
+   "bytes": 2027137,
    "comparisons": 1077
   }
  }

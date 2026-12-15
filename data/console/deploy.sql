@@ -1376,7 +1376,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'a327596ae61933fc66a39ca3e12e45613c6fe1f13e76ec6b62f8cff4409b1ace', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'b8db9463ea4b98b5fb696d54dbb6208a11a7e64914e89d5feca85de5a1f5afde', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 -- This file maps the input's columns to the fields that records.sql reads. It reads two inputs, each column a file
 -- lacks read as missing:
@@ -2422,7 +2422,10 @@ keys AS (
   FROM typed, UNNEST(GENERATE_ARRAY(1, LENGTH(x) + 1)) AS i
   WHERE i = 1 OR i > LENGTH(x) OR SUBSTR(x, i - 1, 1) <> SUBSTR(x, i, 1)
 )
-SELECT generators.g, key, id FROM keys JOIN generators USING (name)
+-- A key is kept as er_hash of its text, an INT64, because every join and GROUP BY below moves the keys, and an INT64
+-- is smaller than most texts. Two texts with the same hash put their two blocks together. That block lists more pairs
+-- for the model to score, and if it reaches v_oversized records, the gate treats it as it treats any such block.
+SELECT generators.g, `YOUR_PROJECT.cif_dm_masked_data`.er_hash(key) AS key, id FROM keys JOIN generators USING (name)
 WHERE key IS NOT NULL AND generators.used;
 
 -- every_key is the index: every record's keys. An update writes its batch's here. The build does once it has its plan
@@ -2438,7 +2441,7 @@ INSERT INTO `YOUR_PROJECT.cif_dm_masked_data`.every_key SELECT g, key, id FROM m
 END IF;
 
 -- block_size gives the whole size of a block that a lookup read only a part of. In any other job it is empty.
-CREATE TEMP TABLE IF NOT EXISTS block_size (g INT64, key STRING, n INT64);
+CREATE TEMP TABLE IF NOT EXISTS block_size (g INT64, key INT64, n INT64);
 IF NOT v_condition_3 THEN
 
 -- key_blocks holds every record of each block that the batch is in, and n, the block's size in the run. A block of one
@@ -2930,14 +2933,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.cif_dm_masked_data`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT 'a327596ae61933fc66a39ca3e12e45613c6fe1f13e76ec6b62f8cff4409b1ace' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT 'b8db9463ea4b98b5fb696d54dbb6208a11a7e64914e89d5feca85de5a1f5afde' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'a327596ae61933fc66a39ca3e12e45613c6fe1f13e76ec6b62f8cff4409b1ace', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'b8db9463ea4b98b5fb696d54dbb6208a11a7e64914e89d5feca85de5a1f5afde', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -3046,7 +3049,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'a327596ae61933fc66a39ca3e12e45613c6fe1f13e76ec6b62f8cff4409b1ace', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM 'b8db9463ea4b98b5fb696d54dbb6208a11a7e64914e89d5feca85de5a1f5afde', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.
