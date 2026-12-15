@@ -916,7 +916,7 @@ def of(pairs: str) -> str:
 --      becomes one space.
 --    - Null tokens. A value written as a null token ([input] nulls), or made of spaces alone (any width), is missing.
 --    - Numbers. These fixes apply only in a column of numbers (numeric is TRUE; the mapping says which). A whole
---      number that a spreadsheet wrote as a float (12345.0) becomes its digits. A number cut short in E notation
+--      number written as a float (12345.0) becomes its digits. A number cut short in E notation
 --      (1.23E+11) is missing, because its digits are gone.
 --    In the comments below, SP stands for Python's whitespace (the characters str.strip removes). The regexes spell
 --    it as [\t-\r\x{1c}-\x{1f}\x{85}\p{Z}], \p{Z} being Unicode's space, line and paragraph separators.
@@ -1404,7 +1404,7 @@ DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.cands;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.scored;
 DROP TABLE IF EXISTS `YOUR_PROJECT.cif_dm_masked_data`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '07b91821e92290307a9024aa9406949f25f74c989ddb7fc4a3c2d85089c8297c', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '04eb1a24499424ddbeb2e07d18262ba9455a025431e392f210e270a6ccd4f02c', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 -- This file maps the input's columns to the fields that records.sql reads. It reads two inputs, each column a file
 -- lacks read as missing:
@@ -2947,14 +2947,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `YOUR_PROJECT.cif_dm_masked_data`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT '07b91821e92290307a9024aa9406949f25f74c989ddb7fc4a3c2d85089c8297c' AS fingerprint;
+CREATE OR REPLACE TABLE `YOUR_PROJECT.cif_dm_masked_data`.method AS SELECT '04eb1a24499424ddbeb2e07d18262ba9455a025431e392f210e270a6ccd4f02c' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '07b91821e92290307a9024aa9406949f25f74c989ddb7fc4a3c2d85089c8297c', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '04eb1a24499424ddbeb2e07d18262ba9455a025431e392f210e270a6ccd4f02c', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -2973,7 +2973,7 @@ SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS 
 CREATE TABLE IF NOT EXISTS `YOUR_PROJECT.cif_dm_masked_data`.decisions (id_l STRING, id_r STRING, decision STRING, why STRING, round INT64, latest BOOL);
 
 -- 1. given_text reads what people said, each value as text. A blank value (spaces of any width) is missing, and the
---    decision is put in lower case. An ID that a spreadsheet saved as a number (151 for 0000000151) then names no
+--    decision is put in lower case. An ID that lost its leading zeros (151 for 0000000151) then names no
 --    record, and the check below refuses it. said holds each decided pair once, with the lower ID first and one
 --    why. A row without a decision is skipped.
 CREATE OR REPLACE TEMP TABLE given_text AS
@@ -3000,7 +3000,7 @@ SELECT CASE
   WHEN both_ways > 0 THEN ERROR(CONCAT('given: ', CAST(both_ways AS STRING), ' pairs decided both ways, as ', both_l, ' and ', both_r,
                                        '; keep one decision per pair'))
   WHEN unknown > 0 THEN ERROR(CONCAT('given: ', CAST(unknown AS STRING), ' IDs name no record of the run, as ', unknown_id,
-                                     '; check the IDs as the run wrote them: a spreadsheet may read 0000000151 as the number 151'))
+                                     '; give each ID as the run wrote it, with its leading zeros: 0000000151, not 151'))
   ELSE 0 END
 FROM (SELECT COUNT(CASE WHEN decision IS NOT NULL AND (id_l IS NULL OR id_r IS NULL) THEN 1 END) AS lacking,
              COUNT(*) AS given_rows, COUNT(decision) AS decided FROM given_text),
@@ -3051,7 +3051,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `YOUR_PROJECT.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '07b91821e92290307a9024aa9406949f25f74c989ddb7fc4a3c2d85089c8297c', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `YOUR_PROJECT.cif_dm_masked_data`.method) IS DISTINCT FROM '04eb1a24499424ddbeb2e07d18262ba9455a025431e392f210e270a6ccd4f02c', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

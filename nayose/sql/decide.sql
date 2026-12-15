@@ -16,7 +16,7 @@
 CREATE TABLE IF NOT EXISTS decisions (id_l STRING, id_r STRING, decision STRING, why STRING, round INT64, latest BOOL);
 
 -- 1. given_text reads what people said, each value as text. A blank value (spaces of any width) is missing, and the
---    decision is put in lower case. An ID that a spreadsheet saved as a number (151 for 0000000151) then names no
+--    decision is put in lower case. An ID that lost its leading zeros (151 for 0000000151) then names no
 --    record, and the check below refuses it. said holds each decided pair once, with the lower ID first and one
 --    why. A row without a decision is skipped.
 -- when: @given
@@ -46,7 +46,7 @@ SELECT CASE
   WHEN both_ways > 0 THEN ERROR(CONCAT('given: ', CAST(both_ways AS STRING), ' pairs decided both ways, as ', both_l, ' and ', both_r,
                                        '; keep one decision per pair'))
   WHEN unknown > 0 THEN ERROR(CONCAT('given: ', CAST(unknown AS STRING), ' IDs name no record of the run, as ', unknown_id,
-                                     '; check the IDs as the run wrote them: a spreadsheet may read 0000000151 as the number 151'))
+                                     '; give each ID as the run wrote it, with its leading zeros: 0000000151, not 151'))
   ELSE 0 END
 FROM (SELECT COUNT(CASE WHEN decision IS NOT NULL AND (id_l IS NULL OR id_r IS NULL) THEN 1 END) AS lacking,
              COUNT(*) AS given_rows, COUNT(decision) AS decided FROM given_text),
