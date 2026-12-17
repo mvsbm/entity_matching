@@ -8,9 +8,33 @@ rebased onto it, whose checks pass. `.github/workflows/tests.yml` runs the lint 
 After a merge, `main` runs the tests on Windows too. A run started by hand on a branch does the same
 (`gh workflow run tests.yml --ref BRANCH`).
 
-Each rule below says why it holds and what checks it: a test, the pipeline, or a review.
+## The repository
+
+Where is each part of nayose? The table gives each folder and file, and what it contains.
+
+| Path | What it contains |
+|---|---|
+| `nayose/sql/` | The method: one SQL file per stage (functions, records, fit, score, decide, match, lookup and report). |
+| `nayose/config.toml` | The values that the SQL reads, with one section per stage. |
+| `nayose/mapping.sql` | The mapping of the input's columns to fields. Each deployment can have its own. |
+| `nayose/__init__.py` | The place to start reading: the files in order, the words that they use, and the jobs. |
+| `nayose/__main__.py`, `lookup.py`, `reporting.py` | The commands and the folder of a run on a PC, the lookup of one record, and report.txt. |
+| `nayose/method.py` | The code that reads the statements of the SQL files and the values of config.toml. |
+| `nayose/engines.py` | DuckDB and BigQuery: the translation of the SQL, and DuckDB's twins of the functions. |
+| `nayose/procedures.py` | The statements of the deploy: the functions, and one procedure per job. |
+| `nayose/fit_model.py`, `plan_keys.py`, `comparisons.js` | The Python functions that BigQuery calls (the learning of the model and the key plan), and the comparisons in JavaScript. |
+| `config/generator.toml` | The settings of the generated records. |
+| `deploy/` | The deploy to BigQuery. It also holds the Jenkinsfile, the job runner and the Terraform of the planned Jenkins setup. |
+| `scripts/` | The tools for development: generate (generated records), benchmark, estimate_cost and design (the design document of each setup). |
+| `data/reference/` | The public names, companies and addresses that the generator reads. |
+| `data/console/` | The SQL files that a user pastes into the BigQuery console: the deploy (written by `deploy/deploy.py --sql`), the run and its checks. |
+| `definitions/`, `workflow_settings.yaml` | The files that make the repository a BigQuery Dataform project, for the planned Dataform setup. |
+| `reports/` | What the benchmark measured on generated records. |
+| `tests/` | The tests, by kind: standards, unit, functional and performance ([the tests](#the-tests)). |
 
 ## The rules
+
+Each rule below says why it holds and what checks it: a test, the pipeline, or a review.
 
 | # | Rule | Why | Checked by |
 |---|---|---|---|
@@ -63,6 +87,23 @@ How a test is written, so that a failure says what broke before anyone opens the
 
 `tests/standards/test_code.py` also checks that every stage file parses as BigQuery SQL and translates for DuckDB. Each
 form whose translation would answer otherwise is refused by name (`AVOID` in `nayose/engines.py`).
+
+## Try nayose on Linux or macOS with generated records
+
+How can a developer see nayose work without real records? The commands below make generated records, build a run
+from them, and run the tests.
+
+```bash
+python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python scripts/generate.py      # writes data/medallion/bronze/{train,val,test}.parquet
+.venv/bin/python -m nayose build data/medallion/bronze/train.parquet --out workspaces/demo
+.venv/bin/python -m nayose match --out workspaces/demo --threshold 6
+.venv/bin/python -m pytest -n auto        # runs the tests
+```
+
+The generator writes synthetic records from public names, companies and addresses
+([sources](data/reference/SOURCES.md)). It knows which customer each record belongs to, so the benchmark can measure
+how many true pairs nayose finds. The other jobs work as [on a PC](docs/operations.md#running-on-a-pc).
 
 ## Running the tests
 
