@@ -489,8 +489,8 @@ reads and writes, and [data](data.md#the-runs-tables) gives their columns.
 | Look up | `lookup.sql` | none | lookup | Nothing. It returns the entities that a record would join. |
 <!-- /only -->
 
-The stages call functions for work that SQL cannot express simply. Each of the last three functions takes JSON and
-returns JSON.
+The stages call functions for work that SQL cannot express simply. `fit_model` and `plan_keys` take JSON and return
+JSON.
 
 | Function | Responsibility | Input and output |
 |---|---|---|
@@ -499,9 +499,10 @@ returns JSON.
 | `plan_keys` (`plan_keys.py`) | Chooses the key plan. | In: the patterns of comparison levels and the key types. Out: the key types to keep. |
 
 <!-- only: bigquery -->
-On BigQuery, `cl_levenshtein_cut` uses BigQuery's own `EDIT_DISTANCE`, and the other string comparisons are
-JavaScript functions (`comparisons.js`). The other three functions are Python functions, and each one contains the
-whole source of its module.
+On BigQuery, `cl_levenshtein_cut` uses BigQuery's own `EDIT_DISTANCE`. `cl_jaro_winkler_cut` and `cl_hamming_cut`
+are JavaScript functions (`comparisons.js`). `cl_damerau_levenshtein_cut` is SQL below a threshold of 2, and from 2
+it calls the JavaScript function `cl_damerau_levenshtein_js`. `fit_model` and `plan_keys` are Python functions, and
+each one contains the whole source of its module.
 <!-- /only -->
 <!-- only: pc -->
 On DuckDB, each function is DuckDB's own function or a function of the Python process (chapter 8).
@@ -609,10 +610,10 @@ The file `nayose/__init__.py` lists the code's files in the order in which to re
 <!-- only: bigquery -->
 The three call trees below show every function that BigQuery executes, and the functions that each one calls.
 
-A grey box is a SQL file, and a blue box is a SQL function. A green box is a Python function, and a yellow box is a
-JavaScript function. A dashed box is a function of BigQuery itself. A pale box is expanded elsewhere in the same call
-tree, and a purple box is expanded in another call tree. No test checks the call trees, so a pull request that changes
-which function calls which draws them again by hand.
+A grey box is a SQL file, and a blue box is a function that the deploy creates in the dataset. Inside such a function, a
+green box is a Python function, and a yellow box is a JavaScript function. A dashed box is a function of BigQuery
+itself. A pale box is expanded elsewhere in the same call tree, and a purple box is expanded in another call tree. No
+test checks the call trees, so a pull request that changes which function calls which draws them again by hand.
 
 Call tree 1 reads from top to bottom. The build standardizes the records, learns the model, and scores the candidate
 pairs. Then it links the records into entities and counts the results. The match job lists the open pairs, and the
@@ -720,7 +721,8 @@ flowchart LR
   n26["gamma_cif"]:::sql
   n26 --> n27["may_be_one_edit"]:::again
   n26 --> n28["cl_damerau_levenshtein_cut"]:::sql
-  n28 --> n29{{"damerau_levenshtein"}}:::js
+  n28 --> n48["cl_damerau_levenshtein_js"]:::sql
+  n48 --> n29{{"damerau_levenshtein"}}:::js
   n29 --> n30{{"chars"}}:::again
   n31["gamma_birth"]:::sql
   n31 --> n32["may_be_one_edit"]:::again
@@ -1481,10 +1483,10 @@ flowchart LR
 <!-- /lineage -->
 
 The diagram leaves out the reads that no SQL file states. The score stage reads the key index that it keeps, and the
-link stage reads the decisions that it adds to. The code that writes `report.txt` reads `placeholders`, `model` and
-`fit`. A build writes the table `method` last.
+link stage reads the decisions that it adds to. A build writes the table `method` last.
 <!-- only: pc jenkins -->
-A lookup executes `records.sql` and `score.sql` on temporary tables, and it reads `every_key` and `rule_keys`.
+The code that writes `report.txt` reads `placeholders`, `model` and `fit`. A lookup executes `records.sql` and
+`score.sql` on temporary tables, and it reads `every_key` and `rule_keys`.
 <!-- /only -->
 
 ### Configuration
@@ -1593,7 +1595,7 @@ that Dataform reads from the repository.
 
 <!-- only: console -->
 Nothing in the BigQuery console prevents two jobs at once, and two jobs at once can lose people's decisions. The
-console guide therefore asks that one person executes one job at a time.
+console guide therefore asks that a job starts only after the one before it has finished.
 <!-- /only -->
 <!-- only: pc -->
 On a PC, a job that writes takes the lock of the run folder, and a second writer exits with code 75.
@@ -1632,7 +1634,7 @@ The customer records are personal data. So the design limits where nayose proces
 <!-- only: dataform -->
 | Who executes Dataform's scheduled workflows | A service account with *BigQuery Job User* on the project and *BigQuery Data Editor* on the dataset. It can also read the files behind the external tables. |
 <!-- /only -->
-| The repository | The repository contains no customer record and no project ID. |
+| The repository | The repository contains no customer record. `nayose/config.toml` names the project and the dataset. |
 
 ### Monitoring
 
@@ -1672,7 +1674,7 @@ setup, so a setup that lacks a decision skips its number.
 ### Decision 1: every step executes on BigQuery
 
 The records must stay in BigQuery, and some of the work is hard to express in SQL. So every job executes on BigQuery,
-and Python functions learn the model, choose the key plan and link the entities. As a consequence, nothing outside
+and Python functions learn the model and choose the key plan. As a consequence, nothing outside
 BigQuery needs to be operated. A Python function takes time to start, whatever its input
 ([performance](performance.md#what-more-slots-shorten)).
 Status: in effect. Source: commit f753e2c for the learning of the model, and `nayose/procedures.py` for the Python
@@ -1698,11 +1700,10 @@ nayose's tables are next to the external tables, which it never writes to. Statu
 
 ### Decision 4: clustered tables, and no cost tuning of the update
 
-A lookup reads five tables by one column, and an update also reads the key index by `key`. So the stage files cluster
-`records` and `gold` by `id`, `every_key` and `rule_keys` by `key`, and `name_counts` by `person_name`. Pull
-requests #299 and #301 reduced the bytes that an update reads, and commit 01a325c reverted both. At a few million
-records, #301 saved about a cent on an update of one record, and #299 about half a cent. Status: in effect. Source:
-the stage files and commit 01a325c.
+<!-- only: jenkins -->A lookup reads five tables by one column, and an update also reads the key index by `key`.<!-- /only --><!-- only: console -->An update reads the key index by `key`, and the lookup of the planned setups reads five tables by one column.<!-- /only -->
+So the stage files cluster `records` and `gold` by `id`, `every_key` and `rule_keys` by `key`, and `name_counts` by
+`person_name`. Pull requests #299 and #301 reduced the bytes that an update reads. Commit 01a325c reverted both,
+because at a few million records they do not pay. Status: in effect. Source: the stage files and commit 01a325c.
 <!-- /only -->
 
 ### Decision 5: a run keeps every pair from −3
@@ -1846,8 +1847,8 @@ which of the two deploys to which dataset.
 ### Nothing undoes a job, and nothing prevents two jobs at once
 
 An update or a decide job that fails halfway leaves its tables half written. Two jobs at once can lose people's
-decisions. The measure is that one person executes one job at a time. A build creates every table of the run again,
-except the decisions, which it keeps. So executing `run.sql` again repairs a build that failed.
+decisions. The measure is that a job starts only after the one before it has finished. A build creates every table
+of the run again, except the decisions, which it keeps. So executing `run.sql` again repairs a build that failed.
 <!-- /only -->
 <!-- only: dataform -->
 
