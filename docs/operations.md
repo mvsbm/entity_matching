@@ -140,10 +140,45 @@ that is given no file reads that table (`deploy/run.py PROJECT.DATASET build`).
 
 ## Running on a PC
 
-The commands are in the [README](../README.md#run-nayose-on-a-windows-pc).
+The steps below operate nayose on a Windows PC with Python 3.12 or later. Open PowerShell in the folder of the
+repository, and run the commands in order.
+
+```powershell
+# 1. Install the Python packages in .venv. Do it once, and again after each git pull.
+powershell -ExecutionPolicy Bypass -File setup_venv.ps1
+
+# 2. Put the Parquet files in records\. Then build the run in the folder runs\prod.
+.venv\Scripts\python -m nayose build records\ --out runs\prod --compute temp_directory=runs\spill
+
+# 3. List the open pairs from -3 points up, the highest first, in runs\prod\matched\points--3.parquet.
+.venv\Scripts\python -m nayose match --out runs\prod --threshold -3
+
+# 4. Fill in the column decision with match or no_match, and save the file. The decide job reads it.
+.venv\Scripts\python -m nayose decide decided.parquet --out runs\prod
+```
+
+- **The input files** need the columns that `[input]` in `nayose/config.toml` lists. A missing column is read as
+  empty. nayose reads the files in place and never copies them. git ignores the folders `records\` and `runs\`.
+- **The threshold** is the user's choice, and a higher threshold lists fewer pairs. A run keeps no pair below −3 points
+  (`keep_from` in `nayose/config.toml`). `--sample N` lists N pairs of every band of points. Once people decide them,
+  report.txt shows how many pairs of each band are matches.
+
+Two more jobs add new records and look up one record:
+
+```powershell
+# Add new records to the run.
+.venv\Scripts\python -m nayose update new_records.parquet --out runs\prod
+
+# Show the entities that one record would join: a record of the run, or values typed in.
+.venv\Scripts\python -m nayose lookup --out runs\prod --record 1234
+.venv\Scripts\python -m nayose lookup --out runs\prod FULL_NAME_KANA=ヤマダタロウ PHONE_NUM_PHONE=0312345678
+```
+
+What the jobs leave and print:
 
 - **A run is a folder:** `run.duckdb` (its tables), `report.txt`, `matched/`, and `timings.json` (each statement's
   seconds, for the next progress line).
+- **report.txt** describes the run on one page. It contains counts and no value of a record.
 - **One writer at a time.** build, update and decide take the folder's lock (`.lock`). The system frees the lock when
   the process ends, even if the process dies. A writer works on `run.duckdb.new` and puts it in place when it is done.
   So a job that fails leaves `run.duckdb` as it was. match and lookup never wait. Every job except a lookup needs free
@@ -160,7 +195,8 @@ The commands are in the [README](../README.md#run-nayose-on-a-windows-pc).
 | 75 | another job is writing the run | try again later |
 | 1 | a bug: a traceback on stderr; the run is as it was | report it |
 
-- **Limits:** `--compute` gives build and update DuckDB's settings, such as `memory_limit=8GB threads=4`
+- **Limits:** nayose uses a quarter of the machine's memory by default, and then it uses the disk. `--compute`
+  gives build and update DuckDB's settings, such as `memory_limit=8GB threads=4`
   ([performance](performance.md#memory-and-disk-on-a-pc)).
 - **Building again:** `build FILES --out RUN --overwrite` replaces the run and keeps people's decisions. Build again
   when
