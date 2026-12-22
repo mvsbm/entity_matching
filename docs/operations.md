@@ -140,20 +140,49 @@ that is given no file reads that table (`deploy/run.py PROJECT.DATASET build`).
 
 ## Running on a PC
 
-The steps below operate nayose on a Windows PC with Python 3.12 or later. Open PowerShell in the folder of the
-repository, and run the commands in order.
+How does a user operate nayose on a Windows PC? The GUI, a page in the browser, does every job, and the same jobs are
+commands too. Both need Python 3.12 or later. First open PowerShell in the folder of the repository, and install the
+Python packages. Do it once, and again after each `git pull`:
 
 ```powershell
-# 1. Install the Python packages in .venv. Do it once, and again after each git pull.
 powershell -ExecutionPolicy Bypass -File setup_venv.ps1
+```
 
-# 2. Put the Parquet files in records\. Then build the run in the folder runs\prod.
+### In the GUI
+
+1. Start the GUI with the folder of the run. The page opens in the browser.
+
+   ```powershell
+   .venv\Scripts\python -m nayose.gui --out runs\prod --compute temp_directory=runs\spill
+   ```
+
+2. Click **Choose a file**, and choose the Parquet file of the records. The page shows how full each field is, before any
+   job starts.
+3. Click **Build**. The page shows each finished stage, and then the results.
+4. Click **Review the pairs**. Type from how many points you want to review, and click **List the pairs**.
+5. Answer each pair with **Same** or **Different**, or with the keys M and N. The answers wait under **Your answers**,
+   where you can change or remove them.
+6. Click **Apply decisions**. The records that you called the same are now one entity, and the page lists the pairs that
+   are left. It also names each pair that you called different and that other matches still join.
+
+**Look up** finds a record by its ID or by typed values, and it shows the entity of a record with the decisions behind
+it. Change a wrong decision there. **Add new records** and **Build again** are on **Results**, and **Save the entities**
+writes the ID and the entity of each record to `entities.parquet` in the run folder.
+
+To stop the GUI, press Ctrl+C in PowerShell. A job that is running stops too, and the run stays as it was. The answers that
+wait stay in `answers.parquet` in the run folder. Only the PC that runs the GUI can open the page, with the link that the
+GUI prints.
+
+### With commands
+
+```powershell
+# 1. Put the Parquet files in records\. Then build the run in the folder runs\prod.
 .venv\Scripts\python -m nayose build records\ --out runs\prod --compute temp_directory=runs\spill
 
-# 3. List the open pairs from -3 points up, the highest first, in runs\prod\matched\points--3.parquet.
+# 2. List the open pairs from -3 points up, the highest first, in runs\prod\matched\points--3.parquet.
 .venv\Scripts\python -m nayose match --out runs\prod --threshold -3
 
-# 4. Fill in the column decision with match or no_match, and save the file. The decide job reads it.
+# 3. Fill in the column decision with match or no_match, and save the file. The decide job reads it.
 .venv\Scripts\python -m nayose decide decided.parquet --out runs\prod
 ```
 
@@ -174,7 +203,7 @@ Two more jobs add new records and look up one record:
 .venv\Scripts\python -m nayose lookup --out runs\prod FULL_NAME_KANA=ヤマダタロウ PHONE_NUM=0312345678
 ```
 
-What the jobs leave and print:
+### What the jobs leave and print
 
 - **A run is a folder:** `run.duckdb` (its tables), `report.txt`, `matched/`, and `timings.json` (each statement's
   seconds, for the next progress line).
@@ -183,8 +212,8 @@ What the jobs leave and print:
   the process ends, even if the process dies. A writer works on `run.duckdb.new` and puts it in place when it is done.
   So a job that fails leaves `run.duckdb` as it was. Windows refuses to replace a file that a program has open. A
   finished job therefore waits up to 60 seconds, and after that it keeps `run.duckdb.new` and says how to put it in
-  place. match and lookup never wait. Every job except a lookup needs free
-  disk for one more copy of `run.duckdb`, and on Windows a lookup needs it too.
+  place. match and lookup never wait. Every job except a lookup needs free disk for one more copy of `run.duckdb`, and
+  on Windows the lookup command needs it too.
 - **What a job prints:** one JSON object on stdout, and the seconds of each stage as a JSON line on stderr. In a
   terminal, a build or an update also shows a progress line. The line shows the share done, the time so far, the time
   left and the statement that runs. On Windows, run the job in PowerShell or Windows Terminal, because Git Bash may not

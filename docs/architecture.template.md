@@ -284,8 +284,9 @@ paste each script into the BigQuery console and execute it. The table lists what
 | Add a batch to the run | `CALL build(FALSE)`, after the rows of `input_records` are replaced with the batch |
 <!-- /only -->
 <!-- only: pc -->
-On a PC, people operate nayose from a terminal with the command `python -m nayose JOB`. The table lists the command
-for each job, and [operations](operations.md#running-on-a-pc) describes each one.
+On a PC, people operate nayose in the **GUI**, a page in the browser that `python -m nayose.gui` serves, or from a
+terminal with the command `python -m nayose JOB`. The GUI starts the same commands. The table lists the command for each
+job, and [operations](operations.md#running-on-a-pc) describes both ways.
 
 | Job | Command on a PC |
 |---|---|
@@ -390,8 +391,9 @@ flowchart LR
 | Run | Contains the tables of one run, which chapter 8 describes. | Out: the review table `matched` and the entity table `gold`. |
 <!-- /only -->
 <!-- only: pc -->
-On a PC, nayose consists of one Python command and the folder that contains the run. A user starts a job in a
-terminal. The command reads a Parquet file and writes the tables of the run and `report.txt` to the run folder.
+On a PC, nayose consists of the command line, the GUI and the folder that contains the run. A user starts a job in the
+GUI, which starts the command line, or in a terminal. The command reads a Parquet file and writes the tables of the run
+and `report.txt` to the run folder. The GUI reads the run to show its pairs and its entities.
 
 ```mermaid
 ---
@@ -401,16 +403,21 @@ flowchart LR
   user(["User [Person]"])
   files[("Customer data [Data store: Parquet file]")]
   subgraph system ["nayose [Software System]"]
+    gui["GUI [Container: Python web server and HTML page]<br/>python -m nayose.gui"]
     cli["Command line [Container: Python with DuckDB]<br/>python -m nayose"]
     folder[("Run folder [Container: DuckDB file and Parquet files]<br/>run.duckdb, report.txt and matched/")]
   end
+  user -->|"Reviews pairs and starts a job [browser]"| gui
   user -->|"Starts a job [terminal]"| cli
+  gui -->|"Starts a job [process]"| cli
   files -->|"Provides the customer records [Parquet]"| cli
   cli -->|"Writes the run and report.txt [DuckDB]"| folder
+  folder -->|"Provides the pairs and the entities [DuckDB]"| gui
 ```
 
 | Container | Responsibility | Inputs and outputs |
 |---|---|---|
+| GUI | Shows the run, checks a file before a build, keeps the answers that wait and starts the jobs. | In: the user's answers. Out: `answers.parquet` for the decide job, and `entities.parquet`. |
 | Command line | Executes the stages of each job on DuckDB, and answers lookups. | In: Parquet files of records or decisions. Out: the run folder, and one JSON object per job. |
 | Run folder | Contains the run in `run.duckdb`, the review table in `matched/` and the report `report.txt`. | Out: the files that the user reads. |
 <!-- /only -->
@@ -1793,6 +1800,15 @@ The learning of the m rates must not grow with the size of the data. So a build 
 125,000 records (`fit_records`). As a consequence, the learning of the m rates does not grow with the size of the
 data. The prior and the u rates are still counted on all records, so the learn stage as a whole still grows.
 Status: in effect. Source: `nayose/sql/fit.sql` and `nayose/config.toml`.
+<!-- only: pc -->
+
+### Decision 14: the GUI starts the commands, and changes no run itself
+
+People need to see the pairs and to answer them without editing files. So a page in the browser shows the run and starts
+each job as a command in a process of its own. As a consequence, the lock, the copy of the run and the refusals stay in
+one place, and a job that crashes leaves the page and the run as they were. The page's server listens on this PC only
+and asks for the token of the link that it prints. Status: in effect. Source: `nayose/gui.py`.
+<!-- /only -->
 
 ## 10. Quality requirements
 
@@ -1807,6 +1823,9 @@ required response and the test or the measurement that checks it.
 <!-- /only -->
 <!-- only: pc -->
 | Q2 | Confidentiality | A build on a PC writes `report.txt`. | The sections about blocking keys contain counts and no value of a record. | `tests/functional/test_report.py` |
+<!-- /only -->
+<!-- only: pc -->
+| Q2 | Confidentiality | A program calls the GUI without the token of its link, or from another host. | The call is refused. | `tests/functional/test_gui.py` |
 <!-- /only -->
 | Q3 | Testability | A string comparison executes on DuckDB<!-- only: bigquery --> and as JavaScript<!-- /only -->. | Each version gives the result of rapidfuzz. | `tests/unit/test_functions.py` |
 | Q3 | Testability | A build, an update and a decide job execute on the generated records of the tests. | The results are the recorded results. | `tests/functional/test_results.py` |

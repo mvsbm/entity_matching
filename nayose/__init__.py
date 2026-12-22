@@ -16,9 +16,10 @@ A run is a set of tables: a BigQuery dataset, or a DuckDB file.
     On BigQuery, procedures.py makes these files three procedures (build, decide, match): data/console/deploy.sql.
     On a PC and in the tests, DuckDB runs the same files, translated by engines.py, as __main__.py's commands. For
     BigQuery alone, skip engines.py's translation, __main__.py and lookup.py (one record looked up).
+    On a PC, gui.py serves a page in the browser (gui.html), which starts the same commands.
 This file holds the jobs (build, update, decide, match), their stages, and how a stage is run (stage). Each module
-imports only those below it: the commands (__main__.py, deploy/), then lookup.py and reporting.py, this file,
-procedures.py, engines.py, and method.py, which reads the SQL and config.toml.
+imports only those below it: gui.py, then the commands (__main__.py, deploy/), then lookup.py and reporting.py, this
+file, procedures.py, engines.py, and method.py, which reads the SQL and config.toml.
 
 The words the code uses, with the usual name in brackets:
     record, entity       one customer's row; the person or company that records belong to (cluster)
