@@ -76,28 +76,33 @@ SELECT *, ROW_NUMBER() OVER (PARTITION BY id_l, id_r ORDER BY round DESC) = 1 AS
 --    this run's records join, because a decision kept from an earlier run may name records the run no longer holds.
 --    resolved_by is review if people's decisions put the record with another record.
 
--- links holds each of those pairs both ways, so that a record finds all its neighbours in one column.
-CREATE OR REPLACE TEMP TABLE links AS
-SELECT IF(way, d.id_l, d.id_r) AS id, IF(way, d.id_r, d.id_l) AS other
-FROM decisions AS d, UNNEST([TRUE, FALSE]) AS way
-WHERE d.latest AND d.decision = 'match' AND d.id_l IN (SELECT id FROM records) AND d.id_r IN (SELECT id FROM records);
-
--- joined starts with each record that links names as its own entity. moved says that the last pass changed it.
-CREATE OR REPLACE TEMP TABLE joined AS SELECT DISTINCT id, id AS entity, TRUE AS moved FROM links;
+-- joined holds each record of those pairs once, with the records it is paired with (neighbours). It starts as its own
+-- entity. moved says that the last pass changed it.
+CREATE OR REPLACE TEMP TABLE joined AS
+SELECT id, id AS entity, TRUE AS moved, ARRAY_AGG(other) AS neighbours
+FROM (
+  SELECT IF(way, d.id_l, d.id_r) AS id, IF(way, d.id_r, d.id_l) AS other
+  FROM decisions AS d, UNNEST([TRUE, FALSE]) AS way
+  WHERE d.latest AND d.decision = 'match'
+    AND d.id_l IN (SELECT id FROM records) AND d.id_r IN (SELECT id FROM records)
+)
+GROUP BY id;
 
 -- In each pass, a record takes the smallest entity among its own and its neighbours'. It then takes the entity that
 -- the record of that ID held, which shortens a long chain. The passes stop when no entity moves, and each record then
 -- holds its component's smallest ID. Every pass is a join and a GROUP BY, which BigQuery spreads over its slots. The
--- passes are at most one more than the longest of the shortest paths between two records of one entity, in links.
+-- passes are at most one more than the longest of the shortest paths between two records of one entity, in pairs.
 -- while: EXISTS (SELECT 1 FROM joined WHERE moved)
 CREATE OR REPLACE TEMP TABLE joined AS
-WITH nearest AS (  -- the smallest entity among a record's neighbours
-  SELECT l.id, MIN(n.entity) AS entity FROM links AS l JOIN joined AS n ON l.other = n.id GROUP BY l.id
+WITH pairs AS (SELECT id, other FROM joined, UNNEST(neighbours) AS other),
+nearest AS (  -- the smallest entity among a record's neighbours
+  SELECT p.id, MIN(n.entity) AS entity FROM pairs AS p JOIN joined AS n ON p.other = n.id GROUP BY p.id
 ),
 hooked AS (
-  SELECT o.id, o.entity AS was, LEAST(o.entity, m.entity) AS entity FROM joined AS o JOIN nearest AS m ON o.id = m.id
+  SELECT o.id, o.neighbours, o.entity AS was, LEAST(o.entity, m.entity) AS entity
+  FROM joined AS o JOIN nearest AS m ON o.id = m.id
 )
-SELECT h.id, LEAST(h.entity, j.entity) AS entity, LEAST(h.entity, j.entity) < h.was AS moved
+SELECT h.id, LEAST(h.entity, j.entity) AS entity, LEAST(h.entity, j.entity) < h.was AS moved, h.neighbours
 FROM hooked AS h JOIN joined AS j ON h.entity = j.id;
 
 CREATE OR REPLACE TABLE gold CLUSTER BY id AS  -- a lookup reads gold by its records' IDs

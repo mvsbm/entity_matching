@@ -213,7 +213,7 @@ def test_the_keys_chosen_miss_no_pair_that_every_key_would_list(
     population_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """plan_keys.py leaves a key out only where a cheaper one surely lists its pairs. A wrong claim of what two records
-    share (score.sql's generators and level_atoms) loses pairs, which listing by every key finds."""
+    share (score.sql's key_generators and level_atoms) loses pairs, which listing by every key finds."""
     configure(monkeypatch, "score", keep_from=4.0, search_floor=4.0)  # a floor that leaves some keys out, on this file
     at_the_floor = "SELECT id_l, id_r, points FROM scored WHERE points >= 4 OR rule IS NOT NULL ORDER BY id_l, id_r"
     chosen = built(population_file)
@@ -260,10 +260,13 @@ def test_an_update_makes_a_record_again_where_a_value_of_it_became_a_placeholder
 def test_an_update_makes_only_the_keys_its_build_chose(updated: Updated) -> None:
     engine = updated.engine
 
-    used = engine.rows("SELECT g FROM generators WHERE used ORDER BY g")
+    made = engine.rows("SELECT DISTINCT g FROM every_key JOIN records USING (id) WHERE batch = 1")
 
-    assert used == engine.rows("SELECT g FROM planned_keys ORDER BY g")
-    assert len(used) < engine.value("SELECT COUNT(*) FROM generators"), "the build left no key out: nothing is tested"
+    planned = engine.rows("SELECT g FROM planned_keys")
+    assert set(made) <= set(planned)
+    assert len(planned) < engine.value("SELECT ARRAY_LENGTH(key_generators())"), (
+        "no key was left out: nothing is tested"
+    )
 
 
 def test_an_update_leaves_the_key_index_of_a_build_of_every_record(

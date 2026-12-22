@@ -1,7 +1,7 @@
 """Where the SQL runs. The SQL is BigQuery's (sql/), and the two engines differ only here:
 
     BigQuery   runs it as written, in a session of the job's own. A run's tables are in its dataset, and so are the
-               functions it calls by name (cl_*_cut, er_hash, first_item, row_hash, nfkc, and the Python UDFs
+               functions it calls by name (cl_*_cut, er_hash, key_hash, first_item, row_hash, nfkc, and the Python UDFs
                fit_model and plan_keys), which the deploy makes there (procedures.py).
     DuckDB     translates it first (sqlglot, BigQuery → DuckDB), refusing a form whose translation changes what it
                gives (AVOID, avoided()). It calls twins of the same functions: for cl_*_cut, DuckDB's own where both
@@ -331,6 +331,8 @@ class DuckDB:
             "CREATE OR REPLACE TEMP MACRO er_hash(x) AS "
             "('0x' || substr(md5(coalesce(CAST(x AS VARCHAR), '')), 1, 15))::BIGINT"
         )
+        # a key's hash: each engine's own, the same in every version, as a run keeps its keys (score.sql's every_key)
+        self.con.execute("CREATE OR REPLACE TEMP MACRO key_hash(x) AS er_hash(x)")
         # a list's first item that isn't NULL, as text; a row's hash (each engine's own: compared within a run only)
         self.con.execute("CREATE OR REPLACE TEMP MACRO first_item(a) AS CAST(list_any_value(a) AS VARCHAR)")
         # hash(r) is one for a NULL list, [] and [NULL], as a BigQuery table holds no NULL array and the mapping
@@ -424,7 +426,7 @@ class DuckDB:
 
 MADE = [  # the functions the deploy makes: procedures.functions()'s, then sql/'s CREATE TEMP FUNCTIONs
     *(f"cl_{n}_cut" for n in FUNCTIONS),
-    *("er_hash", "first_item", "row_hash", "nfkc", "fit_model", "plan_keys"),
+    *("er_hash", "key_hash", "first_item", "row_hash", "nfkc", "fit_model", "plan_keys"),
     *(
         function["name"]
         for path in method.SQL.glob("*.sql")

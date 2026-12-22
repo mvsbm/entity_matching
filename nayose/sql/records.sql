@@ -18,7 +18,8 @@
 -- Writes:
 --   set_aside, the batch's rows that are set aside, each with its reason;
 --   placeholders, the run's placeholders and the new ones this batch brings;
---   records, one row per record with its fields, its copies, its customer and its batch.
+--   records, one row per record with its fields, its copies, its customer and its batch;
+--   for the job's later stages, this_batch (this batch's number) and batch_records (the records this job writes).
 
 
 -- 0. The run's records and placeholders start empty. This batch's number is one more than the last batch's, or 0 for
@@ -37,7 +38,7 @@ CREATE TABLE IF NOT EXISTS records (
   person_name__kana_fold_letters_hi INT64, customer STRING, batch INT64
 ) CLUSTER BY id;  -- On BigQuery, a lookup by ID then reads only the blocks that hold those IDs.
 
-CREATE TABLE IF NOT EXISTS placeholders (field STRING, value STRING, n INT64);
+CREATE TABLE IF NOT EXISTS placeholders (field STRING, value STRING, n INT64, batch INT64);
 
 CREATE OR REPLACE TEMP TABLE this_batch AS SELECT COALESCE(MAX(batch) + 1, 0) AS batch FROM records;
 
@@ -134,9 +135,9 @@ GROUP BY id, f.field, f.value;
 --    to both, or when an organization's record holds its name in the person columns with its legal form and in
 --    its own column without. It is kept in the company field if that holds a written legal form, and in the
 --    person fields otherwise, there the longer of the two (the company's if neither is), where person_name weighs it
---    by how many records hold it. sided holds each record once, from its first item, with each name in its one
---    field, its customer (its first customer ID, or its own ID if it has none) and its batch.
-CREATE OR REPLACE TEMP TABLE sided AS
+--    by how many records hold it. batch_records holds each record of the batch once, from its first item, with each
+--    name in its one field, its customer (its first customer ID, or its own ID if it has none) and its batch.
+CREATE OR REPLACE TEMP TABLE batch_records AS
 WITH read_as AS (
   SELECT *,
     NULLIF(TRANSLATE(REGEXP_REPLACE(full_name, @legal_regex, ''), @kana_fold_from, @kana_fold_to), '') AS f,
@@ -177,7 +178,8 @@ FROM same LEFT JOIN (SELECT id, MIN_BY(value, place) AS first_customer_id FROM r
 --    full_name, given_name and any_name, but those fields aren't counted. A record's customer is its customer ID as
 --    read, or its own ID if it has none, and records keeps it (customer), so a customer ID blanked later counts as it
 --    did. Every field's placeholders are then found at once, and section 5 blanks them as it writes the records.
---    The run's placeholders stay, and each keeps n, the records that hold it, the batch's added. An update counts as a
+--    The run's placeholders stay, and each keeps the batch that brought it and n, the records that hold it, this
+--    batch's added. An update counts as a
 --    build of the same records would: the run's records are stored with its placeholders blanked, so each run
 --    placeholder counts by its n, in its field's records per value and pairs, and as crowded if it reaches the bar.
 --    (Its customers only grow, so it holds as many as it did when found.) So a batch given twice changes nothing.
@@ -185,9 +187,6 @@ FROM same LEFT JOIN (SELECT id, MIN_BY(value, place) AS first_customer_id FROM r
 --    placeholder is found and no count changes.
 --    A record counts once for each different value it holds of a field, so a dummy phone counts wherever a list holds
 --    it.
--- known keeps the run's placeholders from before this batch, since placeholders is replaced below.
-CREATE OR REPLACE TEMP TABLE known AS SELECT * FROM placeholders;
-
 CREATE OR REPLACE TABLE placeholders AS
 -- counted holds each value of the run's records and the batch's, with its record's customer ('c' and 'r' keep a
 -- customer ID and a record ID apart). The run's records were written with the run's placeholders already blanked; the
@@ -196,7 +195,7 @@ CREATE OR REPLACE TABLE placeholders AS
 WITH counted AS (
   SELECT f.field, f.value, customer
   FROM (SELECT person_name, company_name, birth_date, customer FROM records WHERE NOT @lookup
-        UNION ALL SELECT person_name, company_name, birth_date, customer FROM sided),
+        UNION ALL SELECT person_name, company_name, birth_date, customer FROM batch_records),
     UNNEST([STRUCT('person_name' AS field, person_name AS value), STRUCT('company_name', company_name),
             STRUCT('birth_date', birth_date)]) AS f
   UNION ALL
@@ -206,7 +205,7 @@ WITH counted AS (
             STRUCT('address_code', address_codes), STRUCT('address', addresses)]) AS f, UNNEST(f.items) AS value
   WHERE NOT @lookup
   UNION ALL
-  SELECT v.field, v.value, sided.customer FROM record_values AS v JOIN sided USING (id)
+  SELECT v.field, v.value, batch_records.customer FROM record_values AS v JOIN batch_records USING (id)
   WHERE v.field IN ('phone', 'customer_id', 'address_code', 'address')
 ),
 value_counts AS (  -- Each field's values, with their records (n) and customers.
@@ -217,8 +216,9 @@ value_counts AS (  -- Each field's values, with their records (n) and customers.
 -- batch, and the batch's.
 valued AS (
   SELECT COALESCE(v.field, k.field) AS field, COALESCE(v.value, k.value) AS value,
-         IF(k.field IS NULL, v.n, k.n + IF(@lookup, 0, COALESCE(v.n, 0))) AS n, v.customers, k.field IS NOT NULL AS held
-  FROM value_counts AS v FULL JOIN known AS k ON k.field = v.field AND k.value = v.value
+         IF(k.field IS NULL, v.n, k.n + IF(@lookup, 0, COALESCE(v.n, 0))) AS n, v.customers,
+         k.field IS NOT NULL AS held, k.batch
+  FROM value_counts AS v FULL JOIN placeholders AS k ON k.field = v.field AND k.value = v.value
 ),
 -- Each field gets its bar (at_least), from its records per value, and the number of pairs that all its values make
 -- together (all_pairs). A value held by n records makes n(n-1)/2 pairs.
@@ -230,26 +230,23 @@ field_bars AS (
 -- A value is crowded if it reaches the bar and enough customers hold it; a customer ID, or a run placeholder, needs
 -- only the bar.
 flagged AS (
-  SELECT v.field, v.value, v.n, v.held, b.all_pairs,
+  SELECT v.field, v.value, v.n, v.held, v.batch, b.all_pairs,
          v.n >= b.at_least AND (v.field = 'customer_id' OR v.held OR v.customers >= @crowd) AS crowded
   FROM valued AS v JOIN field_bars AS b USING (field)
 ),
 crowded_pairs AS (SELECT field, SUM(pairs_of(n)) AS pairs FROM flagged WHERE crowded GROUP BY field)
 -- Every run placeholder stays. A crowded value is a new placeholder if its own pairs outnumber those of all the
 -- field's values that aren't crowded.
-SELECT f.field, f.value, f.n FROM flagged AS f LEFT JOIN crowded_pairs AS p USING (field)
+SELECT f.field, f.value, f.n, IF(f.held, f.batch, (SELECT batch FROM this_batch)) AS batch
+FROM flagged AS f LEFT JOIN crowded_pairs AS p USING (field)
 WHERE f.held
    OR (NOT @lookup AND f.crowded AND (f.field = 'customer_id' OR pairs_of(f.n) > f.all_pairs - p.pairs));
-
--- new_placeholders holds the placeholders this batch found.
-CREATE OR REPLACE TEMP TABLE new_placeholders AS
-SELECT p.field, p.value, p.n FROM placeholders AS p LEFT JOIN known AS k ON k.field = p.field AND k.value = p.value
-WHERE k.field IS NULL;
 
 -- 5. The records are written with the copies of their fields that the keys and comparisons read. Each copy is a chain
 --    of steps from a field, and is named field__steps, as person_name__kana_fold is. The batch's records are
 --    written, and so is every run's record that holds a placeholder this batch found. That record is made again with
---    the placeholder read as missing, and so are its copies.
+--    the placeholder read as missing, and so are its copies. It joins the batch's in batch_records and record_values,
+--    where its own batch, an earlier one, tells it from them. A run's first batch finds no record to make again.
 --    These are the steps section 2 doesn't list:
 --    address applies NFKC, writes 丁目, 番 or 番地 after a number as a dash, and drops 号 after a number. It then
 --    keeps the address up to the first space after the street number, which drops the building and room. Last, it
@@ -258,15 +255,15 @@ WHERE k.field IS NULL;
 --    first3 and last3 keep a value's first or last three characters, and initial keeps its first character.
 --    long_vowel writes a long vowel one way, so サトウ, サトオ and サトー read alike (kana_fold has made ー into ウ).
 
--- redone holds the run's records that hold a placeholder this batch found: their fields, as sided's, without their
--- copies. The INSERT below makes their copies again, with the batch's.
-CREATE OR REPLACE TEMP TABLE redone AS
-SELECT id, given_name, any_name, town_code, city, birth_date, full_name, person_name, company_name, customer, batch,
-       phones, customer_ids, address_codes, addresses, postal_codes, prefectures
+-- when: NOT EXISTS (SELECT 1 FROM this_batch WHERE batch = 0)
+INSERT INTO batch_records (id, given_name, any_name, town_code, city, birth_date, full_name, person_name, company_name,
+                           customer, batch)
+WITH found AS (SELECT field, value FROM placeholders WHERE batch = (SELECT batch FROM this_batch))
+SELECT id, given_name, any_name, town_code, city, birth_date, full_name, person_name, company_name, customer, batch
 FROM records
-WHERE person_name IN (SELECT value FROM new_placeholders WHERE field = 'person_name')
-   OR company_name IN (SELECT value FROM new_placeholders WHERE field = 'company_name')
-   OR birth_date IN (SELECT value FROM new_placeholders WHERE field = 'birth_date')
+WHERE person_name IN (SELECT value FROM found WHERE field = 'person_name')
+   OR company_name IN (SELECT value FROM found WHERE field = 'company_name')
+   OR birth_date IN (SELECT value FROM found WHERE field = 'birth_date')
    OR id IN (
      SELECT v.id
      FROM (SELECT id, f.field, value
@@ -274,33 +271,32 @@ WHERE person_name IN (SELECT value FROM new_placeholders WHERE field = 'person_n
              UNNEST([STRUCT('phone' AS field, phones AS items), STRUCT('customer_id', customer_ids),
                      STRUCT('address_code', address_codes), STRUCT('address', addresses)]) AS f,
              UNNEST(f.items) AS value) AS v
-     JOIN new_placeholders AS p ON p.field = v.field AND p.value = v.value
+     JOIN found ON found.field = v.field AND found.value = v.value
    );
 
--- kept_values holds record_values' rows for the batch's records and the records made again, less every placeholder.
-CREATE OR REPLACE TEMP TABLE kept_values AS
-WITH either AS (
-  SELECT id, field, value, place FROM record_values
-  UNION ALL
-  SELECT id, f.field, value, place
-  FROM redone,
-    UNNEST([STRUCT('phone' AS field, phones AS items), STRUCT('customer_id', customer_ids),
-            STRUCT('address_code', address_codes), STRUCT('address', addresses),
-            STRUCT('postal_code', postal_codes), STRUCT('prefecture', prefectures)]) AS f,
-    UNNEST(f.items) AS value WITH OFFSET AS place
-)
-SELECT either.id, either.field, either.value, either.place
-FROM either LEFT JOIN placeholders AS p ON p.field = either.field AND p.value = either.value
-WHERE p.value IS NULL;
+-- when: EXISTS (SELECT 1 FROM batch_records WHERE batch < (SELECT batch FROM this_batch))
+INSERT INTO record_values (id, field, value, place)
+SELECT id, f.field, value, place
+FROM records,
+  UNNEST([STRUCT('phone' AS field, phones AS items), STRUCT('customer_id', customer_ids),
+          STRUCT('address_code', address_codes), STRUCT('address', addresses),
+          STRUCT('postal_code', postal_codes), STRUCT('prefecture', prefectures)]) AS f,
+  UNNEST(f.items) AS value WITH OFFSET AS place
+WHERE id IN (SELECT id FROM batch_records);
 
 -- The records made again leave the table here, and the INSERT below writes them anew.
--- when: EXISTS (SELECT 1 FROM redone)
-DELETE FROM records WHERE id IN (SELECT id FROM redone);
+-- when: EXISTS (SELECT 1 FROM batch_records WHERE batch < (SELECT batch FROM this_batch))
+DELETE FROM records WHERE id IN (SELECT id FROM batch_records);
 
 INSERT INTO records
--- lists gathers each record's values again, each field's as one list in its order. It adds the copies of an address and
--- the first three characters that the keys read, each once per record.
-WITH address_copies AS (
+-- kept_values holds each record's values, less every placeholder. lists gathers them again, each field's as one list in
+-- its order. It adds the copies of an address and the first three characters that the keys read, each once per record.
+WITH kept_values AS (
+  SELECT v.id, v.field, v.value, v.place
+  FROM record_values AS v LEFT JOIN placeholders AS p ON p.field = v.field AND p.value = v.value
+  WHERE p.value IS NULL
+),
+address_copies AS (
   SELECT id, place,
     NULLIF(REGEXP_REPLACE(REPLACE(REGEXP_REPLACE(trimmed(
       REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(nfkc(value), r'(\d+)丁目', r'\1-'), r'(\d+)番地?', r'\1-'), r'(\d+)号', r'\1')),
@@ -336,9 +332,7 @@ marked AS (
   SELECT *,
     person_name IN (SELECT value FROM placeholders WHERE field = 'person_name') AS person_placeholder,
     company_name IN (SELECT value FROM placeholders WHERE field = 'company_name') AS company_placeholder
-  FROM (SELECT * FROM sided
-        UNION ALL SELECT id, given_name, any_name, town_code, city, birth_date, full_name, person_name, company_name,
-                         customer, batch FROM redone)
+  FROM batch_records
 ),
 -- Every placeholder is read as missing. A person_name placeholder also blanks full_name, given_name and any_name,
 -- since those fields come from the same columns. A company_name placeholder blanks any_name only where the record

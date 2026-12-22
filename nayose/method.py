@@ -39,13 +39,6 @@ UNCHANGED = (
     f"SELECT IF((SELECT fingerprint FROM method) IS DISTINCT FROM @fingerprint, "  # a NULL one differs too
     f"ERROR('{CHANGED}; build the run again'), 0)"
 )
-# the fit table holding a model fitted elsewhere (@fitted, what a fit returned), which fit.sql keeps and measures the u
-# of: __init__.py's fit, given a model (scripts/benchmark.py's)
-GIVEN_FIT = (
-    "CREATE OR REPLACE TABLE fit AS SELECT CAST(NULL AS FLOAT64) AS probability, CAST(NULL AS INT64) AS "
-    "fit_records, CAST(NULL AS INT64) AS records, CAST(NULL AS FLOAT64) AS prior_bits, "
-    "CAST(NULL AS STRING) AS notes, @fitted AS fitted"
-)
 
 
 class InputError(ValueError):
@@ -118,6 +111,7 @@ def values_of(stage: str, refit: bool = True, lookup: bool = False, given: bool 
             u_max_pairs=float(f["u_max_pairs"]),
             settings=json.dumps(f),
             refit=refit,
+            given_fit="",
             oversized=int(c["score"]["oversized"]),
         )
     if stage == "score":
@@ -218,6 +212,13 @@ def stage_statements(stage: str, mapping_file: Path | None = None) -> list[str]:
 def statement_making(stage: str, table: str) -> str:
     """Return the stage's statement that makes `table`."""
     return next(sql for sql in stage_statements(stage) if table_made(sql) == table)
+
+
+def with_query(stage: str, table: str, name: str) -> str:
+    """Return the query that the stage's statement making `table` names `name` in its WITH, as BigQuery's SQL."""
+    tree = sqlglot.parse_one(statement_making(stage, table), read="bigquery")
+    query: str = next(cte.this.sql(dialect="bigquery") for cte in tree.find_all(exp.CTE) if cte.alias == name)
+    return query
 
 
 # ---------- what a statement says of itself ----------

@@ -3,12 +3,11 @@ their statements read, which on-demand bills, and the comparisons they call, the
 
 Both are counts, the same on every machine. How long a build takes isn't, so no test holds it."""
 
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-import nayose
+from nayose import method
 from scripts import estimate_cost
 from scripts.estimate_cost import MB, Measured
 from scripts.generate import Generated
@@ -21,20 +20,16 @@ def test_a_build_and_an_update_cost_what_is_recorded(
     """A change that moves a count says in its pull request what it costs and why, as one that moves a result does.
     `python scripts/estimate_cost.py FILE` shows the statements it comes from."""
     monkeypatch.setattr(estimate_cost, "LEAST", 0)  # each table's own bytes: on 500 records all are under the minimum
-    engine = Measured()
-    engine.name = "bigquery"  # the statements BigQuery runs
+    engine, inputs = Measured(), method.config()["input"]
     half = len(population.df) // 2
-    jobs: dict[str, tuple[Callable[..., None], slice]] = {
-        "build": (nayose.build, slice(half)),
-        "update": (nayose.update, slice(half, None)),
-    }
 
     costs = {}
-    for name, (job, records) in jobs.items():
+    for name, records in {"build": slice(half), "update": slice(half, None)}.items():
         path = tmp_path / f"{name}.parquet"
         population.df.iloc[records].to_parquet(path, index=False)
+        engine.read_parquet("input", [path], inputs["columns"], inputs["lists"])
         engine.costs = []
-        job(engine, [path])
+        estimate_cost.run_procedure(engine, "build", new_run=name == "build")
         whole = estimate_cost.total(engine.costs)
         costs[name] = {"bytes": int(whole.billed), "comparisons": int(whole.calls)}
 

@@ -258,6 +258,7 @@ as given, and
 | `field` | STRING | the field: `person_name`, `company_name`, `address_code`, `address`, `phone`, `birth_date` or `customer_id` |
 | `value` | STRING | a value read as missing ([placeholders](#placeholders)) |
 | `n` | INT64 | the records that hold it |
+| `batch` | INT64 | the batch that brought it |
 
 ### `compared`
 
@@ -304,7 +305,7 @@ With `every_key`, the index that updates and lookups read by key.
 
 | Column | Type | Holds |
 |---|---|---|
-| `i` | INT64 | the rule, by its place in `score.sql`'s `rules` |
+| `i` | INT64 | the rule, by its place in `score.sql`'s `rule_names` |
 | `key` | STRING | the rule's fields of the record, joined |
 | `id` | STRING | the record's ID |
 
@@ -312,8 +313,8 @@ With `every_key`, the index that updates and lookups read by key.
 
 | Column | Type | Holds |
 |---|---|---|
-| `g` | INT64 | the generator, by its number in `score.sql`'s `generators` |
-| `key` | INT64 | the key the generator makes of the record, as `er_hash` of its text |
+| `g` | INT64 | the generator, by its number in `score.sql`'s `key_generators` |
+| `key` | INT64 | the key the generator makes of the record, as `key_hash` of its text |
 | `id` | STRING | the record's ID |
 
 ### `planned_keys`

@@ -215,10 +215,10 @@ def test_no_name_is_a_keyword_bigquery_reserves(path: Path) -> None:
 def test_a_table_made_under_either_of_two_conditions_has_the_same_columns() -> None:
     """A statement under `-- when: X` may have a twin under `-- when: NOT X`, which makes the table empty."""
     made: dict[str, list[list[str]]] = {}
-    for path in STAGES:
-        for sql, tree in parsed(path):
-            if method.when(sql) and (table := table_made(tree)):
-                made.setdefault(table, []).append([e.alias_or_name for e in tree.expression.selects])
+    for tree in [tree for path in STAGES for sql, tree in parsed(path) if method.when(sql)]:
+        if table := table_made(tree):
+            listed = tree.this.expressions if isinstance(tree.this, exp.Schema) else tree.expression.selects
+            made.setdefault(table, []).append([column.alias_or_name for column in listed])
     twins = {table: columns for table, columns in made.items() if len(columns) > 1}
 
     assert twins
@@ -316,24 +316,30 @@ def behind_a_star(e: exp.Expr, scope: Scope, columns: dict[str, set[str]]) -> se
 
 
 def test_records_sql_lists_a_record_s_fields_alike_each_time() -> None:
-    """A UNION ALL pairs sided's columns and redone's by their position."""
-    made = made_in(method.SQL / "records.sql")
-    ((records,), (sided,), (redone,)) = (made[table] for table in ("records", "sided", "redone"))
+    """An INSERT pairs its query's columns with the table's by their position."""
+    path = method.SQL / "records.sql"
+    ((records,), (batch,)) = (made_in(path)[table] for table in ("records", "batch_records"))
+    inserts = [tree for _, tree in parsed(path) if isinstance(tree, exp.Insert)]
+    (made_again,) = [tree for tree in inserts if tree.this.this.name == "batch_records"]
 
     every = [column.name for column in records.this.expressions]
-    fields = [e.alias_or_name for e in sided.expression.selects]
-    made_again = [e.alias_or_name for e in redone.expression.selects]
+    fields = [e.alias_or_name for e in batch.expression.selects]
+    given = [column.name for column in made_again.this.expressions]
 
     assert set(fields) < set(every)
-    assert made_again[: len(fields)] == fields
-    assert set(made_again) < set(every)
+    assert given == fields
+    assert [e.alias_or_name for e in made_again.expression.selects] == fields
 
 
 def test_score_sql_names_only_the_rules_and_generators_it_lists() -> None:
     """A misspelt name would make no key, or skip a rule's test, without a word."""
-    made = made_in(method.SQL / "score.sql")
-    ((rules,), (rule_keys,), (generators,), (keys,), (pairs,)) = (
-        made[table] for table in ("rules", "made_rule_keys", "generators", "made_keys", "batch_pairs")
+    path = method.SQL / "score.sql"
+    ((rule_keys,), (keys,), (pairs,)) = (
+        made_in(path)[table] for table in ("made_rule_keys", "made_keys", "batch_scored")
+    )
+    rules, generators = (
+        next(tree for sql, tree in parsed(path) if f"TEMP FUNCTION {name}()" in sql)
+        for name in ("rule_names", "key_generators")
     )
 
     listed = {min(strings(struct.expressions[1])) for struct in generators.find_all(exp.Struct)}
@@ -341,7 +347,7 @@ def test_score_sql_names_only_the_rules_and_generators_it_lists() -> None:
     assert listed
     assert listed <= strings(keys)
     assert strings(rules) <= strings(rule_keys)
-    assert set() < strings(pairs) <= strings(rules)
+    assert set() < {name for name in strings(pairs) if "~" in name} <= strings(rules)
 
 
 # ---------- the docs ----------

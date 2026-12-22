@@ -107,7 +107,7 @@ LEFT JOIN ext_tbl_identifier_lists USING (CONT_ID);
 CALL `aig-sonpo-data-x.cif_dm_masked_data`.build(TRUE);
 
 -- 4. The run's counts: records, pairs, entities.
-SELECT * FROM report_counts;
+SELECT counts.* FROM report;
 
 -- 5. How many records the build's model was learned on (fit_records), of how many.
 SELECT records, fit_records FROM `aig-sonpo-data-x.cif_dm_masked_data`.fit;

@@ -492,7 +492,7 @@ reads and writes, and [data](data.md#the-runs-tables) gives their columns.
 | Learn | `fit.sql` | 3 | build | `model` with the weight of each comparison level, and `fit` with the prior and the size of the training sample |
 | Score | `score.sql` | 2 and 3 | build and update | `scored` with the kept pairs and their scores, and the key index (`every_key` and `rule_keys`) |
 | Link | `decide.sql` | 5 | build, update and decide | `decisions` with people's decisions, and `gold` with each record's entity |
-| Count | `report.sql` | none | build and update | Counts of the run in temporary tables, such as `report_counts` |
+| Count | `report.sql` | none | build and update | Counts of the run in the temporary table `report` |
 | List | `match.sql` | 4 | match | `matched`, the review table |
 <!-- only: pc jenkins -->
 | Look up | `lookup.sql` | none | lookup | Nothing. It returns the entities that a record would join. |
@@ -636,7 +636,6 @@ title: "Call tree 1: the functions that the build, the match job and the decide 
 flowchart LR
   n0(["build"]):::job
   n0 --> n1[/"mapping.sql<br/>columns → fields"/]:::file
-  n1 --> n2["first_item"]:::sql
   n1 --> n3["read_value"]:::sql
   n3 --> n4["whole_number"]:::sql
   n3 --> n5["cut_short_marked"]:::sql
@@ -652,7 +651,7 @@ flowchart LR
   n11 --> n15["nfkc"]:::again
   n11 --> n16["pairs_of"]:::sql
   n11 --> n17["trimmed"]:::sql
-  n11 --> n49["first_item"]:::again
+  n11 --> n49["first_item"]:::sql
   n0 --> n18[/"fit.sql<br/>learn"/]:::file
   n18 --> n19["er_hash"]:::sql
   n18 --> n20["pairs_of"]:::again
@@ -660,6 +659,8 @@ flowchart LR
   n18 --> n22["the comparisons: diagram 2"]:::link
   n18 --> n23["fit_model: diagram 3"]:::link
   n0 --> n24[/"score.sql<br/>find and score"/]:::file
+  n24 --> n51["rule_names, key_generators, level_atoms"]:::sql
+  n24 --> n52["key_hash"]:::sql
   n24 --> n25["plan_keys"]:::sql
   n25 --> n26("plan"):::py
   n24 --> n27["er_hash"]:::again
@@ -676,6 +677,7 @@ flowchart LR
   n36 --> n38["trimmed"]:::again
   n0 --> n42[/"report.sql<br/>count"/]:::file
   n42 --> n43["er_hash"]:::again
+  n42 --> n53["key_generators"]:::again
   n44(["match"]):::job
   n44 --> n45[/"match.sql<br/>list the pairs"/]:::file
   n45 --> n46["household: diagram 2"]:::link
@@ -724,6 +726,7 @@ flowchart LR
   n17 --> n49["both_hold"]:::sql
   n17 --> n50["shares"]:::sql
   n17 --> n18["address_close"]:::sql
+  n18 --> n60["may_be_two_edits"]:::sql
   n18 --> n19["cl_levenshtein_cut"]:::sql
   n19 --> n20["EDIT_DISTANCE"]:::bq
   n21["gamma_phone"]:::sql
@@ -732,7 +735,8 @@ flowchart LR
   n21 --> n53["phone_one_off"]:::sql
   n53 --> n22["may_be_one_edit"]:::sql
   n53 --> n23["cl_hamming_cut"]:::sql
-  n23 --> n24{{"hamming"}}:::js
+  n23 --> n61["cl_hamming_js"]:::sql
+  n61 --> n24{{"hamming"}}:::js
   n24 --> n25{{"chars"}}:::again
   n26["gamma_cif"]:::sql
   n26 --> n54["both_hold"]:::again
@@ -1489,6 +1493,7 @@ flowchart LR
   t_cands --> s_report
   t_decisions --> s_report
   t_gold --> s_report
+  t_planned_keys --> s_report
   t_records --> s_report
   t_set_aside --> s_report
   t_decisions --> s_match
@@ -1499,6 +1504,7 @@ flowchart LR
   s_match --> t_matched
   t_gold --> s_lookup
   t_model --> s_lookup
+  t_planned_keys --> s_lookup
   t_records --> s_lookup
 ```
 <!-- /lineage -->
@@ -1555,6 +1561,18 @@ holds.
 On BigQuery, the deploy wraps the statement in `IF … THEN … END IF`, or in `WHILE … DO … END WHILE` for a `-- while:`
 condition. The deploy decides a condition that depends on fixed values alone. A condition that several statements
 share is evaluated once.
+
+How does the deploy keep the number of statements low? BigQuery waits over a second before it runs a statement, however
+small the statement is. So a procedure contains fewer statements than the stage files:
+
+- The procedure `build` contains the statements of a new run and those of an update separately, because the deploy
+  knows more about each. For example, a new run holds no earlier records, so no record is made again.
+- A temporary table that one statement names once becomes a `WITH` query of that statement. A table that is named more
+  than once stays a table, because BigQuery may compute a `WITH` query again each time it is named.
+- In a new run, the `INSERT` that fills a table also makes it.
+
+A test runs the deployed statements on DuckDB, and compares each table with the one that the stage files leave
+(`tests/functional/test_results.py`).
 <!-- /only -->
 
 <!-- only: pc -->
@@ -1574,9 +1592,10 @@ The SQL calls each function by one name, and each database has its own version o
 | Function | Version on BigQuery (`procedures.functions`) | Version on DuckDB (`engines.DuckDB`) |
 |---|---|---|
 | `cl_levenshtein_cut` | BigQuery's own `EDIT_DISTANCE` | DuckDB's own function when both strings have only one-byte characters, and rapidfuzz otherwise |
-| `cl_jaro_winkler_cut` and `cl_hamming_cut` | JavaScript functions in `comparisons.js` | DuckDB's own function when both strings have only one-byte characters, and rapidfuzz otherwise |
-| `cl_damerau_levenshtein_cut` | A SQL test of one edit (`ONE_EDIT` in `nayose/procedures.py`) for a threshold below 2, and the JavaScript function in `comparisons.js` from 2 | DuckDB's own function when both strings have only one-byte characters, and rapidfuzz otherwise |
-| `er_hash`, which every random draw, every ordering by hash and every key of the index uses | The first 15 hex digits of MD5 as a number | The same computation as a macro |
+| `cl_jaro_winkler_cut` | The JavaScript function in `comparisons.js` | DuckDB's own function when both strings have only one-byte characters, and rapidfuzz otherwise |
+| `cl_damerau_levenshtein_cut` and `cl_hamming_cut` | A SQL test of one edit (`IN_SQL` in `nayose/procedures.py`) for a threshold below 2, and the JavaScript function in `comparisons.js` from 2 | DuckDB's own function when both strings have only one-byte characters, and rapidfuzz otherwise |
+| `key_hash`, which every key of the index is | `FARM_FINGERPRINT` | `er_hash`. The two hashes differ, and a run keeps the keys of one database only. |
+| `er_hash`, which every random draw and every ordering by hash uses | The first 15 hex digits of MD5 as a number | The same computation as a macro |
 | `first_item`, which returns the first item of a list column that is not NULL | A subquery over `UNNEST … WITH OFFSET` | A macro over `list_any_value` |
 | `row_hash`, which tells whether two rows are identical | `FARM_FINGERPRINT` of the row as JSON | `hash` of the row. The two hashes differ, and each one is compared within one run only. |
 | `nfkc` | `NORMALIZE(x, NFKC)` | Arrow's `utf8_normalize` |
@@ -1639,7 +1658,7 @@ The customer records are personal data. So the design limits where nayose proces
 | Where nayose processes the records | Every step executes inside BigQuery, in the dataset that contains the customer data. The Python and JavaScript code executes there too, as functions. |
 | Who has access | Each person uses their own roles: *BigQuery User* on the project and *BigQuery Data Editor* on the dataset. |
 | The customer data | nayose reads the external tables and never writes to them. None of its tables has the name of an external table. |
-| What a job leaves behind | `report_counts` is a temporary table. The console guide drops the table `given` after the decide job. |
+| What a job leaves behind | `report` is a temporary table. The console guide drops the table `given` after the decide job. |
 <!-- /only -->
 <!-- only: local -->
 | Where nayose processes the records | On the PC that stores them. |
@@ -1770,8 +1789,8 @@ the code. Status: in effect. Source: pull request #311.
 
 BigQuery has one string distance of its own, `EDIT_DISTANCE`. So the Levenshtein distance uses it, and the other
 distances (Jaro–Winkler, Damerau–Levenshtein and Hamming) are JavaScript functions in `comparisons.js`. The birth
-date and the customer ID ask only whether two values are one edit apart. For them, Damerau–Levenshtein is a SQL test
-instead, because BigQuery's guide advises SQL functions over JavaScript for simple calculations
+date, the customer ID and the phone ask only whether two values are one edit apart. For them, Damerau–Levenshtein and
+Hamming are SQL tests instead, because BigQuery's guide advises SQL functions over JavaScript for simple calculations
 ([best practices for functions](https://cloud.google.com/bigquery/docs/best-practices-performance-functions#optimize_udfs)).
 As a consequence, a statement that calls these functions uses slot time even when it compares few pairs
 ([performance](performance.md#what-a-job-bills)).
@@ -1831,6 +1850,15 @@ right. So nayose keeps them as lists, makes a key for each of them, and gives a 
 reach. A field counts once, however many values the two records share. As a consequence, a record with long lists has
 more keys and more candidate pairs. A record is still one row, because a row per value would pair a record with itself
 and distort the learned weights. Status: in effect. Source: `functions.sql`, section 2.
+<!-- only: bigquery -->
+
+### Decision 16: BigQuery runs fewer statements than the files hold
+
+BigQuery waits over a second before it runs a statement, and DuckDB needs more memory for one large statement than for
+several small ones. So the stage files hold small steps, and the deploy joins them for BigQuery where that computes
+nothing twice. As a consequence, a statement of `deploy.sql` can hold several steps of a stage file, each under its own
+name. Status: in effect. Source: `folded_in` and `made_once` in `nayose/procedures.py`.
+<!-- /only -->
 
 ## 10. Quality requirements
 
