@@ -2664,7 +2664,7 @@ planned AS (
   SELECT `aig-sonpo-data-x.cif_dm_masked_data`.plan_keys(TO_JSON_STRING(STRUCT(
     (SELECT ARRAY_AGG(STRUCT(comparison, gamma, label,  -- the same name at its most, as two records hold it
                               IF(comparison = 'name' AND gamma = 6, (SELECT name_most FROM level_bits), bits) AS bits)
-                      ORDER BY position, gamma DESC) FROM `aig-sonpo-data-x.cif_dm_masked_data`.model) AS model,
+                      ORDER BY position DESC, gamma) FROM `aig-sonpo-data-x.cif_dm_masked_data`.model) AS model,
     (SELECT prior_bits FROM level_bits) AS prior_bits, v_keep_from AS floor,
     (SELECT ARRAY_AGG(STRUCT(gen.g AS g, gen.name AS name, gen.shares AS shares, COALESCE(costs.cost, 0) AS cost)
                       ORDER BY gen.g)
@@ -3048,9 +3048,9 @@ SELECT
   (SELECT t FROM counts AS t) AS counts, (SELECT ARRAY_AGG(t) FROM fields AS t) AS fields,
   (SELECT ARRAY_AGG(t) FROM scores AS t) AS scores, (SELECT ARRAY_AGG(t) FROM patterns AS t) AS patterns,
   (SELECT ARRAY_AGG(t) FROM generators AS t) AS generators, (SELECT ARRAY_AGG(t) FROM entities AS t) AS entities;
-CREATE OR REPLACE TABLE `aig-sonpo-data-x.cif_dm_masked_data`.method AS SELECT 'a5420a3168e1b592f857d93e3362efb0389bf64f9889235e868fdaef881bd219' AS fingerprint;
+CREATE OR REPLACE TABLE `aig-sonpo-data-x.cif_dm_masked_data`.method AS SELECT '588f70235e0d73c52e33ab395c5b5998cb04bec4cdb41c750570b4f4456e2bb9' AS fingerprint;
 ELSE
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM 'a5420a3168e1b592f857d93e3362efb0389bf64f9889235e868fdaef881bd219', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '588f70235e0d73c52e33ab395c5b5998cb04bec4cdb41c750570b4f4456e2bb9', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- This file maps the input's columns to the fields that records.sql reads. Its columns have the names that the source
 -- tables give them, and a column that a file lacks is read as missing. It reads two inputs alike:
 -- - a wide file, whose related tables' columns are lists (config.toml's [input] lists). A person's name columns may
@@ -3780,7 +3780,7 @@ planned AS (
   SELECT `aig-sonpo-data-x.cif_dm_masked_data`.plan_keys(TO_JSON_STRING(STRUCT(
     (SELECT ARRAY_AGG(STRUCT(comparison, gamma, label,  -- the same name at its most, as two records hold it
                               IF(comparison = 'name' AND gamma = 6, (SELECT name_most FROM level_bits), bits) AS bits)
-                      ORDER BY position, gamma DESC) FROM `aig-sonpo-data-x.cif_dm_masked_data`.model) AS model,
+                      ORDER BY position DESC, gamma) FROM `aig-sonpo-data-x.cif_dm_masked_data`.model) AS model,
     (SELECT prior_bits FROM level_bits) AS prior_bits, v_keep_from AS floor,
     (SELECT ARRAY_AGG(STRUCT(gen.g AS g, gen.name AS name, gen.shares AS shares, COALESCE(costs.cost, 0) AS cost)
                       ORDER BY gen.g)
@@ -4166,7 +4166,7 @@ END;
 CREATE OR REPLACE PROCEDURE `aig-sonpo-data-x.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM 'a5420a3168e1b592f857d93e3362efb0389bf64f9889235e868fdaef881bd219', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '588f70235e0d73c52e33ab395c5b5998cb04bec4cdb41c750570b4f4456e2bb9', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -4280,7 +4280,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `aig-sonpo-data-x.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM 'a5420a3168e1b592f857d93e3362efb0389bf64f9889235e868fdaef881bd219', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '588f70235e0d73c52e33ab395c5b5998cb04bec4cdb41c750570b4f4456e2bb9', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.
