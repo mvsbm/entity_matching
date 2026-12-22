@@ -106,6 +106,25 @@ def table(path: str | Path) -> pd.DataFrame:
 # ---------- build ----------
 
 
+def test_a_run_names_the_files_it_was_built_from_and_updated_with(built: Built, run: Path, job: Job) -> None:
+    first, rest = str(built.first.resolve()), str(built.rest.resolve())
+    before = commands.sources(run)
+
+    job("update", built.rest, "--out", run)
+
+    assert before == [first]
+    assert commands.sources(run) == [first, rest]
+
+
+def test_an_update_leaves_a_run_that_names_no_file_as_it_is(built: Built, run: Path, job: Job) -> None:
+    """The update's file alone would look like all of the run's files."""
+    (run / commands.SOURCES).unlink()
+
+    job("update", built.rest, "--out", run)
+
+    assert commands.sources(run) == []
+
+
 def test_a_build_makes_a_run_of_its_file_s_records(built: Built) -> None:
     assert built.code == 0
     assert built.said["severity"] == "INFO"
