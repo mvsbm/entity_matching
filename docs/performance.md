@@ -19,7 +19,7 @@ How much work does each stage do? The second table gives it in big-O notation, w
 | L | the characters in a name or an address |
 | K | the comparisons of a pair: name, company, address, phone, CIF number and birth date |
 | F | the fields |
-| G | the keys of one record: one per generator, and L + 1 per deletion generator |
+| G | the keys of one record: one per generator, and up to L + 1 per generator with a part that forgives a typo |
 | b | the pairs that one record's keys list |
 | C, C_Δ | the candidate pairs, and those that touch the batch |
 | P_em | the pairs that EM learns from: the sample's pairs that share a phone, an address, a birth date or a name |
@@ -108,8 +108,9 @@ pull request that changes SQL quotes these before and after ([contributing](../C
 ## What keeps the cost down
 
 - **The model is learned on a sample of fixed size,** so the fit hardly grows with the file.
-- **Only the keys that are needed.** For each pattern of levels that reaches the floor, the key plan keeps the
-  cheapest generator that lists it. The index holds only the keys of those generators.
+- **Only the keys that are needed.** The key plan keeps the cheapest set of generators that lists every pattern of levels
+  that reaches the floor. A crowded field, such as a common name, then lists pairs only together with another field. The
+  index holds the keys of those generators, and of the four that a lookup by one field needs.
 - **Big blocks are checked first.** A block of 64 records or more is listed only if a sample of its pairs holds a good
   one. A block of more than 2,000 records is never listed. Placeholders are read as missing, so a dummy phone makes no
   block.
@@ -137,8 +138,6 @@ of 6 points or more with a name compared, or a rule's pair.
 - **FILLED TOGETHER:** which fields records fill together. A key reaches only the records that fill its fields.
 - **SHAPES:** each input column's commonest shapes, such as `D3-D4` for 123-4567.
 - **KEYS:** each generator's candidates, its matches, those only it finds, and its biggest block.
-- **TRIAL KEYS:** keys no generator makes yet (`TRIALS` in `nayose/reporting.py`), tried on 10,000 records. One that
-  finds new matches at few pairs a record is worth adding to `score.sql`.
 - **MISSED:** 10,000 records paired with every record that shares their postal code, phone, address code or birth date.
   It counts the matches among them that the run didn't list.
 - **DIFFERENCES** and **CONFUSED:** how the two records of a match differ, field by field, and which characters replace

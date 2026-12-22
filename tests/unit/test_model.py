@@ -75,9 +75,9 @@ def test_matches_that_never_differ_say_that_they_hardly_do() -> None:
     assert fit_model.maximise({("name", 0): 200.0}, {("name", 1): 0.5, ("name", 0): 0.5}, ["name"])["name", 1] is None
 
 
-def planned(cif_bits: float) -> dict[str, Any]:
+def planned(cif_bits: float, cif_gated: bool = False) -> dict[str, Any]:
     """Return plan()'s choice between a key on the whole name and one on a customer ID a digit off, where one that
-    agrees weighs `cif_bits`."""
+    agrees weighs `cif_bits`, and the gate may skip a block of the customer ID's if `cif_gated`."""
     weights = {"name": [-5.0, 2.0, 10.0], "cif": [0.0, cif_bits, cif_bits]}
     given = dict(
         model=[
@@ -88,14 +88,15 @@ def planned(cif_bits: float) -> dict[str, Any]:
         prior_bits=-5.0,
         floor=-7.0,
         generators=[
-            dict(g=0, name="person_name", shares=["name_fold"], cost=100),
-            dict(g=1, name="customer_id_deletions", shares=["cif_del1"], cost=1),
+            dict(g=0, name="name", parts=["name"], cost=100, gated=False),
+            dict(g=1, name="cif_typo", parts=["cif_typo"], cost=1, gated=cif_gated),
         ],
         levels=[
-            dict(comparison="name", gamma=2, variant=0, sure=["name_fold"], likely=[]),
-            dict(comparison="cif", gamma=2, variant=0, sure=["cif", "cif_del1"], likely=[]),
-            dict(comparison="cif", gamma=1, variant=0, sure=["cif_del1"], likely=[]),
+            dict(comparison="name", gamma=2, variant=0, sure=["name"], likely=[]),
+            dict(comparison="cif", gamma=2, variant=0, sure=["cif", "cif_typo"], likely=[]),
+            dict(comparison="cif", gamma=1, variant=0, sure=["cif_typo"], likely=[]),
         ],
+        held=[dict(name=True, cif=True, n=10)],
     )
     choice: dict[str, Any] = json.loads(plan_keys.plan(json.dumps(given)))
     return choice
@@ -105,7 +106,7 @@ def test_a_key_on_a_field_that_weighs_something_is_kept() -> None:
     """It lists the pairs no other key surely lists."""
     choice = planned(cif_bits=3.0)
 
-    assert [key["name"] for key in choice["kept"]] == ["person_name", "customer_id_deletions"]
+    assert [key["name"] for key in choice["kept"]] == ["name", "cif_typo"]
     assert choice["left_out"] == []
 
 
@@ -114,5 +115,60 @@ def test_a_key_on_a_field_that_weighs_nothing_is_left_out() -> None:
     by chance."""
     choice = planned(cif_bits=0.0)
 
-    assert [key["name"] for key in choice["kept"]] == ["person_name"]
-    assert choice["left_out"] == ["customer_id_deletions"]
+    assert [key["name"] for key in choice["kept"]] == ["name"]
+    assert choice["left_out"] == ["cif_typo"]
+
+
+def test_a_key_whose_blocks_the_gate_may_skip_is_not_counted_on_where_another_lists_the_pairs() -> None:
+    """A pair that only a skipped block holds would be lost. The name's key lists every pair of one name."""
+    ways = {gated: planned(cif_bits=3.0, cif_gated=gated)["lists"] for gated in (False, True)}
+
+    assert ways[True]["cif_typo"] < ways[False]["cif_typo"]
+    assert ways[True]["name"] == ways[False]["name"]
+
+
+@pytest.mark.parametrize(
+    ("cost", "kept"),
+    [
+        (dict(a=10, b=10, ab=15, abc=100, c=1), {"ab", "c"}),  # one key for two cases costs less than two
+        (dict(a=10, b=10, ab=30, abc=100, c=1), {"a", "b", "c"}),
+        (dict(a=10, b=10, ab=30, abc=20, c=1), {"abc"}),
+        (dict(a=0, b=0, ab=0, abc=0, c=0), {"abc"}),  # of keys that list nothing, the fewest
+    ],
+)
+def test_the_cheapest_keys_that_list_every_case_together_are_kept(cost: dict[str, float], kept: set[str]) -> None:
+    """The cheapest key of each case alone would keep a, b and c every time."""
+    cases = [tuple(sorted(n for n in cost if case in n)) for case in "abc"]
+
+    assert plan_keys.cheapest_set(cases, cost) == kept
+
+
+def test_fields_that_no_two_records_hold_together_are_not_planned_for() -> None:
+    held = [
+        dict(name=True, company=False, n=9),
+        dict(name=False, company=True, n=9),
+        dict(name=True, company=True, n=1),
+    ]
+
+    together = plan_keys.fields_together(held, ["name", "company"])
+
+    assert together == {frozenset(), frozenset({"name"}), frozenset({"company"})}
+
+
+@pytest.mark.parametrize(
+    ("levels", "others", "added"),
+    [
+        (dict(name=6), 0.0, {"rare_name"}),  # nothing but the name speaks for the pair
+        (dict(name=6, birth=2), 14.0, set()),
+        (dict(name=6, address=2), 14.0, {"name_if_address"}),
+        (dict(name=5), 0.0, set()),  # only the same name weighs by how rare it is
+    ],
+)
+def test_a_pair_shares_a_part_that_holds_under_a_condition(
+    levels: dict[str, int], others: float, added: set[str]
+) -> None:
+    weights = {"name": 15.0} | {c: others for c in levels if c != "name"}
+
+    atoms = plan_keys.with_conditions(frozenset({"name"}), levels, weights)
+
+    assert atoms == {"name"} | added

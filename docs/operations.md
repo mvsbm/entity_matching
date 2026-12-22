@@ -195,6 +195,8 @@ GUI prints.
 - **The threshold** is the user's choice, and a higher threshold lists fewer pairs. A run keeps no pair below 4 points
   (`keep_from` in `nayose/config.toml`). `--sample N` lists at most N pairs, as many from each band of points. Once
   people decide them, report.txt shows how many pairs of each band are matches.
+- **The keys** are chosen by each build for its own records. If you add records that fill a field that was empty in every
+  record before, build again, so that nayose also plans for that field.
 
 Two more jobs add new records and look up one record:
 

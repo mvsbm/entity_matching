@@ -201,8 +201,8 @@ it maps DuckDB's types to BigQuery's.
 | [`model`](#model) | level of a comparison | `comparison`, `gamma` | |
 | [`fit`](#fit) | build: one row | | |
 | [`rule_keys`](#rule_keys) | rule key of a record | `i`, `key`, `id` | `key` |
-| [`every_key`](#every_key) | key of a record, of a generator the key plan kept | `g`, `key`, `id` | `key` |
-| [`planned_keys`](#planned_keys) | generator the key plan kept | `g` | |
+| [`every_key`](#every_key) | key of a record, of a generator in `planned_keys` | `g`, `key`, `id` | `key` |
+| [`planned_keys`](#planned_keys) | generator whose keys the index holds | `g` | |
 | [`name_counts`](#name_counts) | name | `person_name` | `person_name` |
 | [`cands`](#cands) | candidate pair of the latest batch | `l`, `r` | |
 | [`scored`](#scored) | pair the run kept, of any batch | `id_l`, `id_r` | |
@@ -235,8 +235,7 @@ comparisons read.
 | `person_name__kana_fold`, `given_name__kana_fold` | STRING | the name with its kana folded (`config.toml`'s folding) |
 | `company_name__nfkc_strip_legal_form_kana_fold` | STRING | the company name in NFKC, its legal form cut off, its kana folded |
 | `addresses__address` | ARRAY of STRING | each address in NFKC, 丁目, 番地 and 号 as hyphens, cut after its number, without spaces or prefecture |
-| `addresses__address_first3`, `postal_codes__first3` | ARRAY of STRING | the first three characters of each address copy and of each postal code |
-| `any_name__initial` | STRING | the name's first character |
+| `addresses__address_first3` | ARRAY of STRING | the first three characters of each address copy |
 | `person_name__kana_fold_long_vowel` | STRING | the folded name with its long vowels written one way (オオ as オウ, エエ as エイ) |
 | `person_name__kana_fold_long_vowel_last3` | STRING | that name's last three characters |
 | `person_name__kana_fold_one_byte` | STRING | where the folded name is katakana alone: one byte per character, what the edit distances count |
@@ -321,7 +320,8 @@ With `every_key`, the index that updates and lookups read by key.
 
 | Column | Type | Holds |
 |---|---|---|
-| `g` | INT64 | a generator the build's key plan kept: updates and lookups make only these keys |
+| `g` | INT64 | a generator whose keys the index holds: updates and lookups make only these keys |
+| `lists` | BOOL | whether the build's key plan kept it, so that builds and updates list pairs by it. The others are there for a lookup by a name, a company, a birth date or a phone alone |
 
 ### `name_counts`
 

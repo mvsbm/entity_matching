@@ -45,7 +45,6 @@ def test_the_sections_on_keys_show_counts_and_no_record_s_value(engine: DuckDB, 
         "FILLED TOGETHER",
         "SHAPES",
         "KEYS",
-        "TRIAL KEYS",
         "MISSED",
         "DIFFERENCES",
         "CONFUSED",
@@ -74,14 +73,6 @@ def test_a_match_the_run_did_not_list_is_counted_as_missed(without_its_matches: 
     assert found == missed
     assert 0 < keyed < missed
     assert f"the run listed 0; a key holds {keyed:,}" in text
-
-
-def test_each_trial_key_is_measured_by_the_matches_it_would_add(without_its_matches: DuckDB) -> None:
-    text = "\n".join(reporting.report_trials(without_its_matches, method.config(), EVERY, A_MATCH))
-
-    added = "SELECT COUNT(DISTINCT (l, r)) FROM trial_pairs WHERE points >= 6 AND named AND NOT kept"
-    assert [trial for trial in reporting.TRIALS if f"\n  {trial} " not in text] == []
-    assert without_its_matches.value(added) > 0
 
 
 @pytest.mark.parametrize(

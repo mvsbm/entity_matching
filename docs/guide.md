@@ -77,19 +77,22 @@ it counts for nothing either way.
 Comparing 500 billion pairs is out of reach, so nayose compares only records that share a **key**: a value made from
 their fields. Records with the same key form a **block**, and the pairs inside blocks are the candidates.
 
-- **29 generators** each make one kind of key (`generators` in `score.sql`). Examples are the customer ID, the phone
-  number, and the given name together with the postal code. A record has a key for each of its phones, addresses and
-  customer IDs, so two records that share any of them share a key.
-- **Six of them forgive a typo.** They make a key from the value with each character left out in turn. For example,
-  マエハラアサ without ラ is マエハアサ. So records A and B share a key, though their names differ.
-- **The key plan uses only the keys that are needed.** It lists every combination of levels that could reach the floor
-  (4 points), and keeps the cheapest generator that lists each. On the train split it uses 25. A few
-  combinations have no key, such as two records that share an address and nothing else: report.txt names them, under
-  COVERAGE.
+- **49 generators** each make one kind of key (`key_generators` in `score.sql`). A key is made of one or two **parts**,
+  such as the phone number, or the given name and the postal code. A record has a key for each of its phones, addresses
+  and customer IDs, so two records that share any of them share a key.
+- **Some parts forgive a typo.** They are the value with each character left out in turn. For example, マエハラアサ
+  without ラ is マエハアサ. So the names of records A and B share a part, though they differ.
+- **Each build chooses its own keys.** The **key plan** takes every combination of levels that can reach the floor (4
+  points) with this file's weights, among the fields that its records hold together. Then it counts how many pairs each
+  generator would list, and keeps the cheapest set of generators that lists every combination. On the train split it
+  keeps 22. A few combinations have no key, such as two slightly similar names at two close addresses: report.txt names
+  them, under COVERAGE.
+- **A name alone is a key only if few records hold it.** A common name can't reach the floor without another field, so
+  its pairs are listed by that other field.
 - **Big blocks are checked first.** A block of 64 records or more is listed only if a sample of its pairs holds a pair
   worth keeping. A block of more than 2,000 records is never listed.
 
-On the train split, this leaves 65,168 candidates of 488 million pairs. They hold 82% of the true pairs. Most of
+On the train split, this leaves 564,398 candidates of 488 million pairs. They hold 88% of the true pairs. Most of
 the others share no field, and their names don't look alike.
 
 ## 4. Recognize the near-certain pairs
@@ -183,8 +186,8 @@ every true pair that a list holds, and no other pair.
 
 | Listed from | Pairs to read | True | One household | Wrong | Recall |
 |---|---|---|---|---|---|
-| 4 points | 1,147 | 1,125 | 18 | 4 | 50% |
-| 6 points | 1,087 | 1,074 | 9 | 4 | 47% |
+| 4 points | 1,151 | 1,129 | 18 | 4 | 50% |
+| 6 points | 1,089 | 1,076 | 9 | 4 | 48% |
 | 10 points | 841 | 832 | 9 | 0 | 37% |
 
 **Recall** is the share of all true pairs that end up together. [The benchmark](../reports/benchmark.md) has every
