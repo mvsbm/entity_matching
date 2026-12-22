@@ -251,10 +251,12 @@ typed AS (  -- the values that …_typo parts are made of
   UNION ALL SELECT id, 'cif_typo', cif FROM keyed, UNNEST(customer_ids) AS cif WHERE cif_weighs
 ),
 typos AS (
-  SELECT id, part, i > LENGTH(x) AS whole, SUBSTR(x, 1, i - 1) || SUBSTR(x, i + 1) AS v,
-         COUNT(*) OVER (PARTITION BY id, part, x) AS made
-  FROM typed, UNNEST(GENERATE_ARRAY(1, LENGTH(x) + 1)) AS i
-  WHERE i = 1 OR i > LENGTH(x) OR SUBSTR(x, i - 1, 1) <> SUBSTR(x, i, 1)
+  SELECT id, part, i > LENGTH(x) AS whole, SUBSTR(x, 1, i - 1) || SUBSTR(x, i + 1) AS v, ARRAY_LENGTH(cuts) AS made
+  FROM (SELECT id, part, x,  -- cuts: the places whose character is left out, and one past the end for the whole value
+               ARRAY(SELECT i FROM UNNEST(GENERATE_ARRAY(1, LENGTH(x) + 1)) AS i
+                     WHERE i = 1 OR i > LENGTH(x) OR SUBSTR(x, i - 1, 1) <> SUBSTR(x, i, 1)) AS cuts
+        FROM typed),
+    UNNEST(cuts) AS i
 ),
 parts AS (
   SELECT id, p.part, p.v, 1 AS same
