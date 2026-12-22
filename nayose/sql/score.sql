@@ -377,7 +377,7 @@ planned AS (
   SELECT plan_keys(TO_JSON_STRING(STRUCT(
     (SELECT ARRAY_AGG(STRUCT(comparison, gamma, label,  -- the same name at its most, as two records hold it
                               IF(comparison = 'name' AND gamma = 6, (SELECT name_most FROM level_bits), bits) AS bits)
-                      ORDER BY position, gamma DESC) FROM model) AS model,
+                      ORDER BY position DESC, gamma) FROM model) AS model,
     (SELECT prior_bits FROM level_bits) AS prior_bits, @keep_from AS floor,
     (SELECT ARRAY_AGG(STRUCT(gen.g AS g, gen.name AS name, gen.shares AS shares, COALESCE(costs.cost, 0) AS cost)
                       ORDER BY gen.g)
