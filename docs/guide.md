@@ -4,8 +4,8 @@
 
 This explanation is for anyone who wants to know how nayose decides which records match, and why each step is needed.
 It assumes no background, and it takes the steps in the order in which a build applies them. The numbers come from
-generated records, whose true answers are known. Unless another file is named, they come from its train split of
-31,226 records.
+generated records, whose true answers are known, with one value per field (`more = {}` in `config/generator.toml`).
+Unless another file is named, they come from its train split of 31,226 records.
 
 ## The task
 

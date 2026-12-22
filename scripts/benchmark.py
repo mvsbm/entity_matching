@@ -36,6 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "data" / "artifacts" / "benchmark"
 LINE = float(method.config()["lookup"]["likely_from"])  # the method's design threshold, in points
 SPEC, SPLIT = load_spec()
+SPEC = replace(SPEC, more={})  # one value per field, as in every report so far
 PERSONS, COMPANIES, TOWNS = load_reference()
 
 

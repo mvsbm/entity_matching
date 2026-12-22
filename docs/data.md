@@ -401,6 +401,9 @@ data/labels/<split>.parquet              each record's entity and household
 `--entities`, `--seed` and `--out DIR` write one unsplit `records.parquet` and `labels.parquet` instead. The tests and
 the benchmark generate their own records.
 
+A record can hold several phones, addresses and customer numbers. The setting `more` says how many a record holds beside
+its current one, and the columns of these values are then lists.
+
 The generator makes clear duplicates rare (`config/generator.toml`), and it prints how rare. Of its 11,950 true pairs
 (41,578 entities, 52,115 records):
 
