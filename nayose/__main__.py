@@ -66,7 +66,7 @@ class NothingNew(Exception):
 # together). The job's own seconds, kept in the folder's timings.json, replace them the next time.
 PROFILE = {
     "report": 3.55,
-    "fit.sql: u_sampled": 1.9,
+    "fit.sql: u_sampled": 2.9,
     "score.sql: made_keys": 1.27,
     "fit.sql: u_one_edit": 0.99,
     "records.sql: records #2": 0.9,
