@@ -54,12 +54,16 @@ The values as given are kept beside the copies.
 A comparison gives each pair a **level**: the first that holds, from the top. Fields that say one thing share one
 comparison, such as an address, its code and its postal code. So one agreement isn't counted three times.
 
+A record can hold several phones, addresses and customer IDs. nayose then compares every value of one record with every
+value of the other, and the pair gets the best level that any two of them reach. It counts once, however many values
+the records share, because the phones of one customer aren't independent evidence.
+
 | Comparison | Levels, the strongest first |
 |---|---|
 | name | exact · equal once folded · same reading · very similar once folded (0.95) · same given name · similar (0.75) · else |
 | company | exact · similar (0.8) · else |
 | address | same address or address code · within two characters · same postal code · else |
-| phone | exact · another number of the two phone lists · one digit off · else |
+| phone | exact · one digit off · else |
 | cif (the customer ID) | exact · one digit off · else |
 | birth (the birth date) | exact · one digit off · else |
 
@@ -73,18 +77,19 @@ it counts for nothing either way.
 Comparing 500 billion pairs is out of reach, so nayose compares only records that share a **key**: a value made from
 their fields. Records with the same key form a **block**, and the pairs inside blocks are the candidates.
 
-- **30 generators** each make one kind of key (`generators` in `score.sql`). Examples are the customer ID, the phone
-  number, and the given name together with the postal code.
+- **29 generators** each make one kind of key (`generators` in `score.sql`). Examples are the customer ID, the phone
+  number, and the given name together with the postal code. A record has a key for each of its phones, addresses and
+  customer IDs, so two records that share any of them share a key.
 - **Six of them forgive a typo.** They make a key from the value with each character left out in turn. For example,
   マエハラアサ without ラ is マエハアサ. So records A and B share a key, though their names differ.
 - **The key plan uses only the keys that are needed.** It lists every combination of levels that could reach the floor
-  (−3 points), and keeps the cheapest generator that lists each. On the train split it uses all 30. A few
+  (−3 points), and keeps the cheapest generator that lists each. On the train split it uses 25. A few
   combinations have no key, such as two records that share an address and nothing else: report.txt names them, under
   COVERAGE.
 - **Big blocks are checked first.** A block of 64 records or more is listed only if a sample of its pairs holds a pair
   worth keeping. A block of more than 2,000 records is never listed.
 
-On the train split, this leaves 5.5 million candidates of 488 million pairs. They hold 84% of the true pairs. Most of
+On the train split, this leaves 1.47 million candidates of 488 million pairs. They hold 83% of the true pairs. Most of
 the others share no field, and their names don't look alike.
 
 ## 4. Recognize the near-certain pairs
@@ -113,13 +118,12 @@ level it asks two questions:
 - **m:** if the two records are one customer, how often does this level occur?
 - **u:** if they are two customers, how often does it occur by chance?
 
-The level's weight is log₂(m / u), in **bits**, and each bit doubles the odds. What the model learned for the phone
-(a generated record holds one phone, so another number of a list never occurs):
+The level's weight is log₂(m / u), in **bits**, and each bit doubles the odds. What the model learned for the phone:
 
 | Level | m: one customer | u: two customers | Bits |
 |---|---|---|---|
 | exact | 0.347 | 1 in 9,428 | +11.68 |
-| one digit off | 0.061 | 1 in 277 | +4.07 |
+| one digit off | 0.061 | 1 in 277 | +4.08 |
 | else | 0.584 | 0.996 | −0.77 |
 
 Both can be checked by hand: two random four-digit numbers agree once in 10,000 times, and differ in one digit 36 times
@@ -127,10 +131,10 @@ in 10,000. A pair's **points** are the sum, from a start that says how rare a ma
 
 | Evidence | Level | Bits |
 |---|---|---|
-| before looking | one pair in 48,238 is a match | −15.56 |
+| before looking | one pair in 48,239 is a match | −15.56 |
 | name | very similar once folded | +13.75 |
-| address | same address | +13.79 |
-| phone | one digit off | +4.07 |
+| address | same address | +13.78 |
+| phone | one digit off | +4.08 |
 | customer ID | else | −0.04 |
 | company, birth date | missing | 0 |
 | **points** | | **+16.01** |

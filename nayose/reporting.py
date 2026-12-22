@@ -476,11 +476,11 @@ KEYED = {  # each field a key or a comparison reads: its column as records holds
     "name": ("person_name", "person_name__kana_fold"),
     "given": ("given_name", "given_name__kana_fold"),
     "company": ("company_name", "company_name__nfkc_strip_legal_form_kana_fold"),
-    "address": ("address", "address__address"),
-    "addr_code": ("address_code", "address_code"),
-    "postal": ("postal_code", "postal_code"),
-    "phone": ("phone", "phone"),
-    "cif": ("customer_id", "customer_id"),
+    "address": ("address", "addresses__address"),
+    "addr_code": ("address_code", "address_codes"),
+    "postal": ("postal_code", "postal_codes"),
+    "phone": ("phone", "phones"),
+    "cif": ("customer_id", "customer_ids"),
     "birth": ("birth_date", "birth_date"),
 }
 KINDS = (
@@ -500,7 +500,14 @@ KINDS = (
     "2 edits",
     "3 or more edits",
 )
-WIDE = ("postal_code", "phone", "address_code", "birth_date")  # MISSED's probe: each field alone, wider than any key
+LISTED = ("address", "addr_code", "postal", "phone", "cif")  # those of KEYED that the keys read from a record's list
+# MISSED's probe: each field alone, wider than any key, and where a record's values of it are
+WIDE = {
+    "postal_code": "UNNEST(postal_codes)",
+    "phone": "UNNEST(phones)",
+    "address_code": "UNNEST(address_codes)",
+    "birth_date": "UNNEST([birth_date])",
+}
 READ = 20_000  # shortcut: DIFFERENCES reads this many matches, by hash; raise it if a kind's share is too rough
 AT_LEAST = 20  # shortcut: a shape or a confusion shown needs this many values, so none points to a record; never lower
 SHOWN = 12  # shortcut: the most sets, patterns and confusions a section lists; raise it if the rest matter
@@ -816,7 +823,10 @@ def report_missed(engine: DuckDB, sample: int, points: float) -> list[str]:
     by hash with every record sharing a field of WIDE, and levels and scores the pairs as score.sql does. A missed
     match a key holds sits in a block the gate skipped; the others no key holds, by their levels. O(S·B) for B
     records a WIDE block."""
-    keys = " UNION ALL ".join(f"SELECT '{f}' AS wide, {f} AS key, id FROM records WHERE {f} IS NOT NULL" for f in WIDE)
+    keys = " UNION ALL ".join(
+        f"SELECT '{f}' AS wide, key, id FROM records, {values} AS key WHERE key IS NOT NULL"
+        for f, values in WIDE.items()
+    )
     engine.run(
         f"""CREATE OR REPLACE TEMP TABLE probe AS
       WITH k AS ({keys}), s AS (SELECT id FROM records ORDER BY er_hash(id) LIMIT @sample),
@@ -896,7 +906,11 @@ def report_differences(engine: DuckDB) -> list[list[str]]:
     """Return DIFFERENCES: how the two records of a match differ, field by field (READ matches by hash, and the missed
     matches no key holds); and CONFUSED: the characters that replace each other in them, as the keys read them."""
     columns = ", ".join(
-        f"x.{a} AS {k}_a, y.{a} AS {k}_b, COALESCE(x.{b}, '') AS {k}_x, COALESCE(y.{b}, '') AS {k}_y"
+        # a value both hold is the same; else the first of each record's values stands for them
+        f"x.{a} AS {k}_a, IF(list_has_any(x.{b}, y.{b}), x.{a}, y.{a}) AS {k}_b, "
+        f"COALESCE(x.{b}[1], '') AS {k}_x, COALESCE(y.{b}[1], '') AS {k}_y"
+        if k in LISTED
+        else f"x.{a} AS {k}_a, y.{a} AS {k}_b, COALESCE(x.{b}, '') AS {k}_x, COALESCE(y.{b}, '') AS {k}_y"
         for k, (a, b) in KEYED.items()
     )
     pairs = engine.con.execute(f"""

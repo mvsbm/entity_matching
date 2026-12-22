@@ -151,8 +151,22 @@ def test_the_check_of_a_wrong_file_finds_no_field_in_it(page: Page, tmp_path: Pa
 
     checked = page.ask("check", path=str(tmp_path / "wrong.parquet"))
 
-    assert {f: x["filled"] for f, x in checked["fields"].items() if x["filled"]} == {"id": 2}
+    assert {f: x["filled"] for f, x in checked["fields"].items() if x["filled"]} == {"id": 1}
     assert checked["repeated"] == 1
+
+
+def test_the_check_of_a_file_counts_a_record_once_whatever_its_lists_hold(page: Page, tmp_path: Path) -> None:
+    lists = {
+        "CONT_ID": ["1", "2"],
+        "PHONE_NUM": [["0311111111", "0322222222"], None],
+        "CIF_ID": [[None, "11111111"], []],
+    }
+    pq.write_table(pa.table(lists), tmp_path / "lists.parquet")
+
+    checked = page.ask("check", path=str(tmp_path / "lists.parquet"))
+
+    assert (checked["rows"], checked["repeated"]) == (2, 0)
+    assert checked["fields"]["phone"]["filled"] == checked["fields"]["customer_id"]["filled"] == 1
 
 
 def test_a_file_that_is_no_parquet_is_refused(page: Page, tmp_path: Path) -> None:
@@ -259,57 +273,6 @@ def test_a_threshold_a_run_cannot_give_is_refused(page: Page, threshold: str, sa
     assert said in refused["error"]
 
 
-# ---------- every value of a record ----------
-
-
-def test_every_value_of_a_record_is_read_as_the_run_reads_the_first(tmp_path: Path) -> None:
-    """One number written two ways is one value, and a dummy value of the run is none."""
-    records = {
-        "CONT_ID": ["1", "2", "3"],
-        "PHONE_NUM": [["03-1234-5678", "0312345678", "0355550000", "0399999999"], ["0355550000"], ["0300000003"]],
-        "CIF_ID": [["11111111"], None, None],
-        "STD_ADDRESS": [None, ["東京都港区芝1-1", None, "大阪府大阪市北区梅田2-2"], None],
-    }
-    pq.write_table(pa.table(records), tmp_path / "in.parquet")
-
-    held = gui.every_value([tmp_path / "in.parquet"], ["1", "2"], {("phone", "0399999999")})
-
-    assert held.keys() == {"1", "2"}
-    assert held["1"]["phone"] == ["0312345678", "0355550000"]
-    assert held["1"]["customer_id"] == ["11111111"]
-    assert held["2"]["address"] == ["東京都港区芝1-1", "大阪府大阪市北区梅田2-2"]
-
-
-def test_the_values_come_from_the_run_s_file_and_a_run_without_one_takes_it(page: Page, population_file: Path) -> None:
-    record = page.listed()[0]["id_l"]
-    (page.server.out / "sources.json").unlink()
-    without = page.ask("values", ids=[record])["values"]
-
-    page.ask("source", path=str(population_file))
-
-    assert without == {}
-    assert page.ask("values", ids=[record])["values"][record]["phone"]
-    assert page.ask("state")["sources"] == dict(files=[str(population_file.resolve())], missing=[])
-
-
-def test_a_file_of_other_records_is_refused_as_the_run_s(page: Page, tmp_path: Path) -> None:
-    pq.write_table(
-        pa.table({"CONT_ID": ["none of them"], "STD_ADDRESS": ["東京都港区芝1-1"]}), tmp_path / "other.parquet"
-    )
-
-    status, refused = page.call("source", dict(path=str(tmp_path / "other.parquet")))
-
-    assert status == 400
-    assert "holds none of the run's records" in refused["error"]
-
-
-def test_a_file_that_moved_is_missing(page: Page) -> None:
-    (page.server.out / "sources.json").write_text('["/moved/away.parquet"]', encoding="utf-8")
-
-    assert page.ask("state")["sources"]["missing"] == ["/moved/away.parquet"]
-    assert page.ask("values", ids=["1"])["values"] == {}
-
-
 # ---------- look up, and save ----------
 
 
@@ -393,17 +356,13 @@ def test_the_part_where_two_values_differ_is_marked(a: str, b: str, parts: list[
     assert evaluated(f"marked({json.dumps(a)}, {json.dumps(b)})") == parts
 
 
-def test_a_value_that_both_records_hold_and_the_score_did_not_read_is_named() -> None:
-    pair = dict(phone_l="1", phone_r="2", phone="else")
-    left, right = dict(phone=["1", "3"]), dict(phone=["2", "3"])
+def test_a_value_that_both_records_hold_is_shown_first() -> None:
+    pair = dict(phone_l="1 | 3", phone_r="2 | 3", address_l="東京都 | 大阪府", address_r=None)
 
-    several = evaluated(f"several('phone', 'phone', {json.dumps(pair)}, {json.dumps(left)}, {json.dumps(right)})")
-    scored = evaluated(
-        f"several('phone', 'phone', {json.dumps(pair | dict(phone='another number'))}, {json.dumps(left)}, null)"
-    )
+    phone, address = (evaluated(f"several('{field}', {json.dumps(pair)})") for field in ("phone", "address"))
 
-    assert several == dict(others=[["3"], ["3"]], all=[["1", "3"], ["2", "3"]], both=["3"], unscored=True)
-    assert (scored["both"], scored["unscored"]) == ([], False)
+    assert phone == dict(all=[["1", "3"], ["2", "3"]], both=["3"], top=["3", "3"], others=[["1"], ["2"]])
+    assert address == dict(all=[["東京都", "大阪府"], []], both=[], top=["東京都", None], others=[["大阪府"], []])
 
 
 def test_a_pair_s_rows_and_the_rest_add_up_to_its_points(page: Page) -> None:

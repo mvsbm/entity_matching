@@ -31,6 +31,7 @@ from nayose.method import COMPARISONS, LEAD, WRITE, InputError, Values, values_o
 
 QUERY = "￿asked"  # the ID of a record typed in: no record has it, and it sorts after every ID
 SHOWN = ("full_name", "person_name", "company_name", "address", "postal_code", "phone", "birth_date", "customer_id")
+LISTS = {"address": "addresses", "postal_code": "postal_codes", "phone": "phones", "customer_id": "customer_ids"}
 # A statement that only reads, or makes a temporary function, or makes a temporary table in a form WRITE doesn't read:
 # score.sql's CREATE TEMP TABLE IF NOT EXISTS block_size, which copy_run has made already
 READ_OR_TEMP = re.compile(
@@ -168,8 +169,9 @@ def found(own: Engine, asked: Asked, at_least: float) -> Found:
         oversized=int(c["score"]["oversized"]),
         stored=asked.record is not None,
     )
+    shown = ", ".join(f"shown_list({LISTS[f]}) AS {f}" if f in LISTS else f for f in SHOWN)
     return (
-        own.frame(f"SELECT {', '.join(SHOWN)} FROM records WHERE id = @id", {"id": asked.id}).iloc[0],
+        own.frame(f"SELECT {shown} FROM records WHERE id = @id", {"id": asked.id}).iloc[0],
         own.frame("SELECT * FROM candidates ORDER BY points DESC, id"),
         own.frame("SELECT * FROM entities ORDER BY rule IS NULL, ROUND(points, 2) DESC, points DESC, id"),
         own.frame("SELECT * FROM checked ORDER BY position"),

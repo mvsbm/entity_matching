@@ -25,12 +25,13 @@
 --    the run's first.
 CREATE TABLE IF NOT EXISTS records (
   id STRING, given_name STRING, any_name STRING, address STRING, address_code STRING, postal_code STRING,
-  prefecture STRING, town_code STRING, city STRING, phone STRING, other_phone STRING, customer_id STRING,
-  birth_date STRING,
-  full_name STRING, person_name STRING,
-  company_name STRING, person_name__kana_fold STRING, company_name__nfkc_strip_legal_form_kana_fold STRING,
-  address__address STRING, postal_code__first3 STRING, any_name__initial STRING, given_name__kana_fold STRING,
-  address__address_first3 STRING,
+  prefecture STRING, town_code STRING, city STRING, phone STRING, customer_id STRING, birth_date STRING,
+  full_name STRING, person_name STRING, company_name STRING,
+  phones ARRAY<STRING>, customer_ids ARRAY<STRING>, address_codes ARRAY<STRING>, addresses ARRAY<STRING>,
+  postal_codes ARRAY<STRING>, prefectures ARRAY<STRING>, addresses__address ARRAY<STRING>,
+  addresses__address_first3 ARRAY<STRING>, postal_codes__first3 ARRAY<STRING>,
+  person_name__kana_fold STRING, company_name__nfkc_strip_legal_form_kana_fold STRING,
+  any_name__initial STRING, given_name__kana_fold STRING,
   person_name__kana_fold_long_vowel STRING, person_name__kana_fold_one_byte STRING,
   person_name__kana_fold_long_vowel_last3 STRING, person_name__kana_fold_letters_lo INT64,
   person_name__kana_fold_letters_hi INT64, customer STRING, batch INT64
@@ -44,13 +45,14 @@ CREATE OR REPLACE TEMP TABLE this_batch AS SELECT COALESCE(MAX(batch) + 1, 0) AS
 -- 1. This section sets aside the rows that can't be resolved. A row is set aside if it has no ID, if its ID is already
 --    in the run, or if another row gives its ID with different fields. An ID that is empty or whitespace alone, as
 --    Python counts whitespace, is no ID. Rows are compared as mapped: two rows of an ID that differ only in columns
---    the mapping doesn't read are one record. Since an ID already in the run is set aside, a batch given twice adds
---    no record the second time. Every row of an ID with different fields is set aside, because the run can't tell
---    which row is right.
+--    the mapping doesn't read are one record. A record has a row for each item of its lists (mapping.sql), so two of
+--    an ID's rows differ if they give one item differently, or a different number of items. Since an ID already in
+--    the run is set aside, a batch given twice adds no record the second time. Every row of an ID with different
+--    fields is set aside, because the run can't tell which row is right.
 --    flagged holds each ID set aside, with its reason. A missing ID is CHR(31), which read_value removes from a value.
 CREATE OR REPLACE TEMP TABLE flagged AS
 WITH mapped_once AS (SELECT DISTINCT * FROM mapped),  -- each record once
-twice AS (SELECT id FROM mapped_once WHERE id IS NOT NULL GROUP BY id HAVING COUNT(*) > 1)
+twice AS (SELECT id FROM mapped_once WHERE id IS NOT NULL GROUP BY id, item HAVING COUNT(*) > 1)
 SELECT DISTINCT COALESCE(id, CHR(31)) AS id,
   CASE WHEN id IS NULL OR blank(id) THEN 'no ID'
        WHEN id IN (SELECT id FROM records) THEN 'already in the run'
@@ -84,7 +86,7 @@ SELECT given_row.*, CAST(NULL AS STRING) AS reason FROM input AS given_row WHERE
 --    kana_fold writes voiced kana as unvoiced, small kana as large, and ー as ウ (@kana_fold_from to @kana_fold_to).
 
 CREATE OR REPLACE TEMP TABLE standardized AS
-WITH admitted AS (  -- Each record that isn't set aside is admitted once.
+WITH admitted AS (  -- Each item of a record that isn't set aside is admitted once.
   SELECT DISTINCT m.*
   FROM mapped AS m
   WHERE m.id IS NOT NULL
@@ -92,7 +94,7 @@ WITH admitted AS (  -- Each record that isn't set aside is admitted once.
     AND m.id NOT IN (SELECT id FROM flagged)
 )
 SELECT
-  id,
+  id, item,
   NULLIF(REGEXP_REPLACE(TRANSLATE(nfkc(full_name), @hiragana, @katakana), r'[\s\x{3000}]+', ''), '') AS full_name,
   NULLIF(REGEXP_REPLACE(TRANSLATE(nfkc(person_name), @hiragana, @katakana), r'[\s\x{3000}]+', ''), '') AS person_name,
   NULLIF(REGEXP_REPLACE(TRANSLATE(nfkc(given_name), @hiragana, @katakana), r'[\s\x{3000}]+', ''), '') AS given_name,
@@ -106,7 +108,6 @@ SELECT
   NULLIF(town_code, '') AS town_code,
   NULLIF(city, '') AS city,
   NULLIF(REGEXP_REPLACE(nfkc(phone), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS phone,
-  NULLIF(REGEXP_REPLACE(nfkc(other_phone), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS other_phone,
   NULLIF(REGEXP_REPLACE(nfkc(customer_id), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS customer_id,
   -- padded: twice, as one pass leaves a part whose separator before it the last match took
   NULLIF(REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(nfkc(birth_date), r'([^0-9])([0-9])([^0-9]|$)', r'\10\2\3'),
@@ -115,21 +116,33 @@ SELECT
 FROM admitted;
 
 
+-- record_values holds each value of the fields that a record can hold several of, once per record, however many of its
+-- items give it. place is its first item, and tells the order of a record's values.
+CREATE OR REPLACE TEMP TABLE record_values AS
+SELECT id, f.field, f.value, MIN(item) AS place
+FROM standardized, UNNEST([
+  STRUCT('phone' AS field, phone AS value), STRUCT('customer_id', customer_id), STRUCT('address_code', address_code),
+  STRUCT('address', address), STRUCT('postal_code', postal_code), STRUCT('prefecture', prefecture)
+]) AS f
+WHERE f.value IS NOT NULL
+GROUP BY id, f.field, f.value;
+
+
 -- 3. A name counts once, even if it is in two fields. If a person field and the company field hold the same name
 --    as the company comparison reads it, without a legal form (@legal_regex) once kana_fold is applied, or one of the
 --    two begins the other (a column cut short), the name is one piece of evidence. So it is when one column is mapped
 --    to both, or when an organization's record holds its name in the person columns with its legal form and in
 --    its own column without. It is kept in the company field if that holds a written legal form, and in the
 --    person fields otherwise, there the longer of the two (the company's if neither is), where person_name weighs it
---    by how many records hold it. sided holds each record once, with each name in its one field, its customer and
---    its batch.
+--    by how many records hold it. sided holds each record once, from its first item, with each name in its one
+--    field, its customer (its first customer ID, or its own ID if it has none) and its batch.
 CREATE OR REPLACE TEMP TABLE sided AS
 WITH read_as AS (
   SELECT *,
     NULLIF(TRANSLATE(REGEXP_REPLACE(full_name, @legal_regex, ''), @kana_fold_from, @kana_fold_to), '') AS f,
     NULLIF(TRANSLATE(REGEXP_REPLACE(person_name, @legal_regex, ''), @kana_fold_from, @kana_fold_to), '') AS p,
     NULLIF(TRANSLATE(REGEXP_REPLACE(company_name, @legal_regex, ''), @kana_fold_from, @kana_fold_to), '') AS c
-  FROM standardized
+  FROM standardized WHERE item = 0
 ),
 same AS (
   SELECT *,
@@ -139,14 +152,14 @@ same AS (
   FROM read_as
 )
 SELECT
-  id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, other_phone,
-  customer_id, birth_date,
+  id, given_name, any_name, town_code, city, birth_date,
   IF(same_full AND written, NULL, full_name) AS full_name,
   IF(same_person AND written, NULL, IF(same_person AND LENGTH(c) >= LENGTH(p), company_name, person_name))
     AS person_name,
   IF((same_full OR same_person) AND NOT written, NULL, company_name) AS company_name,
-  COALESCE('c' || customer_id, 'r' || id) AS customer, (SELECT batch FROM this_batch) AS batch
-FROM same;
+  COALESCE('c' || first_customer_id, 'r' || id) AS customer, (SELECT batch FROM this_batch) AS batch
+FROM same LEFT JOIN (SELECT id, MIN_BY(value, place) AS first_customer_id FROM record_values
+                     WHERE field = 'customer_id' GROUP BY id) USING (id);
 
 
 -- 4. A placeholder is a value held by so many records that it can't be one entity's, so it is no evidence. Every
@@ -170,30 +183,35 @@ FROM same;
 --    (Its customers only grow, so it holds as many as it did when found.) So a batch given twice changes nothing.
 --    A run placeholder stays one even where a build of the run's records would no longer find it. With @lookup, no
 --    placeholder is found and no count changes.
---    other_phone, a phone list's other number, is read as missing if it is a phone placeholder or the record's phone.
---    shortcut: other_phone isn't counted, so a number held only as records' other number is never a placeholder;
---    count it with phone if keys come to read it.
+--    A record counts once for each different value it holds of a field, so a dummy phone counts wherever a list holds
+--    it.
 -- known keeps the run's placeholders from before this batch, since placeholders is replaced below.
 CREATE OR REPLACE TEMP TABLE known AS SELECT * FROM placeholders;
 
 CREATE OR REPLACE TABLE placeholders AS
--- counted holds the run's records and the batch's, each with its customer ('c' and 'r' keep a customer ID and a
--- record ID apart). The run's records were written with the run's placeholders already blanked; the batch's are as
--- read. Each step below names the one before it once or twice, as BigQuery computes a WITH again where it is named.
+-- counted holds each value of the run's records and the batch's, with its record's customer ('c' and 'r' keep a
+-- customer ID and a record ID apart). The run's records were written with the run's placeholders already blanked; the
+-- batch's are as read. Each step below names the one before it once or twice, as BigQuery computes a WITH again where
+-- it is named.
 WITH counted AS (
-  SELECT person_name, company_name, address_code, address, phone, birth_date, customer_id, customer
-  FROM records WHERE NOT @lookup
+  SELECT f.field, f.value, customer
+  FROM (SELECT person_name, company_name, birth_date, customer FROM records WHERE NOT @lookup
+        UNION ALL SELECT person_name, company_name, birth_date, customer FROM sided),
+    UNNEST([STRUCT('person_name' AS field, person_name AS value), STRUCT('company_name', company_name),
+            STRUCT('birth_date', birth_date)]) AS f
   UNION ALL
-  SELECT person_name, company_name, address_code, address, phone, birth_date, customer_id, customer FROM sided
+  SELECT f.field, value, customer
+  FROM records,
+    UNNEST([STRUCT('phone' AS field, phones AS items), STRUCT('customer_id', customer_ids),
+            STRUCT('address_code', address_codes), STRUCT('address', addresses)]) AS f, UNNEST(f.items) AS value
+  WHERE NOT @lookup
+  UNION ALL
+  SELECT v.field, v.value, sided.customer FROM record_values AS v JOIN sided USING (id)
+  WHERE v.field IN ('phone', 'customer_id', 'address_code', 'address')
 ),
 value_counts AS (  -- Each field's values, with their records (n) and customers.
-  SELECT f.field, f.value, COUNT(*) AS n, COUNT(DISTINCT customer) AS customers
-  FROM counted, UNNEST([
-    STRUCT('person_name' AS field, person_name AS value), STRUCT('company_name', company_name),
-    STRUCT('address_code', address_code), STRUCT('address', address), STRUCT('phone', phone),
-    STRUCT('birth_date', birth_date), STRUCT('customer_id', customer_id)
-  ]) AS f
-  WHERE f.value IS NOT NULL GROUP BY f.field, f.value
+  SELECT field, value, COUNT(*) AS n, COUNT(DISTINCT customer) AS customers
+  FROM counted WHERE value IS NOT NULL GROUP BY field, value
 ),
 -- valued holds every value and every run placeholder (held), n its records now: a run placeholder's before this
 -- batch, and the batch's.
@@ -243,32 +261,84 @@ WHERE k.field IS NULL;
 -- redone holds the run's records that hold a placeholder this batch found: their fields, as sided's, without their
 -- copies. The INSERT below makes their copies again, with the batch's.
 CREATE OR REPLACE TEMP TABLE redone AS
-SELECT id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, other_phone,
-       customer_id, birth_date, full_name, person_name,
-       company_name, customer, batch
+SELECT id, given_name, any_name, town_code, city, birth_date, full_name, person_name, company_name, customer, batch,
+       phones, customer_ids, address_codes, addresses, postal_codes, prefectures
 FROM records
 WHERE person_name IN (SELECT value FROM new_placeholders WHERE field = 'person_name')
    OR company_name IN (SELECT value FROM new_placeholders WHERE field = 'company_name')
-   OR address_code IN (SELECT value FROM new_placeholders WHERE field = 'address_code')
-   OR address IN (SELECT value FROM new_placeholders WHERE field = 'address')
-   OR phone IN (SELECT value FROM new_placeholders WHERE field = 'phone')
-   OR other_phone IN (SELECT value FROM new_placeholders WHERE field = 'phone')
    OR birth_date IN (SELECT value FROM new_placeholders WHERE field = 'birth_date')
-   OR customer_id IN (SELECT value FROM new_placeholders WHERE field = 'customer_id');
+   OR id IN (
+     SELECT v.id
+     FROM (SELECT id, f.field, value
+           FROM records,
+             UNNEST([STRUCT('phone' AS field, phones AS items), STRUCT('customer_id', customer_ids),
+                     STRUCT('address_code', address_codes), STRUCT('address', addresses)]) AS f,
+             UNNEST(f.items) AS value) AS v
+     JOIN new_placeholders AS p ON p.field = v.field AND p.value = v.value
+   );
+
+-- kept_values holds record_values' rows for the batch's records and the records made again, less every placeholder.
+CREATE OR REPLACE TEMP TABLE kept_values AS
+WITH either AS (
+  SELECT id, field, value, place FROM record_values
+  UNION ALL
+  SELECT id, f.field, value, place
+  FROM redone,
+    UNNEST([STRUCT('phone' AS field, phones AS items), STRUCT('customer_id', customer_ids),
+            STRUCT('address_code', address_codes), STRUCT('address', addresses),
+            STRUCT('postal_code', postal_codes), STRUCT('prefecture', prefectures)]) AS f,
+    UNNEST(f.items) AS value WITH OFFSET AS place
+)
+SELECT either.id, either.field, either.value, either.place
+FROM either LEFT JOIN placeholders AS p ON p.field = either.field AND p.value = either.value
+WHERE p.value IS NULL;
 
 -- The records made again leave the table here, and the INSERT below writes them anew.
 -- when: EXISTS (SELECT 1 FROM redone)
 DELETE FROM records WHERE id IN (SELECT id FROM redone);
 
 INSERT INTO records
+-- lists gathers each record's values again, each field's as one list in its order. It adds the copies of an address and
+-- the first three characters that the keys read, each once per record.
+WITH address_copies AS (
+  SELECT id, place,
+    NULLIF(REGEXP_REPLACE(REPLACE(REGEXP_REPLACE(trimmed(
+      REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(nfkc(value), r'(\d+)丁目', r'\1-'), r'(\d+)番地?', r'\1-'), r'(\d+)号', r'\1')),
+      r'^(.*?[0-9][^ ]*) .*$', r'\1'), ' ', ''), @prefecture_regex, ''), '') AS value
+  FROM kept_values WHERE field = 'address'
+),
+lists AS (
+  SELECT id,
+    ARRAY_AGG(IF(field = 'phone', value, NULL) IGNORE NULLS ORDER BY place) AS phones,
+    ARRAY_AGG(IF(field = 'customer_id', value, NULL) IGNORE NULLS ORDER BY place) AS customer_ids,
+    ARRAY_AGG(IF(field = 'address_code', value, NULL) IGNORE NULLS ORDER BY place) AS address_codes,
+    ARRAY_AGG(IF(field = 'address', value, NULL) IGNORE NULLS ORDER BY place) AS addresses,
+    ARRAY_AGG(IF(field = 'postal_code', value, NULL) IGNORE NULLS ORDER BY place) AS postal_codes,
+    ARRAY_AGG(IF(field = 'prefecture', value, NULL) IGNORE NULLS ORDER BY place) AS prefectures,
+    ARRAY_AGG(IF(field = 'address__address', value, NULL) IGNORE NULLS ORDER BY place) AS addresses__address,
+    ARRAY_AGG(IF(field = 'address__address_first3', value, NULL) IGNORE NULLS ORDER BY place)
+      AS addresses__address_first3,
+    ARRAY_AGG(IF(field = 'postal_code__first3', value, NULL) IGNORE NULLS ORDER BY place) AS postal_codes__first3
+  FROM (
+    SELECT id, field, value, place FROM kept_values
+    UNION ALL SELECT id, 'address__address', value, MIN(place) FROM address_copies GROUP BY id, value
+    UNION ALL SELECT id, 'address__address_first3', SUBSTR(value, 1, 3), MIN(place) FROM address_copies
+              GROUP BY id, SUBSTR(value, 1, 3)
+    UNION ALL SELECT id, 'postal_code__first3', SUBSTR(value, 1, 3), MIN(place) FROM kept_values
+              WHERE field = 'postal_code' GROUP BY id, SUBSTR(value, 1, 3)
+  )
+  GROUP BY id
+),
 -- marked holds the batch's records and the run's records made again, with their fields but not yet their copies:
 -- person_placeholder is TRUE if a record's person_name is a placeholder, and company_placeholder if its
 -- company_name is.
-WITH marked AS (
+marked AS (
   SELECT *,
     person_name IN (SELECT value FROM placeholders WHERE field = 'person_name') AS person_placeholder,
     company_name IN (SELECT value FROM placeholders WHERE field = 'company_name') AS company_placeholder
-  FROM (SELECT * FROM sided UNION ALL SELECT * FROM redone)
+  FROM (SELECT * FROM sided
+        UNION ALL SELECT id, given_name, any_name, town_code, city, birth_date, full_name, person_name, company_name,
+                         customer, batch FROM redone)
 ),
 -- Every placeholder is read as missing. A person_name placeholder also blanks full_name, given_name and any_name,
 -- since those fields come from the same columns. A company_name placeholder blanks any_name only where the record
@@ -280,13 +350,7 @@ blanked AS (
     IF(person_placeholder OR (company_placeholder AND person_name IS NULL), NULL, any_name) AS any_name,
     IF(person_placeholder, NULL, person_name) AS person_name,
     IF(company_placeholder, NULL, company_name) AS company_name,
-    IF(address_code IN (SELECT value FROM placeholders WHERE field = 'address_code'), NULL, address_code) AS address_code,
-    IF(address IN (SELECT value FROM placeholders WHERE field = 'address'), NULL, address) AS address,
-    IF(phone IN (SELECT value FROM placeholders WHERE field = 'phone'), NULL, phone) AS phone,
-    IF(other_phone IN (SELECT value FROM placeholders WHERE field = 'phone') OR other_phone = phone, NULL, other_phone)
-      AS other_phone,
-    IF(birth_date IN (SELECT value FROM placeholders WHERE field = 'birth_date'), NULL, birth_date) AS birth_date,
-    IF(customer_id IN (SELECT value FROM placeholders WHERE field = 'customer_id'), NULL, customer_id) AS customer_id)
+    IF(birth_date IN (SELECT value FROM placeholders WHERE field = 'birth_date'), NULL, birth_date) AS birth_date)
   FROM marked
 ),
 copies AS (
@@ -295,10 +359,6 @@ copies AS (
     NULLIF(TRANSLATE(person_name, @kana_fold_from, @kana_fold_to), '') AS person_name__kana_fold,
     NULLIF(TRANSLATE(REGEXP_REPLACE(nfkc(company_name), @legal_regex, ''), @kana_fold_from, @kana_fold_to), '')
       AS company_name__nfkc_strip_legal_form_kana_fold,
-    NULLIF(REGEXP_REPLACE(REPLACE(REGEXP_REPLACE(trimmed(
-      REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(nfkc(address), r'(\d+)丁目', r'\1-'), r'(\d+)番地?', r'\1-'), r'(\d+)号', r'\1')),
-      r'^(.*?[0-9][^ ]*) .*$', r'\1'), ' ', ''), @prefecture_regex, ''), '') AS address__address,
-    NULLIF(SUBSTR(postal_code, 1, 3), '') AS postal_code__first3,
     NULLIF(SUBSTR(any_name, 1, 1), '') AS any_name__initial,
     NULLIF(TRANSLATE(given_name, @kana_fold_from, @kana_fold_to), '') AS given_name__kana_fold
   FROM blanked
@@ -306,7 +366,6 @@ copies AS (
 readings AS (
   SELECT
     *,
-    NULLIF(SUBSTR(address__address, 1, 3), '') AS address__address_first3,
     NULLIF(REGEXP_REPLACE(REGEXP_REPLACE(person_name__kana_fold, r'([オコソトノホモヨロ])[ウオ]', r'\1ウ'),
                           r'([エケセテネヘメレ])[イエ]', r'\1イ'), '') AS person_name__kana_fold_long_vowel,
     -- one_byte is the copy that the letters below and near_name read. It is NULL unless the name is katakana alone.
@@ -325,14 +384,23 @@ lettered AS (
              FROM UNNEST(SPLIT(person_name__kana_fold_one_byte, '')) AS c) AS letters
   FROM readings
 )
+-- A field of several values has its first beside the list, for people to read.
 SELECT
-  id, given_name, any_name, address, address_code, postal_code, prefecture, town_code, city, phone, other_phone,
-  customer_id, birth_date, full_name, person_name, company_name,
-  person_name__kana_fold, company_name__nfkc_strip_legal_form_kana_fold, address__address, postal_code__first3,
-  any_name__initial, given_name__kana_fold, address__address_first3, person_name__kana_fold_long_vowel,
+  id, given_name, any_name, first_item(addresses) AS address, first_item(address_codes) AS address_code,
+  first_item(postal_codes) AS postal_code, first_item(prefectures) AS prefecture, town_code, city,
+  first_item(phones) AS phone, first_item(customer_ids) AS customer_id, birth_date,
+  full_name, person_name, company_name,
+  COALESCE(phones, ARRAY<STRING>[]) AS phones, COALESCE(customer_ids, ARRAY<STRING>[]) AS customer_ids,
+  COALESCE(address_codes, ARRAY<STRING>[]) AS address_codes, COALESCE(addresses, ARRAY<STRING>[]) AS addresses,
+  COALESCE(postal_codes, ARRAY<STRING>[]) AS postal_codes, COALESCE(prefectures, ARRAY<STRING>[]) AS prefectures,
+  COALESCE(addresses__address, ARRAY<STRING>[]) AS addresses__address,
+  COALESCE(addresses__address_first3, ARRAY<STRING>[]) AS addresses__address_first3,
+  COALESCE(postal_codes__first3, ARRAY<STRING>[]) AS postal_codes__first3,
+  person_name__kana_fold, company_name__nfkc_strip_legal_form_kana_fold,
+  any_name__initial, given_name__kana_fold, person_name__kana_fold_long_vowel,
   person_name__kana_fold_one_byte,
   NULLIF(SUBSTR(person_name__kana_fold_long_vowel, -3), '') AS person_name__kana_fold_long_vowel_last3,
   IF(person_name__kana_fold_one_byte IS NULL, NULL, letters.lo) AS person_name__kana_fold_letters_lo,
   IF(person_name__kana_fold_one_byte IS NULL, NULL, letters.hi) AS person_name__kana_fold_letters_hi,
   customer, batch
-FROM lettered;
+FROM lettered LEFT JOIN lists USING (id);

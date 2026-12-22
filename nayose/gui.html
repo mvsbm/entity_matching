@@ -137,7 +137,6 @@ tr[aria-selected="true"] { background: var(--sel); color: var(--sel-ink); }
 .diff.gap { display: inline-block; width: 2px; height: 1em; margin: 0 1px; vertical-align: -.1em; background: var(--mark-ink); }
 .more { display: block; margin-top: 3px; font-size: 13px; color: var(--muted); }
 .count { display: block; font-size: 12px; font-weight: 400; color: var(--faint); }
-.unscored { display: block; margin-top: 3px; color: var(--primary); font-weight: 500; }
 .points { color: var(--points); }
 .ink-good { color: var(--good); }
 .ink-bad { color: var(--bad); }
@@ -259,8 +258,7 @@ const WORDS = {
     else: "different",
   },
   phone: {
-    exact: "the same",
-    "another number": "one number in common",
+    exact: "a number in common",
     "one digit off": "one digit apart",
     else: "different",
   },
@@ -287,8 +285,6 @@ const ROWS = [
   ["birth_date", "Birth date", "birth"],
 ];
 
-const SEVERAL = ["address", "address_code", "postal_code", "phone", "customer_id"]; // the fields a record can hold more than once
-
 const signed = (v) => (Math.abs(v) < 0.05 ? "0.0" : `${v < 0 ? "−" : "+"}${Math.abs(v).toFixed(1)}`);
 
 // two values, each cut in three: what they share at the start, where they differ, and what they share at the end
@@ -303,20 +299,21 @@ function marked(a, b) {
 // how a pair's comparison came out, in words, and its bits
 function compared(k, p) {
   if (p[k] === "missing") return "not compared: one side is empty · 0.0";
-  const code = p.address_code_l && p.address_code_l === p.address_code_r;
+  const code = several("address_code", p).both.length;
   const words = k === "address" && p[k] === "same address" && code ? "the same address code" : (WORDS[k][p[k]] ?? p[k]);
   return `${words} · ${signed(p[`${k}_bits`])}`;
 }
 
-// a field's values of a pair, from every value that the two records hold: each side's others beside the compared one, and
-// the values that both hold. `unscored` says that both hold a value the score didn't read: it compared the first of each
-// list, and the first and the last phone.
-function several(field, k, p, l, r) {
-  const main = [p[`${field}_l`], p[`${field}_r`]];
-  const all = [l, r].map((x, side) => [...new Set([main[side], ...(x?.[field] ?? [])])].filter(Boolean));
+// a field's values, as the run writes a list of them (functions.sql's shown_list)
+const listed = (text) => (text ? String(text).split(" | ") : []);
+
+// a field's values in a pair: those that both records hold, the value on top for each record, and its others. A value
+// that both hold is on top, as it is the one that the score compares.
+function several(field, p) {
+  const all = [listed(p[`${field}_l`]), listed(p[`${field}_r`])];
   const both = all[0].filter((v) => all[1].includes(v));
-  const counted = !k || !["else", "missing"].includes(p[k]);
-  return { others: all.map((xs, side) => xs.filter((v) => v !== main[side])), all, both, unscored: both.length > 0 && !counted };
+  const top = all.map((xs) => both[0] ?? xs[0] ?? null);
+  return { all, both, top, others: all.map((xs, side) => xs.filter((v) => v !== top[side])) };
 }
 
 // a pair's points in two parts: its fields' bits, and the rest (the prior, and how rare a shared name is)
@@ -339,8 +336,6 @@ const view = {
   load: null,
   review: { start: 0, i: 0, record: "", rows: null, total: 0 },
   look: { values: {}, record: "", at_least: null, found: null, entity: null, entities: null, start: 0 },
-  values: new Map(), // by record: every value it holds of the fields that can have several
-  source: { path: "", error: null },
   said: null,
 };
 
@@ -451,7 +446,6 @@ async function follow() {
   following = false;
   view.review.rows = null;
   Object.assign(view.look, { entities: null, entity: null, found: null });
-  view.values.clear();
   if (S.job && !S.job.result.error && ["build", "update"].includes(S.job.name)) view.load = null;
   draw();
 }
@@ -609,7 +603,7 @@ const GROUPS = [
   ],
   [
     "Phone, customer number, birth date",
-    { phone: "Phone", other_phone: "Second phone", customer_id: "Customer number", birth_date: "Birth date" },
+    { phone: "Phone", customer_id: "Customer number", birth_date: "Birth date" },
   ],
 ];
 const THIN = {
@@ -821,59 +815,6 @@ const VERDICT = { match: ["good", "same"], no_match: ["bad", "different"] };
 const verdict = (d) => h("span", { class: `chip ${VERDICT[d][0]}` }, VERDICT[d][1]);
 const other = (d) => (d === "match" ? "no_match" : "match");
 
-// every value of these records, read once: the page is drawn again when they are there
-async function read_values(ids) {
-  const wanted = [...new Set(ids)].filter((id) => !view.values.has(id));
-  if (!wanted.length || !S.sources.files.length) return;
-  wanted.forEach((id) => view.values.set(id, null));
-  const x = await call("values", { ids: wanted });
-  if (x.error) view.source.error = x;
-  for (const id of wanted) view.values.set(id, x.values?.[id] ?? null);
-  draw();
-}
-// the run's files, where the page doesn't know them or they have moved
-async function take_source(path) {
-  const x = await call("source", { path });
-  view.source = { path, error: x.error ? x : null };
-  view.values.clear();
-  await refresh();
-  view.review.rows = null;
-  draw();
-}
-function source_card() {
-  const files = S.sources.files;
-  const X = view.source;
-  if (files.length && !S.sources.missing.length && !X.error) return null;
-  const choose = async () => {
-    const x = await call("choose");
-    if (x.path) return take_source(x.path);
-    X.error = x.error ? x : null;
-    draw();
-  };
-  const typed = { value: X.path, placeholder: "or type its path", "aria-label": "The path of the run's file" };
-  const [moved] = S.sources.missing;
-  const lost = moved ? `${moved} is not there any more.` : files.length ? "" : "The run doesn't say which file it was built from.";
-  return h(
-    "div",
-    { class: "banner warn" },
-    icon("info"),
-    h(
-      "div",
-      { class: "grow" },
-      h("b", {}, "The page shows one phone and one address of each record"),
-      h("div", { class: "fix" }, `${lost} Choose the file that the run was built from, to see every value.`),
-      X.error && h("div", { class: "fix" }, `${X.error.error}: ${X.error.fix}`),
-      h(
-        "div",
-        { class: "pickfile" },
-        btn("folder", "Choose the file", choose, "outlined", { style: "margin: 0" }),
-        h("input", { class: "path", ...typed, oninput: (e) => (X.path = e.target.value), onkeydown: enter(() => take_source(X.path)) }),
-      ),
-    ),
-  );
-}
-
-const LISTED = "The others are from your file. A value in blue is on both records.";
 async function read_pairs() {
   const R = view.review;
   const x = await call("pairs", { start: R.start, record: R.record });
@@ -883,7 +824,6 @@ async function read_pairs() {
   } else {
     const open = x.pairs.findIndex((p) => !said_of(p));
     Object.assign(R, { rows: x.pairs, total: x.total, shown: x.shown, i: Math.max(0, open) });
-    read_values(x.pairs.flatMap((p) => [p.id_l, p.id_r]));
   }
   draw();
 }
@@ -920,33 +860,30 @@ function value(text, parts) {
 function pair_rows(p) {
   const none = [];
   const rows = ROWS.map(([field, title, k]) => {
-    const a = p[`${field}_l`];
-    const b = p[`${field}_r`];
+    const { all, both, top, others } = several(field, p);
+    const [a, b] = top;
     if (!a && !b) {
       if (k) none.push(title.toLowerCase());
       return null;
     }
     const differ = a && b && a !== b;
     const [x, y] = differ ? marked(a, b) : [];
-    const more = several(field, k, p, view.values.get(p.id_l), view.values.get(p.id_r));
-    const [n, m] = more.all.map((xs) => xs.length);
-    const blue = (v) => h("span", { class: "both", title: "on both records" }, v);
-    const top = (v, parts) => (differ && more.both.includes(v) ? blue(v) : value(v, parts));
-    const also = (others) => others.map((v) => h("span", { class: "more" }, more.both.includes(v) ? blue(v) : v));
-    const unscored = h("span", { class: "unscored" }, "both records hold a value that the score didn't read");
+    const [n, m] = all.map((xs) => xs.length);
+    const blue = (v) => (both.includes(v) ? h("span", { class: "both", title: "on both records" }, v) : v);
+    const also = (side) => others[side].map((v) => h("span", { class: "more" }, blue(v)));
     return h(
       "tr",
       { class: differ ? "differs" : "" },
       h("td", { class: "f" }, title, Math.max(n, m) > 1 && h("span", { class: "count" }, `A has ${n}, B has ${m}`)),
-      h("td", { class: "v" }, top(a, x), also(more.others[0])),
-      h("td", { class: "v" }, top(b, y), also(more.others[1])),
-      h("td", { class: "how" }, k ? compared(k, p) : "", k && more.unscored && unscored),
+      h("td", { class: "v" }, value(a, x), also(0)),
+      h("td", { class: "v" }, value(b, y), also(1)),
+      h("td", { class: "how" }, k ? compared(k, p) : ""),
     );
   });
   const s = sums(p);
   const both = [h("th", {}, p.id_l, h("br"), "A"), h("th", {}, p.id_r, h("br"), "B")];
   const t = table(["Field", ...both, "Compared as"], rows);
-  const lists = [p.id_l, p.id_r].some((id) => SEVERAL.some((f) => (view.values.get(id)?.[f] ?? []).length > 1));
+  const lists = ROWS.some(([field]) => several(field, p).all.some((xs) => xs.length > 1));
   const adds = h(
     "td",
     { colspan: 4 },
@@ -958,7 +895,7 @@ function pair_rows(p) {
     ". Together: ",
     h("b", {}, `${p.points.toFixed(1)} points`),
     ".",
-    lists && ` The score compares the value on top of each cell, and each record's last phone. ${LISTED}`,
+    lists && " The score compares every value of A with every value of B, and counts the best match of each field once.",
   );
   t.append(h("tfoot", {}, h("tr", {}, adds)));
   return h("div", { class: "tablecard pairrows" }, t);
@@ -1106,7 +1043,7 @@ function draw_review() {
   const R = view.review;
   if (running("match", "decide")) return [head("Review"), review_tabs(), working()];
   const stale = S.listed?.stale && banner("warn", "The run has changed since these pairs were listed", "List them again to see today's pairs.");
-  const top = [head("Review"), review_tabs(), view.said, changed(), ended("match", "decide"), conflicts(), stale, source_card()];
+  const top = [head("Review"), review_tabs(), view.said, changed(), ended("match", "decide"), conflicts(), stale];
   if (!S.listed) {
     const none = nothing("pairs", "No pairs are listed yet", "Say on the right from how many points you want to review.");
     return [...top, h("div", { class: "split" }, none, list_form())];
@@ -1178,7 +1115,6 @@ async function look_up() {
   const entity = K.record ? await call("entity", { record: K.record }) : null;
   const asked = { record: K.record, values: K.values, at_least: K.at_least ?? S.at_least };
   const found = entity?.error ? entity : await call("lookup", asked);
-  if (entity?.records) read_values(entity.records.map((r) => r.id));
   Object.assign(K, { busy: false, entity: entity?.error ? null : entity }, found.error ? { error: found } : { found });
   draw();
 }
@@ -1194,8 +1130,8 @@ function entity_card(e) {
   const flip = (x) => change_answer({ ...x, name_l: names[x.id_l], name_r: names[x.id_r] }, other(x.decision));
   const waits = (x) => said_of(x) && said_of(x).decision !== x.decision;
   const held = (r, field) => {
-    const others = (view.values.get(r.id)?.[field] ?? []).filter((v) => v !== r[field]);
-    return h("td", {}, r[field] || empty(), others.map((v) => h("span", { class: "more" }, v)));
+    const [first, ...others] = listed(r[field]);
+    return h("td", {}, first ?? empty(), others.map((v) => h("span", { class: "more" }, v)));
   };
   const record = (r) => {
     const lists = ["address", "postal_code", "phone", "customer_id"].map((field) => held(r, field));
@@ -1339,7 +1275,6 @@ function draw_lookup() {
     look_form(K),
     K.error && failed(K.error),
     K.busy && card(h("h2", { class: "question" }, spinner(), "Looking it up…")),
-    K.entity && source_card(),
     K.entity && entity_card(K.entity),
     K.found && found_cards(K),
     !asked && !K.busy && K.entities && entity_list(K),

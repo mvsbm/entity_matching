@@ -10,41 +10,57 @@
 -- config.toml's [input] nulls) as missing, takes the first filled item of a list written as text, and removes control
 -- characters. If its second argument is TRUE, for a column of numbers, it also reads 12345.0 as 12345 and a number cut
 -- short in E notation as missing.
--- A column that isn't text is cast to text first. A float column of codes, for example, is cast as
--- CAST(CAST(x AS INT64) AS STRING). A list column (config.toml's [input] lists: an array) gives its first item that
--- isn't NULL, as text, through first_item: each engine's own (on DuckDB vectorized, where a subquery a row would hold
--- every row's columns once for each list). A bare list[1] is refused, as BigQuery reads it as OFFSET(1), the second
--- item.
+-- A column that isn't text is cast to text first. A float column of codes, for example, is cast as CAST(CAST(x AS
+-- INT64) AS STRING). A list column (config.toml's [input] lists: an array) holds one item for each of the record's
+-- rows in the related table, so item n of each address column is one address. An item is taken by SAFE_OFFSET, which
+-- counts from 0. A bare list[1] is refused, as BigQuery reads it as OFFSET(1), the second item.
 -- Each field takes the first of its sources, in order, whose columns are all filled. A source of two columns joins
 -- them, as a family name and a given name.
 -- config.toml's [input] columns lists every column read here, and its id the column a record's ID is read from, as
 -- read_value(<id>, TRUE, @nulls): records.sql reads it so to find the rows it sets aside.
 
--- firsts takes each list's first item, in a step of its own: read_value reads its argument in several places. It
--- also takes the phone list's last (other_phone), as it often holds two numbers.
--- shortcut: a list's middle numbers are not read; take them as well if lists of three numbers are common.
+-- mapped holds one row for each item of a record's lists: row `item`, counted from 0, holds item `item` of each list,
+-- and every other column whole. items is the record's number of rows, its longest list's length, or 1 if every list
+-- is empty. records.sql gathers a record's rows again.
 CREATE OR REPLACE TEMP TABLE mapped AS
-WITH firsts AS (
-  SELECT * REPLACE (
-    first_item(STD_ADDRESS) AS STD_ADDRESS,
-    first_item(ORIGINAL_ADDRESS) AS ORIGINAL_ADDRESS,
-    first_item(SOURCE_ADDR_CD) AS SOURCE_ADDR_CD,
-    first_item(POST_CD) AS POST_CD,
-    first_item(POST_CD_KANA) AS POST_CD_KANA,
-    first_item(ADDRESS_ONE) AS ADDRESS_ONE,
-    first_item(ADDR_CD) AS ADDR_CD,
-    first_item(ADDRESS_TWO) AS ADDRESS_TWO,
-    first_item(PHONE_NUM) AS PHONE_NUM,
-    first_item(PHONE_NUM_4) AS PHONE_NUM_4,
-    first_item(CIF_ID) AS CIF_ID
-  ),
-  first_item(ARRAY_REVERSE(PHONE_NUM)) AS PHONE_NUM_LAST,
-  first_item(ARRAY_REVERSE(PHONE_NUM_4)) AS PHONE_NUM_4_LAST
+WITH measured AS (
+  SELECT *,
+    GREATEST(
+      1,
+      COALESCE(ARRAY_LENGTH(STD_ADDRESS), 0),
+      COALESCE(ARRAY_LENGTH(ORIGINAL_ADDRESS), 0),
+      COALESCE(ARRAY_LENGTH(SOURCE_ADDR_CD), 0),
+      COALESCE(ARRAY_LENGTH(POST_CD), 0),
+      COALESCE(ARRAY_LENGTH(POST_CD_KANA), 0),
+      COALESCE(ARRAY_LENGTH(ADDRESS_ONE), 0),
+      COALESCE(ARRAY_LENGTH(ADDR_CD), 0),
+      COALESCE(ARRAY_LENGTH(ADDRESS_TWO), 0),
+      COALESCE(ARRAY_LENGTH(PHONE_NUM), 0),
+      COALESCE(ARRAY_LENGTH(PHONE_NUM_4), 0),
+      COALESCE(ARRAY_LENGTH(CIF_ID), 0)
+    ) AS items,
+    first_item(PHONE_NUM) AS FIRST_PHONE_NUM
   FROM input
+),
+itemized AS (
+  SELECT * REPLACE (
+    CAST(STD_ADDRESS[SAFE_OFFSET(item)] AS STRING) AS STD_ADDRESS,
+    CAST(ORIGINAL_ADDRESS[SAFE_OFFSET(item)] AS STRING) AS ORIGINAL_ADDRESS,
+    CAST(SOURCE_ADDR_CD[SAFE_OFFSET(item)] AS STRING) AS SOURCE_ADDR_CD,
+    CAST(POST_CD[SAFE_OFFSET(item)] AS STRING) AS POST_CD,
+    CAST(POST_CD_KANA[SAFE_OFFSET(item)] AS STRING) AS POST_CD_KANA,
+    CAST(ADDRESS_ONE[SAFE_OFFSET(item)] AS STRING) AS ADDRESS_ONE,
+    CAST(ADDR_CD[SAFE_OFFSET(item)] AS STRING) AS ADDR_CD,
+    CAST(ADDRESS_TWO[SAFE_OFFSET(item)] AS STRING) AS ADDRESS_TWO,
+    CAST(PHONE_NUM[SAFE_OFFSET(item)] AS STRING) AS PHONE_NUM,
+    CAST(PHONE_NUM_4[SAFE_OFFSET(item)] AS STRING) AS PHONE_NUM_4,
+    CAST(CIF_ID[SAFE_OFFSET(item)] AS STRING) AS CIF_ID
+  )
+  FROM measured, UNNEST(GENERATE_ARRAY(0, items - 1)) AS item
 ),
 source AS (
   SELECT
-    read_value(CONT_ID, TRUE, @nulls) AS id,
+    read_value(CONT_ID, TRUE, @nulls) AS id, item, items,
     read_value(FULL_NAME_KANA, FALSE, @nulls) AS FULL_NAME_KANA,
     read_value(O_PERSON_NAME_KANA, FALSE, @nulls) AS O_PERSON_NAME_KANA,
     read_value(LAST_NAME_KANA, FALSE, @nulls) AS LAST_NAME_KANA,
@@ -63,12 +79,11 @@ source AS (
     read_value(PHONE_NUM, TRUE, @nulls) AS PHONE_NUM,
     read_value(PHONE_NUM_4, TRUE, @nulls) AS PHONE_NUM_4,
     read_value(CIF_ID, TRUE, @nulls) AS CIF_ID,
-    read_value(PHONE_NUM_LAST, TRUE, @nulls) AS PHONE_NUM_LAST,
-    read_value(PHONE_NUM_4_LAST, TRUE, @nulls) AS PHONE_NUM_4_LAST,
+    read_value(FIRST_PHONE_NUM, TRUE, @nulls) AS FIRST_PHONE_NUM,
     read_value(BIRTH_DT, TRUE, @nulls) AS BIRTH_DT,
     read_value(BIRTH_DATE, TRUE, @nulls) AS BIRTH_DATE,  -- the generated data's
     TRIM(nfkc(read_value(PERSON_ORG_CODE, TRUE, @nulls))) AS PERSON_ORG_CODE  -- ２ and 2 alike
-  FROM firsts
+  FROM itemized
 )
 -- The record's code says whose it is: 1 a person's, 2 an organization's.
 -- - A person's record holds no company name. A name in its organization columns is the person's own, written another
@@ -79,7 +94,7 @@ source AS (
 --   form. Where a person's columns are filled, it is their name again, written its own way, and is not read as a
 --   company's.
 SELECT
-  id,
+  id, item, items,
   IF(PERSON_ORG_CODE = '2', NULL, FULL_NAME_KANA) AS full_name,
   CASE PERSON_ORG_CODE
     WHEN '2' THEN NULL
@@ -102,9 +117,8 @@ SELECT
   ADDRESS_ONE AS prefecture,
   ADDR_CD AS town_code,
   ADDRESS_TWO AS city,
-  COALESCE(PHONE_NUM, PHONE_NUM_4) AS phone,  -- the whole number, else its last four digits
-  -- the last number of the column that gives phone: records.sql keeps it if it isn't phone
-  IF(PHONE_NUM IS NULL, PHONE_NUM_4_LAST, PHONE_NUM_LAST) AS other_phone,
+  -- the whole number. The last four digits stand in only for a record without one, as many customers share them.
+  COALESCE(PHONE_NUM, IF(FIRST_PHONE_NUM IS NULL, PHONE_NUM_4, NULL)) AS phone,
   CIF_ID AS customer_id,
   COALESCE(BIRTH_DT, BIRTH_DATE) AS birth_date
 FROM source;

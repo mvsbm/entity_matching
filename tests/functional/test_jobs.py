@@ -106,25 +106,6 @@ def table(path: str | Path) -> pd.DataFrame:
 # ---------- build ----------
 
 
-def test_a_run_names_the_files_it_was_built_from_and_updated_with(built: Built, run: Path, job: Job) -> None:
-    first, rest = str(built.first.resolve()), str(built.rest.resolve())
-    before = commands.sources(run)
-
-    job("update", built.rest, "--out", run)
-
-    assert before == [first]
-    assert commands.sources(run) == [first, rest]
-
-
-def test_an_update_leaves_a_run_that_names_no_file_as_it_is(built: Built, run: Path, job: Job) -> None:
-    """The update's file alone would look like all of the run's files."""
-    (run / commands.SOURCES).unlink()
-
-    job("update", built.rest, "--out", run)
-
-    assert commands.sources(run) == []
-
-
 def test_a_build_makes_a_run_of_its_file_s_records(built: Built) -> None:
     assert built.code == 0
     assert built.said["severity"] == "INFO"
@@ -588,6 +569,7 @@ DOCS = Path(__file__).resolve().parents[2] / "docs"
 # a DuckDB type as BigQuery's: fit's notes is JSON on DuckDB, text on BigQuery
 BIGQUERY_TYPE = {
     "VARCHAR": "STRING",
+    "VARCHAR[]": "ARRAY of STRING",
     "JSON": "STRING",
     "BIGINT": "INT64",
     "INTEGER": "INT64",
@@ -603,7 +585,7 @@ def defined() -> dict[str, dict[str, str]]:
     return {
         part.split("`", 1)[0]: {
             column: kind
-            for cells, kind in re.findall(r"^\| ([^|]+) \| ([A-Z0-9]+) \|", part, re.M)
+            for cells, kind in re.findall(r"^\| ([^|]+) \| ([A-Z0-9]+|ARRAY of STRING) \|", part, re.M)
             for column in re.findall(r"`(\w+)`", cells)
         }
         for part in section.split("\n### `")[1:]

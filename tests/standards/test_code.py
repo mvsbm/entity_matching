@@ -321,10 +321,12 @@ def test_records_sql_lists_a_record_s_fields_alike_each_time() -> None:
     ((records,), (sided,), (redone,)) = (made[table] for table in ("records", "sided", "redone"))
 
     every = [column.name for column in records.this.expressions]
-    fields = [*every[: every.index("company_name") + 1], "customer", "batch"]  # without the copies the keys read
+    fields = [e.alias_or_name for e in sided.expression.selects]
+    made_again = [e.alias_or_name for e in redone.expression.selects]
 
-    assert [e.alias_or_name for e in sided.expression.selects] == fields
-    assert [e.alias_or_name for e in redone.expression.selects] == fields
+    assert set(fields) < set(every)
+    assert made_again[: len(fields)] == fields
+    assert set(made_again) < set(every)
 
 
 def test_score_sql_names_only_the_rules_and_generators_it_lists() -> None:

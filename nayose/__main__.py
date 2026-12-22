@@ -46,7 +46,6 @@ from nayose.engines import DuckDB, sql_text
 from nayose.method import InputError
 
 RUN = "run.duckdb"
-SOURCES = "sources.json"  # the files that the run was built from and updated with
 RENAME_WAIT = 60.0  # shortcut: seconds a finished job waits to replace the run; more if a reader holds it open longer
 Result = dict[str, typing.Any]  # what a job prints, as JSON
 
@@ -325,19 +324,6 @@ def reading(out: Path, copy: bool = True) -> Iterator[DuckDB]:
             engine.close()
 
 
-def sources(out: Path) -> list[str]:
-    """Return the files that the run in `out` was built from and updated with, or none where the run doesn't say."""
-    with contextlib.suppress(OSError, ValueError):
-        return [str(f) for f in json.loads((out / SOURCES).read_text(encoding="utf-8"))]
-    return []
-
-
-def keep_sources(out: Path, files: list[str]) -> None:
-    """Keep the names of the run's files beside it, each once. The GUI reads whole lists there, as a run holds none."""
-    with contextlib.suppress(OSError):  # a file another program holds (Windows): the job is done all the same
-        (out / SOURCES).write_text(json.dumps(list(dict.fromkeys(files)), ensure_ascii=False), encoding="utf-8")
-
-
 def locked(f: typing.IO[str]) -> bool:
     """Take an exclusive lock on the open file `f` until it closes, and return whether it was free.
 
@@ -381,7 +367,6 @@ def build(a: argparse.Namespace) -> Result:
         nayose.build(engine, given, timed=functools.partial(timed, steps))
         n = engine.value("SELECT COUNT(*) FROM records")
         report(engine, out, steps, "build")
-    keep_sources(out, [str(f.resolve()) for f in given])
     return dict(records=n, seconds=round(sum(steps.values()), 1), steps=steps)
 
 
@@ -431,8 +416,6 @@ def update(a: argparse.Namespace) -> Result:
         timed(steps, "score", nayose.score, engine)
         timed(steps, "decide", nayose.decide, engine, [])
         report(engine, out, steps, "update")
-    if known := sources(out):  # a run that doesn't name its first file can't name this one as all of them
-        keep_sources(out, [*known, *(str(f.resolve()) for f in given)])
     return dict(records=before + added, added=added, seconds=round(sum(steps.values()), 1), steps=steps)
 
 
