@@ -7,7 +7,8 @@ The model has three sorts of number:
     u   how often two different entities fall into a level by chance: counted exactly where fit.sql counts it, else
         measured on sampled pairs, else, when no sampled pair reached the level, an upper bound.
     m   how often one entity's two records fall into a level: learned by EM sessions on the sample's pairs that
-        share a field, each session starting from what the sessions before it learned. A level's m is the median.
+        share a field, each session starting from what the sessions before it learned. A level's m is the median of
+        what the sure sessions learned, those whose pairs share two exact levels, else of what the others did.
 
 After learning, u is measured again on the file to be scored: in a bigger file, a field whose values grow with it
 agrees by chance less often. An update scores with the model as the build left it, as a saved model is reused;
@@ -347,16 +348,24 @@ def prior_rate(anchors: Row, m: list[float]) -> float:
 def learn_m(
     model: Model, with_pairs: list[Row], patterns_of: dict[str, list[Pattern]], names: list[str], lam: float
 ) -> tuple[dict[str, dict[ByLabel, float]], list[list[str]]]:
-    """Learn each level's m by the EM sessions `with_pairs`, in order: the median of what they learned, else its u.
+    """Learn each level's m by the EM sessions `with_pairs`, in order: the median of what the sure ones learned, else of
+    what the others did, else its u.
+
+    A session is sure if its pairs share two exact levels (its `start`). The pairs of the others hold people who share
+    a home, and EM can't tell them from matches where little else is filled.
 
     Returns what each session learned, and the levels whose m is their u.
     """
     trained: dict[ByLabel, list[float]] = {}  # each level's m, as each session so far learned it
+    sure: dict[ByLabel, list[float]] = {}  # the same, by the sure sessions alone
     learned = {}
     for s in with_pairs:
         learned[s["field"]] = session(model, patterns_of[s["field"]], names, s, lam, trained)
         for key, value in learned[s["field"]].items():
             trained.setdefault(key, []).append(value)
+            if len(s["start"]) > 1:
+                sure.setdefault(key, []).append(value)
+    trained |= sure
     filled_m = []
     for lv in model["levels"]:
         if (lv["comparison"], lv["label"]) in trained:
@@ -448,7 +457,11 @@ def expect(
 def maximise(
     expected: dict[ByGamma, float], m: dict[ByGamma, float | None], order: list[str]
 ) -> dict[ByGamma, float | None]:
-    """M: count each level's m from E's guesses (share); None where no pair reached it."""
+    """M: count each level's m from E's guesses (share); None where no pair reached it.
+
+    The else level is the exception. Where matches agree exactly and none differs, that is evidence too: they differ
+    less often than once in all of them, which is what add-one smoothing gives the level.
+    """
     new: dict[ByGamma, float | None] = {}
     for name in order:
         filled = 0.0
@@ -457,17 +470,22 @@ def maximise(
         its = [k for k in m if k[0] == name]
         for key in its:
             new[key] = share(expected, key, filled, len(its))
+        exact, other = (name, max(gamma for _, gamma in its)), (name, 0)
+        if new[other] is None and new[exact] is not None:
+            new[other] = share({**expected, other: 0.0}, other, filled, len(its), least=0.0)
     return new
 
 
-def share(expected: dict[ByGamma, float], key: ByGamma, filled: float, levels: int) -> float | None:
+def share(
+    expected: dict[ByGamma, float], key: ByGamma, filled: float, levels: int, least: float = 1e-300
+) -> float | None:
     """Return a level's m: its expected matches over its comparison's `filled`; None where no pair reached it.
 
     One match more is shared out among the comparison's `levels` (add-one smoothing). Among thousands of matches it
     moves no m by much, but a level that a few matches never reached can't weigh -50 bits: m is at least
     1/(levels · (filled + 1)).
     """
-    if key not in expected or not filled or expected[key] / filled < 1e-300:
+    if key not in expected or not filled or expected[key] / filled < least:
         return None  # no pair reached it, or only pairs whose chance of a match is nothing
     return (expected[key] + 1 / levels) / (filled + 1)
 

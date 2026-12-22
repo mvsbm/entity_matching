@@ -75,7 +75,11 @@ SELECT
   shown_list(x.customer_ids) AS customer_id_l, shown_list(y.customer_ids) AS customer_id_r,
   x.birth_date AS birth_date_l, y.birth_date AS birth_date_r,
   nm.label AS name, nm.bits AS name_bits, c.label AS company, c.bits AS company_bits,
-  a.label AS address, a.bits AS address_bits, p.label AS phone, p.bits AS phone_bits,
+  -- the weaker of a phone and an address that count once (functions.sql's home_bits) is shown with 0 bits
+  a.label AS address,
+  a.bits - IF(a.bits < p.bits, home_bits(s.gamma_name, s.gamma_company, a.bits, p.bits), 0) AS address_bits,
+  p.label AS phone,
+  p.bits - IF(a.bits < p.bits, 0, home_bits(s.gamma_name, s.gamma_company, a.bits, p.bits)) AS phone_bits,
   i.label AS cif, i.bits AS cif_bits, b.label AS birth, b.bits AS birth_bits
 FROM scored AS s
 JOIN pair_records AS x ON x.id = s.id_l JOIN pair_records AS y ON y.id = s.id_r

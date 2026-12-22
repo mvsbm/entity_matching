@@ -33,7 +33,8 @@
 -- 3. The rules' fuzzy tests, which score.sql calls. Each says whether two names, companies, addresses or phones are
 --    close enough.
 --
--- 4. The steps that the stages share: pairs_of, which counts the pairs a block's records make, and the steps of the
+-- 4. The steps that the stages share: pairs_of, which counts the pairs a block's records make, home_bits, which says
+--    what a pair's phone and address count twice, and the steps of the
 --    birth date (padded) and of the address copy (records.sql).
 --
 -- Writes: no table. The table of the levels that section 2 numbers is fit.sql's (levels), its one reader.
@@ -360,3 +361,10 @@ CREATE OR REPLACE TEMP FUNCTION pairs_of(n INT64) AS (DIV(n * (n - 1), 2));
 
 -- shown_list writes a list as people read it: its values in order, with a bar between them, or NULL if it holds none.
 CREATE OR REPLACE TEMP FUNCTION shown_list(a ANY TYPE) AS (NULLIF(ARRAY_TO_STRING(a, ' | '), ''));
+
+-- home_bits gives the bits that a pair's phone and address count twice. Two people who share a home share both. So
+-- where the names differ or are only similar (levels 0 and 1, as relatives' are), the phone and the address are one
+-- piece of evidence: the stronger counts, and score.sql takes the weaker off again.
+CREATE OR REPLACE TEMP FUNCTION home_bits(gamma_name INT64, gamma_company INT64, address FLOAT64, phone FLOAT64) AS (
+  IF(gamma_name IN (0, 1) OR gamma_company IN (0, 1), GREATEST(LEAST(address, phone), 0), 0)
+);

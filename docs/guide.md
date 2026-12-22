@@ -122,24 +122,27 @@ The level's weight is log₂(m / u), in **bits**, and each bit doubles the odds.
 
 | Level | m: one customer | u: two customers | Bits |
 |---|---|---|---|
-| exact | 0.347 | 1 in 9,428 | +11.68 |
+| exact | 0.349 | 1 in 9,428 | +11.69 |
 | one digit off | 0.061 | 1 in 277 | +4.08 |
-| else | 0.584 | 0.996 | −0.77 |
+| else | 0.638 | 0.996 | −0.64 |
 
 Both can be checked by hand: two random four-digit numbers agree once in 10,000 times, and differ in one digit 36 times
 in 10,000. A pair's **points** are the sum, from a start that says how rare a match is at all. For records A and B:
 
 | Evidence | Level | Bits |
 |---|---|---|
-| before looking | one pair in 48,239 is a match | −15.56 |
-| name | very similar once folded | +13.75 |
-| address | same address | +13.78 |
+| before looking | one pair in 44,341 is a match | −15.44 |
+| name | very similar once folded | +12.58 |
+| address | same address | +14.18 |
 | phone | one digit off | +4.08 |
 | customer ID | else | −0.04 |
 | company, birth date | missing | 0 |
-| **points** | | **+16.01** |
+| **points** | | **+15.36** |
 
 As a probability, 2^points / (1 + 2^points) is 99.998%: 0 points is even odds, and 6 points is 98.5%.
+
+**A phone and an address can count once.** Two people of one home share both, so the two are one piece of evidence if the
+names differ or are only similar. The one with more bits then counts, and the other gets 0 bits.
 
 A different customer ID costs almost nothing, as one customer's records rarely share it. And **a rare name weighs
 more**. In a file of 1.27 million records, the same name gives 19.9 bits if only two records hold it, and 13.3 if a
@@ -160,7 +163,11 @@ the UK Ministry of Justice, fits the same model, and `fit.sql` learns the weight
 - **m**, by expectation–maximization (EM): take the pairs that share a phone, a mix of matches and strangers. Guess each
   one's probability with the weights so far, count the levels again by those probabilities, and repeat until nothing
   moves. The same is done on the pairs that share an address, a birth date and a name. Each time teaches the other
-  fields, and m is the median of what they teach.
+  fields.
+- **Which pairs teach m:** people of one home share a phone and an address, so the pairs that share one field also teach
+  that a customer's records often differ in their names. Hardly two people share a name and a birth date, a name and a
+  phone, or a phone and a birth date. So where these surer pairs reach a level, m is the median of what they teach. The
+  pairs that share one field teach only the other levels.
 
 m is learned on a sample of 125,000 records, so the learning of m doesn't grow with the file. The exact counts of u
 still read every record. Three limits keep a rare level from getting an extreme weight. Each m counts one more match,
@@ -176,10 +183,10 @@ every true pair that a list holds, and no other pair.
 
 | Listed from | Pairs to read | True | One household | Wrong | Recall |
 |---|---|---|---|---|---|
-| 0 points | 1,560 | 1,330 | 129 | 101 | 59% |
-| 4 points | 1,314 | 1,204 | 99 | 11 | 53% |
-| 6 points | 1,168 | 1,131 | 33 | 4 | 50% |
-| 10 points | 762 | 746 | 16 | 0 | 33% |
+| 0 points | 1,514 | 1,316 | 106 | 92 | 59% |
+| 4 points | 1,147 | 1,125 | 18 | 4 | 50% |
+| 6 points | 1,087 | 1,074 | 9 | 4 | 47% |
+| 10 points | 841 | 832 | 9 | 0 | 37% |
 
 **Recall** is the share of all true pairs that end up together. [The benchmark](../reports/benchmark.md) has every
 threshold and other populations. Two people of one household share a family name, an address and often a

@@ -301,6 +301,10 @@ function compared(k, p) {
   if (p[k] === "missing") return "not compared: one side is empty · 0.0";
   const code = several("address_code", p).both.length;
   const words = k === "address" && p[k] === "same address" && code ? "the same address code" : (WORDS[k][p[k]] ?? p[k]);
+  // people who share a home share both, so where the names differ the weaker counts nothing (functions.sql's home_bits)
+  const twin = { address: "phone", phone: "address" }[k];
+  const differ = ["else", "fold JW low"].includes(p.name) || ["else", "JW low"].includes(p.company);
+  if (twin && differ && p[`${k}_bits`] === 0 && p[`${twin}_bits`] > 0) return `${words} · counted with the ${twin}`;
   return `${words} · ${signed(p[`${k}_bits`])}`;
 }
 

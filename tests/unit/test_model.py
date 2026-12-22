@@ -47,6 +47,34 @@ def test_a_closer_agreement_never_weighs_less_than_a_looser_one() -> None:
     assert other == 0.0069
 
 
+def test_the_pairs_that_share_two_fields_teach_a_level_before_those_that_share_one() -> None:
+    """People of one home share a phone, and their names differ: the pairs of a phone alone take them for matches."""
+    levels = [
+        dict(comparison="name", gamma=1, label="exact", u=0.001),
+        dict(comparison="name", gamma=0, label="else", u=0.999),
+    ]
+    sessions = [
+        dict(field="phone_birth", start=[["name", "exact"], ["name", "exact"]]),
+        dict(field="phone", start=[["name", "exact"]]),
+    ]
+    patterns: dict[str, list[tuple[Any, ...]]] = {"phone_birth": [(1, 99), (0, 1)], "phone": [(1, 60), (0, 40)]}
+
+    learned, _ = fit_model.learn_m(dict(levels=levels), sessions, patterns, ["name"], lam=0.5)
+
+    assert learned["phone"]["name", "else"] > learned["phone_birth"]["name", "else"]
+    assert [level["m"] for level in levels] == [learned["phone_birth"]["name", x] for x in ("exact", "else")]
+
+
+def test_matches_that_never_differ_say_that_they_hardly_do() -> None:
+    """Without a pair that differs, the else level would keep the m of a session of other pairs, or its u."""
+    seen = {("name", 1): 200.0}
+
+    m = fit_model.maximise(seen, {("name", 1): 0.5, ("name", 0): 0.5}, ["name"])
+
+    assert m["name", 0] == pytest.approx(1 / 2 / 201)
+    assert fit_model.maximise({("name", 0): 200.0}, {("name", 1): 0.5, ("name", 0): 0.5}, ["name"])["name", 1] is None
+
+
 def planned(cif_bits: float) -> dict[str, Any]:
     """Return plan()'s choice between a key on the whole name and one on a customer ID a digit off, where one that
     agrees weighs `cif_bits`."""
