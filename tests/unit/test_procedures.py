@@ -13,14 +13,16 @@ from nayose.procedures import (
     ARGUMENTS,
     JOBS,
     folded,
+    folded_in,
     functions,
     in_dataset,
     in_procedure,
     job_statements,
+    made_once,
     procedures as deployed,
     queried_once,
 )
-from tests.helpers import code_of
+from tests.helpers import check_recorded, code_of
 
 
 @pytest.fixture(scope="module")
@@ -72,12 +74,13 @@ def test_levenshtein_is_bigquery_s_own() -> None:
     assert "LANGUAGE js" not in levenshtein
 
 
-def test_damerau_levenshtein_calls_its_javascript_only_from_a_threshold_of_2() -> None:
-    """Below 2, which the birth date and the customer ID ask, ONE_EDIT answers in SQL."""
-    (cut,) = [sql for sql in functions("p.run") if ".cl_damerau_levenshtein_cut(" in sql]
+@pytest.mark.parametrize("name", ["damerau_levenshtein", "hamming"])
+def test_a_distance_calls_its_javascript_only_from_a_threshold_of_2(name: str) -> None:
+    """Below 2, which the birth date, the customer ID and the phone ask, IN_SQL answers."""
+    (cut,) = [sql for sql in functions("p.run") if f".cl_{name}_cut(" in sql]
 
     assert "LANGUAGE js" not in cut
-    assert "WHEN threshold >= 2 THEN `p.run`.cl_damerau_levenshtein_js(a, b, threshold)" in cut
+    assert f"WHEN threshold >= 2 THEN `p.run`.cl_{name}_js(a, b, threshold)" in cut
 
 
 def test_every_function_the_sql_makes_is_deployed(sql_functions: dict[str, str]) -> None:
@@ -154,7 +157,7 @@ def test_every_table_is_named_with_its_dataset_but_a_temporary_one() -> None:
 
 def statements_of(job: str, stages: list[tuple[str, dict[str, bool]]]) -> list[tuple[str, set[str]]]:
     """Return each of a job's statements and conditions, out of its IF, with the job's temporary tables."""
-    body, _, _ = job_statements(job, stages, "p.run", None)
+    body = [sql for new_run in (True, False) for sql in job_statements(job, stages, "p.run", None, new_run)[0]]
     made = re.compile(r"\bCREATE (?:OR REPLACE )?TEMP TABLE (?:IF NOT EXISTS )?(\w+)")
     temporary = {name for sql in body for name in made.findall(" ".join(code_of(sql).split()))}
     out = []
@@ -168,16 +171,41 @@ def statements_of(job: str, stages: list[tuple[str, dict[str, bool]]]) -> list[t
 # ---------- a build, an update and what each keeps ----------
 
 
-def test_a_build_starts_without_its_tables_but_keeps_people_s_decisions(procedures: dict[str, str]) -> None:
-    dropped = set(re.findall(r"DROP TABLE IF EXISTS `p\.run`\.(\w+)", procedures["build"]))
+RUN_TABLES = {"records", "placeholders", "set_aside", "fit", "model", "rule_keys", "every_key", "planned_keys"} | {
+    "name_counts",
+    "cands",
+    "scored",
+    "gold",
+}
 
-    assert {"records", "placeholders", "fit", "model", "scored", "gold", "set_aside"} <= dropped
-    assert "decisions" not in dropped
+
+def new_run_and_update(procedures: dict[str, str]) -> tuple[str, str]:
+    """Return the two parts of the build's procedure: what build(TRUE) runs, and what build(FALSE), an update, does."""
+    (parts,) = re.findall(r"^IF v_new_run THEN\n([\s\S]*);\nELSE\n([\s\S]*);\nEND IF;\nEND$", procedures["build"], re.M)
+    new_run, update = parts
+    return new_run, update
+
+
+def test_a_new_run_makes_each_of_its_tables_anew_but_keeps_people_s_decisions(procedures: dict[str, str]) -> None:
+    new_run, _ = new_run_and_update(procedures)
+
+    replaced = set(re.findall(r"CREATE OR REPLACE TABLE `p\.run`\.(\w+)", new_run))
+    if_missing = set(re.findall(r"CREATE TABLE IF NOT EXISTS `p\.run`\.(\w+)", new_run))
+
+    assert replaced == RUN_TABLES | {"method"}
+    assert if_missing == {"decisions"}
+
+
+def test_a_new_run_is_refused_by_every_other_job_until_it_is_whole(procedures: dict[str, str]) -> None:
+    """Each other job reads the fingerprint in the table method first."""
+    new_run, _ = new_run_and_update(procedures)
+
+    assert new_run.startswith("DROP TABLE IF EXISTS `p.run`.method;\n")
+    assert re.search(r"CREATE OR REPLACE TABLE `p\.run`\.method AS SELECT '\w+' AS fingerprint$", new_run)
 
 
 def test_an_update_keeps_the_run_and_its_model(procedures: dict[str, str]) -> None:
-    """build(FALSE) is an update: what is left of the procedure without the blocks of a new run."""
-    update = re.sub(r"IF v_new_run THEN\n[\s\S]*?;\nEND IF", "", procedures["build"])
+    _, update = new_run_and_update(procedures)
 
     assert "DROP TABLE" not in update
     assert "fit_model(" not in update
@@ -227,7 +255,8 @@ def test_a_condition_names_its_tables_as_its_statement_does() -> None:
     assert said == "IF EXISTS (SELECT 1 FROM `p.run`.scored) AND EXISTS (SELECT 1 FROM t) THEN\nSELECT 1;\nEND IF"
 
 
-KNOWN = {"v_lookup": False, "v_given": True}  # values the procedure declares, so the deploy knows them
+# values the procedure declares, so the deploy knows them, and an answer that it knows
+KNOWN = {"v_lookup": False, "v_given": True, "EXISTS(SELECT 1 FROM known)": True}
 
 
 @pytest.mark.parametrize(
@@ -239,6 +268,8 @@ KNOWN = {"v_lookup": False, "v_given": True}  # values the procedure declares, s
         ("NOT v_lookup AND (SELECT batch FROM this_batch) = 0", "(SELECT batch FROM this_batch) = 0"),
         ("v_lookup OR EXISTS (SELECT 1 FROM t)", "EXISTS(SELECT 1 FROM t)"),
         ("EXISTS (SELECT 1 FROM changed WHERE redone)", "EXISTS (SELECT 1 FROM changed WHERE redone)"),
+        ("NOT v_lookup AND EXISTS (SELECT 1 FROM known)", True),
+        ("v_given AND NOT EXISTS (SELECT 1 FROM known)", False),
     ],
 )
 def test_a_condition_is_decided_as_far_as_the_deploy_knows_its_values(condition: str, left: str | bool) -> None:
@@ -304,8 +335,71 @@ def test_a_condition_is_asked_again_where_its_table_may_have_changed(first: str,
 
 
 def test_no_procedure_queries_a_condition_twice(procedures: dict[str, str]) -> None:
-    for job, sql in procedures.items():
+    new_run, update = new_run_and_update(procedures)
+    for job, sql in (procedures | {"build": update, "a new run": new_run}).items():
         asked = re.findall(r"^IF (.*) THEN$", sql, re.M) + re.findall(r"^SET v_\w+ = \((.*)\);$", sql, re.M)
         queries = [condition for condition in asked if "SELECT" in condition]
 
         assert len(queries) == len(set(queries)), job
+
+
+# ---------- fewer statements ----------
+
+MAKES_A = "-- a's note\nCREATE OR REPLACE TEMP TABLE a AS\nSELECT x FROM t"
+
+
+@pytest.mark.parametrize(
+    ("reader", "made"),
+    [
+        ("CREATE OR REPLACE TABLE b CLUSTER BY x AS\nSELECT x FROM a", "SELECT x FROM a"),
+        ("CREATE OR REPLACE TABLE b CLUSTER BY x AS\nWITH c AS (SELECT x FROM a) SELECT x FROM c", "c AS ("),
+        ("INSERT INTO b (x) SELECT x FROM a", "SELECT x FROM a"),
+    ],
+)
+def test_a_temporary_table_named_once_becomes_a_with_of_its_reader(reader: str, made: str) -> None:
+    """BigQuery waits over a second before each statement, and bills each table a statement reads."""
+    (one,) = folded_in([MAKES_A, reader])
+
+    assert "WITH\n-- a's note\na AS (\nSELECT x FROM t\n)" in one
+    assert one.index(made) > one.index("a AS (")
+    assert next(sqlglot.parse_one(one, read="bigquery").find_all(exp.CTE)).alias == "a"
+
+
+READS_A = "CREATE OR REPLACE TABLE b AS SELECT x FROM a"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param([MAKES_A, READS_A, "SELECT x FROM a"], id="two statements read it"),
+        pytest.param([MAKES_A, READS_A + " JOIN a AS again USING (x)"], id="one statement names it twice"),
+        pytest.param([MAKES_A, "INSERT INTO t SELECT 1", READS_A], id="what it reads changes before its reader"),
+        pytest.param([MAKES_A, f"IF v_x THEN\n{READS_A};\nEND IF"], id="its reader runs only at times"),
+        pytest.param([MAKES_A, "SELECT 1"], id="no statement reads it"),
+    ],
+)
+def test_a_temporary_table_stays_one_where(body: list[str]) -> None:
+    assert folded_in(body) == body
+
+
+def test_a_new_run_makes_a_table_by_the_insert_that_fills_it() -> None:
+    empty = "CREATE TABLE IF NOT EXISTS `p.run`.b CLUSTER BY x AS SELECT x FROM a WHERE FALSE"
+
+    body = made_once([empty, "SELECT 1", "INSERT INTO `p.run`.b SELECT x FROM a"])
+
+    assert body == ["SELECT 1", "CREATE OR REPLACE TABLE `p.run`.b CLUSTER BY x AS\nSELECT x FROM a"]
+
+
+def test_a_new_run_makes_a_table_empty_where_a_statement_reads_it_before_its_insert() -> None:
+    body = made_once(["CREATE TABLE IF NOT EXISTS `p.run`.b (x INT64)", "SELECT x FROM `p.run`.b"])
+
+    assert body == ["CREATE OR REPLACE TABLE `p.run`.b (x INT64)", "SELECT x FROM `p.run`.b"]
+
+
+def test_the_jobs_run_as_many_statements_as_recorded() -> None:
+    """BigQuery takes over a second for each statement, whatever it does. A change that adds one says why in its pull
+    request."""
+    count = {job: len(job_statements(job, stages, "p.run", None)[0]) for job, stages in JOBS.items()}
+    count["a new run"] = len(job_statements("build", JOBS["build"], "p.run", None, new_run=True)[0])
+
+    check_recorded("statements", count)

@@ -9,8 +9,10 @@ from pathlib import Path
 import pandas as pd
 
 import nayose
+from nayose import method
 from nayose.engines import DuckDB
 from nayose.lookup import lookup
+from scripts.estimate_cost import run_procedure
 from scripts.generate import Generated
 from tests.helpers import TABLES, check_recorded, digest, short_hash
 
@@ -111,6 +113,25 @@ def test_an_update_and_its_lookups_are_as_recorded(population: Generated, tmp_pa
     got |= tables_after(engine, "small_updates")
 
     check_recorded("update_lookup", got)
+
+
+def test_the_deployed_procedures_leave_the_tables_that_the_stages_leave(population: Generated, tmp_path: Path) -> None:
+    """BigQuery runs fewer statements than the stage files hold (procedures.py). DuckDB runs both here."""
+    first, batch = halves(population.df)
+    files = [file_of(tmp_path, "first", first), file_of(tmp_path, "batch", batch)]
+    by_stage, as_deployed, inputs = DuckDB(), DuckDB(), method.config()["input"]
+    nayose.build(by_stage, [files[0]])
+    nayose.update(by_stage, [files[1]])
+    nayose.match(by_stage, 2.0)
+
+    for file, new_run in zip(files, (True, False), strict=True):
+        as_deployed.read_parquet("input", [file], inputs["columns"], inputs["lists"])
+        run_procedure(as_deployed, "build", new_run)
+    run_procedure(as_deployed, "match", threshold=2.0)
+
+    assert tables_after(as_deployed, "update") == tables_after(by_stage, "update")
+    assert digest(as_deployed.frame(MATCHED)) == digest(by_stage.frame(MATCHED))
+    assert as_deployed.value("SELECT counts FROM report")["added"] == len(batch)
 
 
 def test_a_build_given_a_model_is_as_recorded(population: Generated, tmp_path: Path) -> None:

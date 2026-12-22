@@ -24,7 +24,7 @@ How much work does each stage do? The second table gives it in big-O notation, w
 | C, C_Δ | the candidate pairs, and those that touch the batch |
 | P_em | the pairs that EM learns from: the sample's pairs that share a phone, an address, a birth date or a name |
 | D, P | the match decisions of people, and the pairs that a match table holds |
-| R | the passes that link the entities: at most one more than the longest of the shortest paths between two records of one entity, in links |
+| R | the passes that link the entities: at most one more than the longest of the shortest paths between two records of one entity, in pairs decided a match |
 | p | the slots that a statement gets |
 
 | Stage | Grows like | Why |
@@ -91,7 +91,8 @@ never copied.
 
 ## Measuring BigQuery's cost on DuckDB
 
-`python scripts/estimate_cost.py FILE` builds the file on DuckDB, then runs a match, and reads each statement's plan:
+`python scripts/estimate_cost.py FILE` builds the file on DuckDB, then runs a match. It runs the statements of the
+deployed procedures, and reads each one's plan:
 
 ```
 billed = Σ over statements, Σ over the tables each reads: max(10 MB, the bytes of the columns it reads)
@@ -117,10 +118,18 @@ pull request that changes SQL quotes these before and after ([contributing](../C
 - **Only the columns needed are read,** because BigQuery bills whole columns. The comparisons read the view
   `compared`, and the gate reads a table of the big blocks alone.
 - **A statement that isn't needed isn't run** (`-- when:`), as BigQuery bills its scans whatever it returns.
+- **BigQuery runs fewer statements than the stage files hold.** The deploy makes a temporary table part of the statement
+  that reads it, where that statement names it once ([design](architecture.md#one-sql-text-for-two-databases)). So
+  BigQuery waits for fewer statements, and bills fewer small tables at their minimum of 10 MB.
+- **Constant lists are functions, not tables** (`rule_names`, `key_generators` and `level_atoms` in `score.sql`), as
+  reading a function bills nothing.
+- **A pair is sampled for u only in the comparisons that both of its records fill.** Where few records hold an address
+  or a phone, most pairs then need the name's comparison alone.
 - **The tables a job reads by key are clustered by it** (`every_key`, `rule_keys` by key; `records`, `gold` by ID).
 - **On DuckDB,** three more things keep the cost down. DuckDB's own functions compare two strings that hold one byte
   per character. A comparison stops once its threshold is decided. Each large temporary table is dropped after its last
-  use (`SPENT` in `nayose/__init__.py`).
+  use (`SPENT` in `nayose/__init__.py`). DuckDB also runs each statement of the stage files by itself, as one large
+  statement needs more memory at once.
 
 ## Better keys: what report.txt shows
 

@@ -68,7 +68,7 @@ TABLES = {  # a run's tables as compared, on either engine: each one's rows in a
     "fit": "SELECT probability, fit_records, records, prior_bits FROM fit",
     "scored": "SELECT * FROM scored ORDER BY id_l, id_r",
     "gated": "SELECT g, key, records, verdict FROM gated ORDER BY g, key",
-    "placeholders": "SELECT * FROM placeholders ORDER BY field, value",
+    "placeholders": "SELECT * EXCEPT (batch) FROM placeholders ORDER BY field, value",
     "gold": "SELECT * FROM gold ORDER BY id",
 }
 

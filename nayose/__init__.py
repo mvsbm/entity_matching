@@ -58,9 +58,9 @@ ON_STATEMENT: Callable[..., None] | None = None
 # drops each there, as DuckDB holds it in memory, or spills it to disk, until the job ends. It lists the largest of
 # them. A lookup's are kept: it reads made_keys (lookup.py).
 SPENT = {
-    "records": ("standardized", "sided"),
-    "fit": ("u_values", "fit_sample"),
-    "score": ("made_rule_keys", "made_keys", "gate_pairs"),
+    "records": ("standardized", "record_values"),
+    "fit": ("fit_sample", "u_drawn"),
+    "score": ("made_rule_keys", "made_keys", "batch_records"),
 }
 
 # ---------- the jobs ----------
@@ -188,14 +188,12 @@ def records(engine: Engine, files: Files) -> None:
 def fit(engine: Engine, model: str | None = None) -> None:
     """Run stage 2 on `engine`, after records: fit.sql, with config.toml's [fit].
 
-    With `model`, a model fitted elsewhere (what a fit returned), the table fit is made to hold it, and fit.sql keeps
-    it and measures only its u on the records. O(n + S·K) on the sample of n records, S sampled pairs and K
+    With `model`, a model fitted elsewhere (what a fit returned), fit.sql keeps it and measures only its u on the
+    records. O(n + S·K) on the sample of n records, S sampled pairs and K
     comparisons, and O(N + S·K) on the file.
     """
-    if model is not None:
-        engine.run(method.GIVEN_FIT, {"fitted": model})
     stage(engine, "functions")
-    stage(engine, "fit", **values_of("fit", refit=model is None))
+    stage(engine, "fit", **(values_of("fit", refit=model is None) | {"given_fit": model or ""}))
 
 
 def score(engine: Engine) -> None:

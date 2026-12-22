@@ -13,7 +13,7 @@ import py_mini_racer
 import pytest
 
 from nayose.engines import BUILT_IN, COMPARISONS_JS, FUNCTIONS, DuckDB, duckdb_sql
-from nayose.procedures import ONE_EDIT
+from nayose.procedures import IN_SQL
 from scripts.generate import Generated
 from tests.helpers import check_recorded, customer, records_of, short_hash
 
@@ -79,14 +79,15 @@ def test_each_comparison_scores_as_recorded_to_the_last_bit(duckdb: DuckDB) -> N
     check_recorded("comparisons", scores)
 
 
-def test_one_edit_in_sql_answers_as_damerau_levenshtein_does(duckdb: DuckDB) -> None:
-    """BigQuery answers a threshold below 2 in SQL (ONE_EDIT), with no JavaScript call: the birth date's and the
-    customer ID's one digit off."""
+@pytest.mark.parametrize("name", IN_SQL)
+def test_a_distance_of_one_in_sql_answers_as_the_comparison_does(duckdb: DuckDB, name: str) -> None:
+    """BigQuery answers a threshold below 2 in SQL (IN_SQL), with no JavaScript call: the birth date's, the customer
+    ID's and the phone's one digit off."""
     pairs = [*typed_twice(20_000), ("", ""), ("", "a"), ("ab", "ba"), ("abc", "acb"), ("1", "12"), ("12", "1")]
     put(duckdb, "typed", pairs)
 
-    one_edit = duckdb_sql(f"SELECT a, b, ({ONE_EDIT}) <= 1 AS near FROM typed")
-    differ = f"SELECT a, b FROM ({one_edit}) WHERE near IS DISTINCT FROM cl_damerau_levenshtein_cut(a, b, 1) <= 1"
+    in_sql = duckdb_sql(f"SELECT a, b, ({IN_SQL[name]}) <= 1 AS near FROM typed")
+    differ = f"SELECT a, b FROM ({in_sql}) WHERE near IS DISTINCT FROM cl_{name}_cut(a, b, 1) <= 1"
 
     assert duckdb.con.execute(differ).fetchall() == []
 

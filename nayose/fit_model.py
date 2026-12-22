@@ -29,6 +29,7 @@ UNSEEN_M = 1e-6  # the m Splink gives a level that no pair of the session reache
 MAX_ITERATIONS = 25  # Splink's max_iterations
 CONVERGED = 1e-4  # Splink's em_convergence: stop once no m and no λ moves by more than this
 ELSE = "else"  # the label of each comparison's last level: none of the others
+SAMPLED = -1  # the gamma of the row that fit.sql's u_sampled holds for each comparison it sampled, with no pairs
 LAMBDA_CAP = 1 - 1e-9  # the most the rescaled λ can be, a hair under 1, so that its log-odds stay finite (score.sql's)
 ANCHORS = ("birth", "phone")  # fit_prior counts pairs equal on the person's name and on each of these, exactly
 REFITS = 2  # shortcut: m from λ, then λ from m, twice (START_M only starts λ off); raise it if λ still moves
@@ -65,7 +66,7 @@ def fit(counts: str, settings: str, given_fit: str | None = None) -> str:
     exact = exact_u(levels, file)
     model = (
         given(json.loads(given_fit)["model"], levels)
-        if given_fit is not None
+        if given_fit
         else learn(levels, sample, tables["prior"][0], tables["patterns"] or [], config, exact)
     )
     sampled = sampled_u(levels, file, [x for x in comparisons(levels) if ELSE not in exact.get(x, {})])
@@ -126,7 +127,6 @@ def scope_counts(tables: dict[str, Any], scope: str, max_pairs: float) -> Counts
         n=filled["records"],
         max_pairs=max_pairs,
         filled=filled,
-        plan=next(iter(rows_of("plan")), {}),
         outside={r["comparison"]: r["pairs"] for r in rows_of("outside")},
         counted={(r["comparison"], r["label"]): r["pairs"] for r in rows_of("counted")},
         one_edit={(r["comparison"], r["label"]): r["pairs"] for r in rows_of("one_edit")},
@@ -182,7 +182,7 @@ def sampled_u(levels: list[Level], counts: Counts, names: list[str]) -> Shares:
     out = {}
     for name in names:
         its_levels = [lv for lv in levels if lv["comparison"] == name]
-        if counts["plan"].get(name) is False:
+        if (name, SAMPLED) not in counts["sampled"]:
             raise RuntimeError(
                 f"fit.sql counted {name} to its else level and sampled none of its pairs, where nayose.em samples it"
             )

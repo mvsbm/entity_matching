@@ -56,10 +56,10 @@ def report_text(engine: Engine, steps: dict[str, float], job: str) -> str:
     (report_reviewed). O(F + C) over the report's tables.
     """
     c, values = method.config(), method.values_of("report")
-    counts = engine.frame("SELECT * FROM report_counts").iloc[0]
+    counts = engine.frame("SELECT counts.* FROM report").iloc[0]
     added = None if job == "build" else int(counts["added"])
     fill = {f: counts[f] / max(counts["records"], 1) for f in FIELDS}
-    generators = engine.frame("SELECT * FROM report_generators ORDER BY pairs DESC, g")
+    generators = engine.frame("SELECT x.* FROM report, UNNEST(generators) AS x ORDER BY x.pairs DESC, x.g")
     notes = json.loads(engine.value("SELECT notes FROM fit"))
     sections = [
         report_header(engine, steps, added),
@@ -87,7 +87,7 @@ def number(x: float) -> str:
 
 
 def number_of(counts: pd.Series) -> Callable[[str], str]:
-    """Return n(column): that column of report.sql's report_counts as people read it (number)."""
+    """Return n(column): that column of report.sql's counts as people read it (number)."""
     return lambda column: number(counts[column])
 
 
@@ -170,7 +170,7 @@ def report_summary(
 
 def report_fields(engine: Engine, fill: dict[str, float]) -> list[str]:
     """Return the FIELDS section: each field's fill, and how its values look on a sample."""
-    shape = engine.frame("SELECT * FROM report_fields").set_index("field")
+    shape = engine.frame("SELECT x.* FROM report, UNNEST(fields) AS x").set_index("field")
     rows = []
     for f in FIELDS:
         length, longest = shape.at[f, "length"], shape.at[f, "longest"]
@@ -221,7 +221,7 @@ def report_unmapped(engine: Engine, c: Config, looks: dict[str, str]) -> list[st
 
 def report_scores(engine: Engine, edges: list[float]) -> list[str]:
     """Return the SCORES section: the candidates scored, by bands of points between `edges`."""
-    scored: dict[int, int] = dict(engine.rows("SELECT band, pairs FROM report_scores"))
+    scored: dict[int, int] = dict(engine.rows("SELECT x.band, x.pairs FROM report, UNNEST(scores) AS x"))
     rows = [dict(points=band_label(edges, i), candidates=f"{scored[i]:,}") for i in sorted(scored) if scored[i]]
     return ["SCORES  (the candidates scored, by points)", *text_table(pd.DataFrame(rows)), ""]
 
@@ -238,13 +238,15 @@ def band_label(edges: list[float], i: int) -> str:
 
 
 def band_sql(edges: list[float]) -> str:
-    """Return a pair's band of points in DuckDB's SQL, as report.sql's report_scores gives it: the edges at or below."""
+    """Return a pair's band of points in DuckDB's SQL, as report.sql's scores give it: the edges at or below."""
     return " + ".join(f"(points >= {e!r})::INT" for e in edges)
 
 
-def report_patterns(engine: Engine, floor: float, shown: int, table: str = "report_patterns") -> list[str]:
+def report_patterns(
+    engine: Engine, floor: float, shown: int, table: str = "(SELECT x.* FROM report, UNNEST(patterns) AS x)"
+) -> list[str]:
     """Return the PATTERNS BY SCORE section: each band's `shown` most common patterns of levels, below and from
-    `floor` (report.sql's report_patterns, or a table like it)."""
+    `floor` (report.sql's patterns, or a table like it)."""
     label_of = {
         (comparison, gamma): label
         for comparison, gamma, label in engine.rows("SELECT comparison, gamma, label FROM model")
@@ -283,7 +285,7 @@ def report_patterns(engine: Engine, floor: float, shown: int, table: str = "repo
 
 def report_entities(engine: Engine) -> list[str]:
     """Return the ENTITIES section: how many entities hold each number of records."""
-    sizes: dict[int, int] = dict(engine.rows("SELECT size, entities FROM report_entities"))
+    sizes: dict[int, int] = dict(engine.rows("SELECT x.size, x.entities FROM report, UNNEST(entities) AS x"))
     bins = [("1", 1, 1), ("2", 2, 2), ("3", 3, 3), ("4", 4, 4), ("5–9", 5, 9), ("10–49", 10, 49), ("50+", 50, math.inf)]
     counted = []
     for name, low, high in bins:
@@ -651,8 +653,9 @@ def report_key_table(engine: DuckDB, c: Config) -> list[str]:
       SELECT name AS generator, COALESCE(candidates, 0) AS candidates, COALESCE(matches, 0) AS matches,
              COALESCE(only_it, 0) AS only_it, COALESCE(index_rows, 0) AS index_rows, COALESCE(largest, 0) AS largest,
              COALESCE(gated, 0) AS gated
-      FROM generators AS n LEFT JOIN listed ON listed.g = n.name LEFT JOIN found ON found.g = n.name
-      LEFT JOIN blocks ON blocks.g = n.g WHERE n.used ORDER BY only_it DESC, candidates DESC, name""").df()
+      FROM (SELECT UNNEST(key_generators(), recursive := true)) AS n LEFT JOIN listed ON listed.g = n.name
+      LEFT JOIN found ON found.g = n.name LEFT JOIN blocks ON blocks.g = n.g
+      ORDER BY only_it DESC, candidates DESC, name""").df()
 
     sets = [
         (set(g), n)
@@ -789,8 +792,8 @@ def report_trials(engine: DuckDB, c: Config, sample: int, points: float) -> list
 
 
 def trial_gains(engine: DuckDB, keep_from: float) -> dict[str, int]:
-    """Return, for each of TRIALS, the patterns of levels at `keep_from` it would surely list and no generator used
-    surely lists (plan_keys.py, given the run's model, prior, generators and level_atoms)."""
+    """Return, for each of TRIALS, the patterns of levels at `keep_from` it would surely list and no generator
+    surely lists (plan_keys.py, given the run's model and prior, key_generators and level_atoms)."""
     rows = engine.con.execute
     given = dict(
         model=[
@@ -805,13 +808,15 @@ def trial_gains(engine: DuckDB, keep_from: float) -> dict[str, int]:
         generators=[
             *(
                 dict(name=n, shares=s, cost=0)
-                for n, s in rows("SELECT name, shares FROM generators WHERE used").fetchall()
+                for n, s in engine.rows("SELECT x.name, x.shares FROM UNNEST(key_generators()) AS x")
             ),
             *(dict(name=n, shares=[s], cost=0, used=False) for n, (_, s) in TRIALS.items()),
         ],
         levels=[
             dict(comparison=c, gamma=g, sure=s, likely=lk)
-            for c, g, s, lk in rows("SELECT comparison, gamma, sure, likely FROM level_atoms").fetchall()
+            for c, g, s, lk in engine.rows(
+                "SELECT x.comparison, x.gamma, x.sure, x.likely FROM UNNEST(level_atoms()) AS x"
+            )
         ],
     )
     gains: dict[str, int] = json.loads(plan_keys.plan(json.dumps(given)))["trials"]
@@ -863,10 +868,11 @@ def report_missed(engine: DuckDB, sample: int, points: float) -> list[str]:
         "SELECT wide AS probe_key, COUNT(*) AS pairs FROM missed_pairs WHERE NOT keyed "
         "GROUP BY wide ORDER BY pairs DESC, wide"
     ).df()
+    counted, best = (method.with_query("report", "report", name) for name in ("levels_counted", "patterns"))
     engine.run(
-        method.statement_making("report", "report_patterns")
-        .replace("report_patterns", "missed_patterns")
-        .replace("batch_scored", "(SELECT * FROM missed_pairs WHERE NOT keyed)"),
+        f"CREATE OR REPLACE TEMP TABLE missed_patterns AS WITH levels_counted AS ({counted}) {best}".replace(
+            "batch_scored", "(SELECT * FROM missed_pairs WHERE NOT keyed)"
+        ),
         {"floor": points, "keep_from": float(method.config()["score"]["keep_from"]), "patterns_shown": SHOWN},
     )
     return [

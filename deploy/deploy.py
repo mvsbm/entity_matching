@@ -103,7 +103,7 @@ FROM `{dataset}.{ids}` AS c JOIN ids USING ({id})
 CALL `{dataset}`.build(TRUE);
 
 -- 4. The run's counts: records, pairs, entities.
-SELECT * FROM report_counts;
+SELECT counts.* FROM report;
 
 -- 5. How many records the build's model was learned on (fit_records), of how many.
 SELECT records, fit_records FROM `{dataset}`.fit;

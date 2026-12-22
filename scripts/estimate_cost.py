@@ -1,5 +1,5 @@
-"""What a build costs BigQuery, measured on DuckDB, statement by statement: records (stage 1), fit (2), score (3) and
-decide (its entities); and a match run at keep_from.
+"""What a build costs BigQuery, measured on DuckDB, statement by statement, and a match at keep_from. The statements are
+those of the deployed procedures (nayose/procedures.py), which are fewer than the stage files'.
 
     python scripts/estimate_cost.py FILE [FILE ...]
 
@@ -24,10 +24,9 @@ from typing import Any, NamedTuple
 import pyarrow as pa
 from duckdb.func import ARROW
 
-import nayose
 from nayose import method
 from nayose.engines import BUILT_IN, FUNCTIONS, DuckDB, Row, compare, sql_text
-from nayose.procedures import JAVASCRIPT_FROM
+from nayose.procedures import IN_SQL, JAVASCRIPT_FROM, JOBS, job_statements
 
 MB, TIB = 1e6, 2**40
 LEAST = 10 * MB  # what BigQuery bills a table a statement reads, however small
@@ -55,10 +54,10 @@ class Measured(DuckDB):
     def __init__(self) -> None:
         super().__init__()
         self.costs: list[Cost] = []
-        self.calls = 0  # of the comparisons BigQuery runs in JavaScript: not EDIT_DISTANCE, nor ONE_EDIT
+        self.calls = 0  # of the comparisons BigQuery runs in JavaScript: not EDIT_DISTANCE, nor IN_SQL's
         for name in (x for x in FUNCTIONS if x not in BUILT_IN):
             self.con.execute(f"DROP MACRO IF EXISTS cl_{name}_cut")
-            twin = self.counted(compare(name), JAVASCRIPT_FROM if name == "damerau_levenshtein" else 0)
+            twin = self.counted(compare(name), JAVASCRIPT_FROM if name in IN_SQL else 0)
             self.con.create_function(f"cl_{name}_cut", twin, ["VARCHAR", "VARCHAR", "DOUBLE"], "DOUBLE", type=ARROW)
 
     def counted(self, twin: Callable[..., pa.Array], javascript_from: float) -> Callable[..., pa.Array]:
@@ -133,24 +132,49 @@ def scanned(plan: dict[str, Any]) -> dict[str, set[str]]:
     return scans
 
 
+def run_procedure(engine: DuckDB, job: str, new_run: bool = False, **given: Any) -> None:
+    """Run a job on DuckDB as its procedure runs it on BigQuery: the statements of job_statements, each with the values
+    that the procedure declares, or takes (`given`). The build reads the table input, as nayose.records makes it."""
+    for sql in (sql for stage, _ in JOBS[job] for sql in method.stage_statements(stage)):
+        if method.TEMP_FUNCTION.match(sql):
+            engine.run(sql)
+    body, declared = job_statements(job, JOBS[job], "p.d", None, new_run=new_run)
+    values = declared | given
+    for sql in body:  # each v_name as the stage files' @name, and no table with its dataset
+        run_statement(engine, re.sub(r"\bv_(\w+)", r"@\1", sql.replace("`p.d`.", "")), values)
+
+
+def run_statement(engine: DuckDB, sql: str, values: dict[str, Any]) -> None:
+    """Run one statement of a procedure: under its IF or its WHILE, after the SET that asks its condition, if any."""
+
+    def asked(text: str) -> dict[str, Any]:
+        return {name: values[name] for name in method.PARAMETER.findall(method.NOT_CODE.sub("", text))}
+
+    if setting := re.match(r"SET @(\w+) = (\(.*\));\n", sql):
+        values[setting[1]] = engine.value(f"SELECT {setting[2]}", asked(setting[2]))
+    code = sql[setting.end() :] if setting else sql
+    block = re.fullmatch(r"(IF|WHILE) ([\s\S]*?) (?:THEN|DO)\n([\s\S]*);\nEND (?:IF|WHILE)", code)
+    if block is None:
+        engine.run(code, asked(code))
+        return
+    word, condition, statement = block.groups()
+    while engine.value(f"SELECT {condition}", asked(condition)):
+        engine.run(statement, asked(statement))
+        if word == "IF":
+            return
+
+
 def build(path: Path) -> dict[str, list[Cost]]:
     """Return what each statement of a build costs, then of a match at keep_from (every pair kept, the most a match
-    reads), by stage."""
+    reads), by job."""
     engine = Measured()
-    engine.name = "bigquery"  # the statements BigQuery runs: DuckDB's own (input_head, spent tables dropped) aside
-    keep_from = float(method.config()["score"]["keep_from"])
-    stages: dict[str, Callable[[], None]] = {
-        "records": lambda: nayose.records(engine, [path]),
-        "fit": lambda: nayose.fit(engine),
-        "score": lambda: nayose.score(engine),
-        "decide": lambda: nayose.decide(engine, []),
-        "match": lambda: nayose.match(engine, keep_from),
-    }
+    inputs = method.config()["input"]
+    engine.read_parquet("input", [path], inputs["columns"], inputs["lists"])
     costs = {}
-    for stage, run in stages.items():
+    for job, given in {"build": {}, "match": {"threshold": float(method.config()["score"]["keep_from"])}}.items():
         engine.costs = []
-        run()
-        costs[stage] = engine.costs
+        run_procedure(engine, job, new_run=job == "build", **given)
+        costs[job] = [x for x in engine.costs if "FUNCTION" not in x.label]
     engine.close()
     return costs
 
@@ -161,22 +185,22 @@ def total(costs: list[Cost]) -> Cost:
 
 
 def main(files: list[str]) -> None:
-    """Print each file's costs by stage, with the costliest statements."""
+    """Print each file's costs by job, with the costliest statements."""
     for f in map(Path, files):
         costs, n = build(f), DuckDB().value(f"SELECT COUNT(*) FROM read_parquet({sql_text(str(f))})")
         print(f"\n{f.name}: {n:,} records")
-        for stage, statements in costs.items():
+        for job, statements in costs.items():
             whole = total(statements)
 
-            def share(x: Cost, whole: Cost = whole) -> float:  # of the stage's bytes, rows and calls, added
+            def share(x: Cost, whole: Cost = whole) -> float:  # of the job's bytes, rows and calls, added
                 return sum(part / of for part, of in zip(x[1:], whole[1:], strict=True) if of)
 
             print(
-                f"  {stage}: {whole.billed / MB:,.0f} MB billed (${whole.billed / TIB * PRICE_PER_TIB:,.3f}), "
+                f"  {job}: {whole.billed / MB:,.0f} MB billed (${whole.billed / TIB * PRICE_PER_TIB:,.3f}), "
                 f"{whole.rows:,} rows, {whole.calls:,} comparison calls, {len(statements)} statements; "
                 "the costliest, by their shares of the three:"
             )
-            for x in sorted(statements, key=share, reverse=True)[:5]:
+            for x in sorted(statements, key=share, reverse=True)[:12]:
                 print(f"    {x.billed / MB:9,.0f} MB {x.rows:>13,} rows {x.calls:>11,} calls  {x.label}")
 
 

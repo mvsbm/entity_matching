@@ -9,7 +9,7 @@
 --
 -- Reads: batch_records (the record asked about), batch_scored (score.sql, which scores every candidate
 -- of a lookup whatever keep_from says), gold (each stored record's entity), records, model (each level's label),
--- generators, rules, key_blocks, gated, rule_blocks.
+-- planned_keys, key_blocks, gated, rule_blocks.
 -- Values:
 --   @at_least      an entity with this many points or more is shown
 --   @likely_from   a pair with this many points or more, whose names were compared, counts as likely
@@ -19,7 +19,8 @@
 -- Writes (temporary, read by the job): candidates, entities, checked.
 
 CREATE OR REPLACE TEMP TABLE candidates AS
-WITH paired AS (
+WITH rules AS (SELECT rule, i FROM UNNEST(rule_names()) AS rule WITH OFFSET AS i),
+paired AS (
   SELECT s.*, IF(s.id_l = a.id, s.id_r, s.id_l) AS other
   FROM batch_scored AS s JOIN batch_records AS a ON a.id = s.id_l OR a.id = s.id_r
 ),
@@ -85,9 +86,9 @@ oversized_blocks AS (
 SELECT g AS position, name AS generator, COALESCE(normal.in_blocks, 0) AS in_blocks,
        g NOT IN (SELECT g FROM mine) AS lacks,
        CAST(NULL AS INT64) AS untrusted, oversized_blocks.blocks AS oversized
-FROM generators LEFT JOIN normal USING (g) LEFT JOIN oversized_blocks USING (g)
-WHERE used
+FROM (SELECT k.g, k.name FROM UNNEST(key_generators()) AS k WHERE k.g IN (SELECT g FROM planned_keys)) AS gen
+LEFT JOIN normal USING (g) LEFT JOIN oversized_blocks USING (g)
 UNION ALL
-SELECT 100 + ru.i, CONCAT('rule ', ru.rule), 0, FALSE, rb.n, NULL
-FROM rules AS ru JOIN rule_blocks AS rb ON rb.i = ru.i
+SELECT 100 + rb.i, CONCAT('rule ', rule_names()[SAFE_OFFSET(rb.i)]), 0, FALSE, rb.n, NULL
+FROM rule_blocks AS rb
 WHERE rb.id IN (SELECT id FROM batch_records) AND rb.n >= @oversized;

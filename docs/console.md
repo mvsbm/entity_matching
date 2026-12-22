@@ -119,11 +119,11 @@ An update adds new records to the run and scores them with the run's model.
 
    ```sql
    CALL `PROJECT.DATASET`.build(FALSE);
-   SELECT * FROM report_counts;
+   SELECT counts.* FROM report;
    ```
 
 `build(FALSE)` is the update. The second statement shows the counts of the run. It works only in the same query as the
-`CALL`, because `report_counts` is a temporary table of that query.
+`CALL`, because `report` is a temporary table of that query.
 
 ## Read each record's entity
 

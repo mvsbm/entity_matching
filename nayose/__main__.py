@@ -62,39 +62,38 @@ class NothingNew(Exception):
 
 
 # The progress line's first guess at each statement's weight, before a job has run in its folder: its seconds in a
-# build of a 1.27M-record file, and the report's (any other statement OTHER: the rest of the 180 took
-# 0.7 s together). The job's own seconds, kept in the folder's timings.json, replace them the next time.
+# build of a file of 250,000 records, and the report's (any other statement OTHER: the other 159 took 0.5 s
+# together). The job's own seconds, kept in the folder's timings.json, replace them the next time.
 PROFILE = {
-    "report": 7.19,
-    "score.sql: batch_scored": 3.17,
-    "records.sql: records #2": 2.15,
-    "records.sql: standardized": 1.77,
-    "score.sql: made_keys": 1.74,
-    "score.sql: every_key #2": 1.59,
-    "fit.sql: u_one_edit": 1.43,
-    "score.sql: cands": 1.36,
-    "score.sql: listed": 1.29,
-    "fit.sql: u_patterns": 1.21,
-    "mapping.sql: mapped": 1.12,
-    "score.sql: key_blocks": 1.11,
-    "score.sql: batch_pairs": 0.72,
-    "score.sql: key_costs": 0.56,
-    "records.sql: sided": 0.43,
-    "score.sql: gated": 0.37,
-    "fit.sql: u_counted": 0.36,
-    "fit.sql: learned": 0.34,
-    "records.sql: placeholders #2": 0.3,
-    "score.sql: rule_keys #2": 0.24,
-    "score.sql: scored #2": 0.2,
-    "score.sql: gate_pairs": 0.2,
-    "score.sql: made_rule_keys": 0.19,
-    "fit.sql: fit_sample": 0.18,
-    "decide.sql: gold": 0.15,
-    "records.sql: flagged": 0.13,
-    "score.sql: key_plan": 0.13,
-    "fit.sql: u_drawn": 0.12,
+    "report": 3.55,
+    "fit.sql: u_sampled": 1.9,
+    "score.sql: made_keys": 1.27,
+    "fit.sql: u_one_edit": 0.99,
+    "records.sql: records #2": 0.9,
+    "fit.sql: fit": 0.68,
+    "score.sql: batch_scored": 0.68,
+    "mapping.sql: mapped": 0.65,
+    "fit.sql: u_counted": 0.65,
+    "fit.sql: u_values": 0.56,
+    "records.sql: standardized": 0.48,
+    "score.sql: made_rule_keys": 0.29,
+    "records.sql: batch_records": 0.24,
+    "score.sql: gated": 0.23,
+    "records.sql: record_values": 0.21,
+    "records.sql: placeholders #2": 0.2,
+    "score.sql: every_key #2": 0.18,
+    "score.sql: key_plan": 0.14,
+    "score.sql: key_blocks": 0.11,
+    "fit.sql: fit_sample": 0.11,
+    "score.sql: cands": 0.09,
+    "fit.sql: u_drawn": 0.08,
+    "score.sql: listed": 0.08,
+    "score.sql: rule_keys #2": 0.07,
+    "decide.sql: gold": 0.07,
+    "records.sql: flagged": 0.05,
+    "score.sql: name_counts": 0.05,
 }
-OTHER = 0.005
+OTHER = 0.003
 DRAWING = threading.Lock()  # the progress line and the lines written above it take turns on stderr
 
 

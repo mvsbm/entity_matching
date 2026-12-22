@@ -222,11 +222,20 @@ CREATE OR REPLACE TEMP FUNCTION shares(a ANY TYPE, b ANY TYPE) AS (
 -- both_hold is TRUE if both lists hold a value.
 CREATE OR REPLACE TEMP FUNCTION both_hold(a ANY TYPE, b ANY TYPE) AS (ARRAY_LENGTH(a) > 0 AND ARRAY_LENGTH(b) > 0);
 
+-- may_be_two_edits is TRUE if a and b may be two edits apart at most. Two edits change at most two of a's three parts,
+-- so they leave one of them whole in b. A part of a short value may be empty, which any value holds.
+CREATE OR REPLACE TEMP FUNCTION may_be_two_edits(a STRING, b STRING) AS (
+  ABS(LENGTH(a) - LENGTH(b)) <= 2
+  AND (STRPOS(b, LEFT(a, DIV(LENGTH(a), 3))) > 0
+       OR STRPOS(b, SUBSTR(a, DIV(LENGTH(a), 3) + 1, DIV(LENGTH(a), 3))) > 0
+       OR STRPOS(b, SUBSTR(a, 2 * DIV(LENGTH(a), 3) + 1)) > 0)
+);
+
 -- address_close is TRUE if an address of each record are two edits apart at most (Levenshtein). The costliest test runs
 -- last.
 CREATE OR REPLACE TEMP FUNCTION address_close(x ANY TYPE, y ANY TYPE) AS (
   EXISTS (SELECT 1 FROM UNNEST(x.addresses__address) AS p, UNNEST(y.addresses__address) AS q
-          WHERE CASE WHEN ABS(LENGTH(p) - LENGTH(q)) > 2 THEN FALSE ELSE cl_levenshtein_cut(p, q, 2) <= 2 END)
+          WHERE CASE WHEN NOT may_be_two_edits(p, q) THEN FALSE ELSE cl_levenshtein_cut(p, q, 2) <= 2 END)
 );
 
 -- The comparison address is missing only if the address code, the address and the postal code are each missing on

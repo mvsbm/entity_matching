@@ -154,7 +154,7 @@ record's ID.
 
 nayose never writes to the source tables or to the Parquet file, and none of its tables has the name of a source table.
 The tables below hold values of these fields. The tables `every_key`, `planned_keys`, `cands`, `scored`, `model`, `fit`
-and `method` hold at most record IDs, hashes, scores and counts. `report_counts` is a temporary table, which disappears
+and `method` hold at most record IDs, hashes, scores and counts. `report` is a temporary table, which disappears
 when the session that made it ends.
 
 | Table | What it holds |
