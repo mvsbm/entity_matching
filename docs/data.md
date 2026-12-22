@@ -58,7 +58,7 @@ that one item.
 | `prefecture`, `city` | ADDRESS_ONE, ADDRESS_TWO |
 | `town_code` | ADDR_CD |
 | `phone` | PHONE_NUM, the whole number, then PHONE_NUM_4, its last four digits |
-| `other_phone` | PHONE_NUM's last item, if it isn't the first |
+| `other_phone` | the last item of the column that gives `phone`, if it isn't the first |
 | `customer_id` | CIF_ID |
 | `birth_date` | BIRTH_DT, then BIRTH_DATE, the generated data's |
 

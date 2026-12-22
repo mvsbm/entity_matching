@@ -37,6 +37,9 @@ kanji_variant_rate = 0.1          # per record and kanji name part: one characte
 # per person entity, a household member: their family name and addresses, born another year; half siblings (half of them
 # with a given name starting alike: ユウキ, ユウタ), half a spouse or a parent; half sharing the phones
 households = { share = 0.05, siblings = 0.5, alike = 0.5, phone = 0.5 }
+# per record: the phones, addresses and customer IDs it holds beside its current one, Poisson. With them, the columns of
+# these values are lists, as a file that joins a customer's rows has them; more = {} gives plain columns
+more = { phone = 0.4, address = 0.3, cif = 0.05 }
 phone_typo_rate = 0.1             # per record: one wrong digit of the phone's last four
 address_typo_rate = 0.1           # per record: one wrong digit (else a dropped character) in the typed address
 nesting = { name = 0.7, postal = 0.9, address = 0.6 }   # per group: 1 = fully nested missingness, 0 = independent
@@ -52,7 +55,8 @@ fullwidth = true
 [[population.original_address_formats]]
 template = "{pref}{city}{town}{five}　{building}{room}"
 
-# the generated file's columns, in order; mapping.sql maps them to the fields
+# the generated file's columns, in order; mapping.sql maps them to the fields. Those of LISTS (scripts/generate.py) are
+# lists where `more` gives a record several values
 [[population.columns]]
 name = "CONT_ID"
 nullable = false
