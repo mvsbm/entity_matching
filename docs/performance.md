@@ -143,5 +143,5 @@ of 6 points or more with a name compared, or a rule's pair.
   It counts the matches among them that the run didn't list.
 - **DIFFERENCES** and **CONFUSED:** how the two records of a match differ, field by field, and which characters replace
   each other.
-- **REVIEWED:** how often people called each band of points a match. `match --threshold -3 --sample N` lists N pairs of
+- **REVIEWED:** how often people called each band of points a match. `match --threshold 4 --sample N` lists N pairs of
   each band to decide, and `decide` writes this section again.

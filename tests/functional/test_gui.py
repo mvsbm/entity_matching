@@ -54,7 +54,7 @@ class Page(NamedTuple):
             time.sleep(0.1)
         raise AssertionError("the job never ended")
 
-    def listed(self, threshold: float = 3) -> list[Json]:
+    def listed(self, threshold: float = 4) -> list[Json]:
         """List the pairs from a threshold up, and return the first of them."""
         self.ask("list", threshold=threshold)
         self.ended()
@@ -127,7 +127,7 @@ def test_a_job_that_stops_without_a_word_shows_its_last_lines() -> None:
 def test_a_second_job_is_refused_while_one_runs(page: Page, population_file: Path) -> None:
     page.ask("build", job="build", path=str(population_file), again=True)
 
-    status, refused = page.call("list", dict(threshold=3))
+    status, refused = page.call("list", dict(threshold=4))
 
     assert status == 400
     assert "a job is running" in refused["error"]
@@ -182,7 +182,7 @@ def test_a_file_that_is_no_parquet_is_refused(page: Page, tmp_path: Path) -> Non
 
 
 def test_the_pairs_are_listed_best_first_beside_the_files_people_fill_in(page: Page) -> None:
-    by_hand = page.server.out / "matched" / "points-3.parquet"
+    by_hand = page.server.out / "matched" / "points-4.parquet"
     by_hand.parent.mkdir(exist_ok=True)
     by_hand.write_bytes(b"filled in by hand")
 

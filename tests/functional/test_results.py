@@ -82,7 +82,7 @@ def test_a_build_its_matches_and_its_decisions_are_as_recorded(population: Gener
         nayose.decide(engine, [file_of(tmp_path, "decided", decisions)])
         got[f"decide{i}.gold"] = digest(engine.frame(TABLES["gold"]))
 
-    nayose.match(engine, 2.0)  # lower: every pair from 6 up is decided, and a match lists no decided pair
+    nayose.match(engine, 4.0)  # lower: every pair from 6 up is decided, and a match lists no decided pair
     got["match_again"] = digest(engine.frame(MATCHED))
     got["lookup.listed_crowd"] = answer(engine, FULL_NAME_KANA="ヤマダ ハナコ", POST_CD="1500001")
     got["lookup.one_of_the_crowd"] = answer(engine, record="8000000000")
@@ -122,12 +122,12 @@ def test_the_deployed_procedures_leave_the_tables_that_the_stages_leave(populati
     by_stage, as_deployed, inputs = DuckDB(), DuckDB(), method.config()["input"]
     nayose.build(by_stage, [files[0]])
     nayose.update(by_stage, [files[1]])
-    nayose.match(by_stage, 2.0)
+    nayose.match(by_stage, 6.0)
 
     for file, new_run in zip(files, (True, False), strict=True):
         as_deployed.read_parquet("input", [file], inputs["columns"], inputs["lists"])
         run_procedure(as_deployed, "build", new_run)
-    run_procedure(as_deployed, "match", threshold=2.0)
+    run_procedure(as_deployed, "match", threshold=6.0)
 
     assert tables_after(as_deployed, "update") == tables_after(by_stage, "update")
     assert digest(as_deployed.frame(MATCHED)) == digest(by_stage.frame(MATCHED))

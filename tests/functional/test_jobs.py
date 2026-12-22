@@ -213,13 +213,13 @@ def test_a_match_under_the_points_a_run_keeps_is_refused(job: Job, run: Path) ->
 
 
 def test_a_sample_takes_pairs_from_low_and_high_points(job: Job, run: Path) -> None:
-    code, said = job("match", "--out", run, "--threshold", 0, "--sample", 12)
+    code, said = job("match", "--out", run, "--threshold", method.config()["score"]["keep_from"], "--sample", 12)
 
     points = table(said["into"])["points"]
     assert code == 0
     assert said["pairs"] == len(points) <= 12
-    assert points.min() < 4
-    assert points.max() >= 6
+    assert points.min() < 6
+    assert points.max() >= 10
 
 
 # ---------- decide ----------

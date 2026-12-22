@@ -26,13 +26,11 @@ The first scenario's test split, as a match run at each threshold lists its pair
 where each true pair it lists is decided a match and no other pair is. `pairs` is what it lists: `true` pairs,
 `household` pairs (two people of one household) and `false` ones. `recall` is what those decisions give, by transitive
 closure. The last row takes every true pair the keys or the rules found, whatever its points: what the scores lose below
-`keep_from` (-3 points), where the run keeps no pair, and the most any threshold can reach; the rest of the
+`keep_from` (4 points), where the run keeps no pair, and the most any threshold can reach; the rest of the
 true pairs no key or rule finds.
 
 | listed | pairs | true | household | false | recall |
 | --- | --- | --- | --- | --- | --- |
-| 0 points | 1514 | 1316 | 106 | 92 | 0.5858 |
-| 2 points | 1325 | 1237 | 78 | 10 | 0.548 |
 | 4 points | 1147 | 1125 | 18 | 4 | 0.4983 |
 | 6 points | 1087 | 1074 | 9 | 4 | 0.4749 |
 | 8 points | 1064 | 1051 | 9 | 4 | 0.4635 |
@@ -50,4 +48,4 @@ limit: nayose's default (a quarter of the machine's memory). Above 60,000 entiti
 | 13019 | 0.4829 | 2 | 0.51% | 1 | 1373 | 1.49 |
 | 25947 | 0.484 | 0 | 0.14% | 0 | 2664 | 4.82 |
 | 52115 | 0.4781 | 7 | 0.25% | 6 | 5429 | 6.76 |
-| 77926 | 0.4702 | 21 | 0.39% | 16 | 7882 | 8.79 |
+| 77926 | 0.4702 | 16 | 0.31% | 14 | 7880 | 8.77 |

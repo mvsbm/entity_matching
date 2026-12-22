@@ -112,8 +112,8 @@ SELECT counts.* FROM report;
 -- 5. How many records the build's model was learned on (fit_records), of how many.
 SELECT records, fit_records FROM `aig-sonpo-data-x.cif_dm_masked_data`.fit;
 
--- 6. Every pair the run kept, from -3 points up (config.toml's keep_from), in the table matched: both
+-- 6. Every pair the run kept, from 4 points up (config.toml's keep_from), in the table matched: both
 --    records' values side by side, their customer IDs (customer_id_l, customer_id_r) among them. To list fewer, give
 --    match a higher number: it lists the pairs from that many points up. To look at the pairs, open matched's Preview
 --    tab, which bills nothing. A query of matched bills each column it reads, whatever its LIMIT.
-CALL `aig-sonpo-data-x.cif_dm_masked_data`.match(-3.0);
+CALL `aig-sonpo-data-x.cif_dm_masked_data`.match(4.0);
