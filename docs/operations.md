@@ -165,6 +165,10 @@ powershell -ExecutionPolicy Bypass -File setup_venv.ps1
 6. Click **Apply decisions**. The records that you called the same are now one entity, and the page lists the pairs that
    are left. It also names each pair that you called different and that other matches still join.
 
+A record can hold several phones, addresses and customer numbers. The score compares the first of each, and the first and
+the last phone. Review and Look up show them all, and a value in blue is on both records. The page reads them from the
+file that the run was built from, so keep that file where it is. If the file has moved, the page asks for it.
+
 **Look up** finds a record by its ID or by typed values, and it shows the entity of a record with the decisions behind
 it. Change a wrong decision there. **Add new records** and **Build again** are on **Results**, and **Save the entities**
 writes the ID and the entity of each record to `entities.parquet` in the run folder.
@@ -205,8 +209,8 @@ Two more jobs add new records and look up one record:
 
 ### What the jobs leave and print
 
-- **A run is a folder:** `run.duckdb` (its tables), `report.txt`, `matched/`, and `timings.json` (each statement's
-  seconds, for the next progress line).
+- **A run is a folder:** `run.duckdb` (its tables), `report.txt`, `matched/`, `timings.json` (each statement's
+  seconds, for the next progress line), and `sources.json` (the paths of the files that the run was built from).
 - **report.txt** describes the run on one page. It contains counts and no value of a record.
 - **One writer at a time.** build, update and decide take the folder's lock (`.lock`). The system frees the lock when
   the process ends, even if the process dies. A writer works on `run.duckdb.new` and puts it in place when it is done.
