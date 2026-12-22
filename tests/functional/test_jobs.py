@@ -10,11 +10,13 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple
 
+import duckdb
 import pandas as pd
 import pyarrow.parquet as pq
 import pytest
@@ -387,6 +389,35 @@ def test_a_killed_writer_s_work_is_never_read(run: Path) -> None:
         left = engine.con.execute("SELECT 1 FROM duckdb_tables() WHERE table_name = 'made'").fetchall()
 
     assert left == []
+
+
+def test_a_writer_waits_until_the_run_is_closed(run: Path) -> None:
+    """Windows refuses to replace a file that a program has open. Elsewhere the job has nothing to wait for."""
+    reader = (run / commands.RUN).open("rb")
+    closing = threading.Timer(0.5, reader.close)
+    closing.start()
+
+    with commands.writing(run) as engine:
+        engine.con.execute("CREATE TABLE made AS SELECT 1 AS y")
+
+    closing.join()
+    assert query(run, "SELECT y FROM made") == [(1,)]
+
+
+def test_a_finished_job_that_cannot_replace_the_run_keeps_its_work(run: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refused(_: Path, target: Path) -> Path:
+        raise PermissionError(13, "Access is denied", str(target))
+
+    monkeypatch.setattr(commands, "RENAME_WAIT", 0.0)
+    monkeypatch.setattr(Path, "replace", refused)
+
+    with pytest.raises(method.InputError, match="the job is done") as said, commands.writing(run) as engine:
+        engine.con.execute("CREATE TABLE made AS SELECT 1 AS y")
+
+    kept = run / f"{commands.RUN}.new"
+    assert kept.name in said.value.fix
+    assert duckdb.connect(str(kept), read_only=True).execute("SELECT y FROM made").fetchall() == [(1,)]
+    assert query(run, "SELECT COUNT(*) FROM duckdb_tables() WHERE table_name = 'made'") == [(0,)]
 
 
 # ---------- the progress line ----------
