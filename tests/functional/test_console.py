@@ -67,8 +67,8 @@ def sources_changed(change: str) -> list[dict[str, Any]]:
         sources.append({**one_row, "table": "another"})
     elif change == "via without on":
         del phones["on"]
-    elif change == "a list without its suffix":
-        del addresses["suffix"]
+    elif change == "a key no table takes":
+        addresses["suffix"] = "ADDRESS"
     elif change == "dates of a column it lacks":
         one_row["dates"] = ["NOT_A_COLUMN"]
     return sources
@@ -80,7 +80,7 @@ def sources_changed(change: str) -> list[dict[str, Any]]:
         ("a column of no [input] column", "NOT_READ: not a column of [input]"),
         ("a column made twice", "FULL_NAME_KANA: made twice"),
         ("via without on", "ext_tbl_phone: via comes with on, and dates names columns of columns"),
-        ("a list without its suffix", "ext_tbl_address: suffix missing or not taken (SOURCE_KEYS in deploy/deploy.py)"),
+        ("a key no table takes", "ext_tbl_address: suffix missing or not taken (SOURCE_KEYS in deploy/deploy.py)"),
         ("dates of a column it lacks", "ext_tbl_contactstd: via comes with on, and dates names columns of columns"),
     ],
 )

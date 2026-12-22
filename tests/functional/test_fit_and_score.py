@@ -97,7 +97,7 @@ def test_the_pairs_of_another_number_are_counted_as_they_compare(population: Gen
     lists += [["0322000001", "0322000002"], ["0322000001", "0322000002"], ["0322000002", "0322000001"]]
     path = tmp_path / "in.parquet"
     no_lists = [None] * (len(population.df) - len(lists))
-    population.df.assign(PHONE_NUM_PHONE=[*lists, *no_lists]).to_parquet(path, index=False)
+    population.df.assign(PHONE_NUM=[*lists, *no_lists]).to_parquet(path, index=False)
     engine = DuckDB()
     nayose.records(engine, [path])
 

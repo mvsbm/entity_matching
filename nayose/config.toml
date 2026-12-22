@@ -38,18 +38,15 @@ crowd = 64  # the fewest customers (customer IDs, or records without one) a comp
 [input]  # sql/functions.sql's intake, and mapping.sql
 nulls = ["NULL", "null", "Null", "\\N", "NaN", "nan", "None", "none", "N/A", "n/a", "#N/A", "-", "－"]  # a value written as one of these is missing
 id = "CONT_ID"  # the column mapping.sql reads a record's ID from (a record looked up by its values takes the lookup's own)
-# every column mapping.sql reads; one a file lacks is read as missing. Two inputs: a wide file (its related tables'
-# columns are lists, and its phone the whole number) and the generated data (scripts/generate.py: plain columns)
+# every column mapping.sql reads, by its name in the source tables; one a file lacks is read as missing. The generated
+# data (scripts/generate.py) lacks PHONE_NUM and BIRTH_DT, and gives PHONE_NUM_4 and BIRTH_DATE instead
 columns = ["CONT_ID", "FULL_NAME_KANA", "O_PERSON_NAME_KANA", "LAST_NAME_KANA", "GIVEN_NAME_KANA", "NYS_CNV_P_NAME_KANA",
-           "NYS_CNV_O_NAME_KANA", "ORG_NAME_KANA", "STD_ADDRESS_ADDRESS", "ORIGINAL_ADDRESS_ADDRESS",
-           "SOURCE_ADDR_CD_ADDRESS", "POST_CD_ADDRESS", "POST_CD_KANA_ADDRESS", "ADDRESS_ONE_ADDRESS", "ADDR_CD_ADDRESS",
-           "ADDRESS_TWO_ADDRESS", "PHONE_NUM_PHONE", "CIF_ID_IDENTIFIER", "BIRTH_DT",
-           "STD_ADDRESS", "ORIGINAL_ADDRESS", "SOURCE_ADDR_CD", "POST_CD", "POST_CD_KANA", "ADDRESS_ONE", "ADDR_CD", "ADDRESS_TWO",
-           "PHONE_NUM_4", "CIF_ID", "BIRTH_DATE", "PERSON_ORG_CODE"]
+           "NYS_CNV_O_NAME_KANA", "ORG_NAME_KANA", "STD_ADDRESS", "ORIGINAL_ADDRESS", "SOURCE_ADDR_CD", "POST_CD",
+           "POST_CD_KANA", "ADDRESS_ONE", "ADDR_CD", "ADDRESS_TWO", "PHONE_NUM", "PHONE_NUM_4", "CIF_ID", "BIRTH_DT",
+           "BIRTH_DATE", "PERSON_ORG_CODE"]
 # the columns of `columns` that are lists: one a file lacks is an empty list, and a value given plain a list of one
-lists = ["STD_ADDRESS_ADDRESS", "ORIGINAL_ADDRESS_ADDRESS", "SOURCE_ADDR_CD_ADDRESS", "POST_CD_ADDRESS",
-         "POST_CD_KANA_ADDRESS", "ADDRESS_ONE_ADDRESS", "ADDR_CD_ADDRESS", "ADDRESS_TWO_ADDRESS", "PHONE_NUM_PHONE",
-         "CIF_ID_IDENTIFIER"]
+lists = ["STD_ADDRESS", "ORIGINAL_ADDRESS", "SOURCE_ADDR_CD", "POST_CD", "POST_CD_KANA", "ADDRESS_ONE", "ADDR_CD",
+         "ADDRESS_TWO", "PHONE_NUM", "PHONE_NUM_4", "CIF_ID"]
 
 [fit]  # sql/fit.sql, fit_model.py
 fit_records = 125000          # the sample the model is learned on: whole postal areas (else names) by hash, the last cut
@@ -107,11 +104,11 @@ ids = "ext_tbl_contact"  # the source table that holds every record's ID, in [in
 dataform_core_version = "3.2.1"  # the Dataform version that the tests compile with (.github/workflows/tests.yml)
 
 # The other source tables, each joined to the IDs by run.sql into input_records, which holds one row per record. A
-# table without `order` holds one row per record, and each of its columns keeps its name; `dates` cuts some of them
-# to a date. A table with `order` holds several rows per record: each of its columns becomes a list named
-# COLUMN_SUFFIX, with `suffix`, in the order of `order`. Such a table with `via` is joined through that table, which
-# holds the record's ID and the column `on`. Each column made is one of [input]'s columns, made by one table only;
-# those that no table makes are empty. deploy/deploy.py refuses a table described otherwise.
+# table without `order` holds one row per record; `dates` cuts some of its columns to a date. A table with `order`
+# holds several rows per record: each of its columns becomes a list, in the order of `order`. Such a table with `via` is
+# joined through that table, which holds the record's ID and the column `on`. Every column keeps its name, is one of
+# [input]'s columns and is made by one table only; those that no table makes are empty. deploy/deploy.py refuses a
+# table described otherwise.
 [[bigquery.sources]]
 table = "ext_tbl_contactstd"
 columns = ["FULL_NAME_KANA", "O_PERSON_NAME_KANA", "LAST_NAME_KANA", "GIVEN_NAME_KANA", "NYS_CNV_P_NAME_KANA",
@@ -121,7 +118,6 @@ dates = ["BIRTH_DT"]  # cut to a date, without a time of day
 [[bigquery.sources]]
 table = "ext_tbl_address"
 order = "ADDRESS_ID"
-suffix = "ADDRESS"
 columns = ["STD_ADDRESS", "ORIGINAL_ADDRESS", "SOURCE_ADDR_CD", "POST_CD", "POST_CD_KANA", "ADDRESS_ONE", "ADDR_CD",
            "ADDRESS_TWO"]
 
@@ -130,11 +126,9 @@ table = "ext_tbl_phone"
 via = "ext_tbl_contactmethod"
 on = "CONTACT_METHOD_ID"
 order = "PHONE_ID"
-suffix = "PHONE"
-columns = ["PHONE_NUM"]
+columns = ["PHONE_NUM", "PHONE_NUM_4"]
 
 [[bigquery.sources]]
 table = "ext_tbl_identifier"
 order = "IDENTIFIER_ID"
-suffix = "IDENTIFIER"
 columns = ["CIF_ID"]

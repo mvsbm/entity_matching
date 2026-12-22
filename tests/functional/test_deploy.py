@@ -142,8 +142,8 @@ def test_a_list_column_a_file_gives_as_text_is_made_a_list(run_job: RunJob) -> N
     run_job(client, "build", FILE)
 
     assert (
-        "CREATE OR REPLACE TABLE `input` AS SELECT * REPLACE (IF(`PHONE_NUM_PHONE` IS NULL, [], "
-        "[CAST(`PHONE_NUM_PHONE` AS STRING)]) AS `PHONE_NUM_PHONE`) FROM `input`"
+        "CREATE OR REPLACE TABLE `input` AS SELECT * REPLACE (IF(`PHONE_NUM` IS NULL, [], "
+        "[CAST(`PHONE_NUM` AS STRING)]) AS `PHONE_NUM`) FROM `input`"
     ) in client.sent
 
 

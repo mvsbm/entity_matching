@@ -34,31 +34,33 @@ the run's fingerprint leaves this section out.
 | `location` | where the dataset is, and in the planned Jenkins setup the bucket too |
 | `smoke_records` | how many IDs the smoke run of `run.sql` takes |
 | `ids` | the source table that holds every record's ID, in the column `id` of `[input]` |
-| `sources` | the other source tables, each with its `table` and `columns`. In a table with `order`, a record has several rows, and each column becomes a list named `COLUMN_SUFFIX`. A table with `via` is joined through that table, on the column `on`. `dates` cuts a column to a date |
+| `sources` | the other source tables, each with its `table` and `columns`. In a table with `order`, a record has several rows, and each column becomes a list. A table with `via` is joined through that table, on the column `on`. `dates` cuts a column to a date |
 | `dataform_core_version` | the version of Dataform that `workflow_settings.yaml` names |
 
 ## The mapping: columns to fields
 
-`nayose/mapping.sql` turns the input's columns into the fields the method reads. It reads two inputs alike: the real
-file, a wide table whose related tables' columns are lists, and the generated data, whose columns are plain. A field
-takes the first of its columns that is filled:
+`nayose/mapping.sql` turns the input's columns into the fields the method reads. The columns have the names that the
+source tables give them, on BigQuery and in a Parquet file. `nayose/config.toml` `[input]` says which of them are lists,
+because a record can have several addresses, phones or customer numbers. A field takes the first of its columns that is
+filled, and the first item of a list. In the generated data the columns are plain, and each value is read as a list of
+that one item.
 
-| Field | The real file's columns (a list: its first item), then the generated data's |
+| Field | Columns, in order |
 |---|---|
 | `full_name` | FULL_NAME_KANA |
 | `person_name` | FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA and GIVEN_NAME_KANA joined, NYS_CNV_P_NAME_KANA |
 | `given_name` | GIVEN_NAME_KANA |
 | `company_name` | NYS_CNV_O_NAME_KANA, ORG_NAME_KANA |
 | `any_name` | person_name's columns, then company_name's |
-| `address` | STD_ADDRESS_ADDRESS, ORIGINAL_ADDRESS_ADDRESS; STD_ADDRESS, ORIGINAL_ADDRESS |
-| `address_code` | SOURCE_ADDR_CD_ADDRESS; SOURCE_ADDR_CD |
-| `postal_code` | POST_CD_ADDRESS, POST_CD_KANA_ADDRESS; POST_CD, POST_CD_KANA |
-| `prefecture`, `city` | ADDRESS_ONE_ADDRESS, ADDRESS_TWO_ADDRESS; ADDRESS_ONE, ADDRESS_TWO |
-| `town_code` | ADDR_CD_ADDRESS; ADDR_CD |
-| `phone` | PHONE_NUM_PHONE, the whole number; PHONE_NUM_4, its last four digits |
-| `other_phone` | PHONE_NUM_PHONE's last item, if it isn't the first |
-| `customer_id` | CIF_ID_IDENTIFIER; CIF_ID |
-| `birth_date` | BIRTH_DT; BIRTH_DATE |
+| `address` | STD_ADDRESS, ORIGINAL_ADDRESS |
+| `address_code` | SOURCE_ADDR_CD |
+| `postal_code` | POST_CD, POST_CD_KANA |
+| `prefecture`, `city` | ADDRESS_ONE, ADDRESS_TWO |
+| `town_code` | ADDR_CD |
+| `phone` | PHONE_NUM, the whole number, then PHONE_NUM_4, its last four digits |
+| `other_phone` | PHONE_NUM's last item, if it isn't the first |
+| `customer_id` | CIF_ID |
+| `birth_date` | BIRTH_DT, then BIRTH_DATE, the generated data's |
 
 **PERSON_ORG_CODE says whose name it is,** so that one name never counts twice, as a person's and as a company's:
 

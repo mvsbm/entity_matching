@@ -1,10 +1,10 @@
--- This file maps the input's columns to the fields that records.sql reads. It reads two inputs, each column a file
--- lacks read as missing:
--- - a wide file, whose related tables' columns are lists (config.toml's [input] lists) and whose phones are whole
---   numbers. A person's name columns may hold an organization's name too, which also has columns of its own;
--- - the generated data, whose plain columns scripts/generate.py writes.
--- A field takes the wide file's columns first. A deployment may keep its own mapping, in the same form, in Secret
--- Manager.
+-- This file maps the input's columns to the fields that records.sql reads. Its columns have the names that the source
+-- tables give them, and a column that a file lacks is read as missing. It reads two inputs alike:
+-- - a wide file, whose related tables' columns are lists (config.toml's [input] lists). A person's name columns may
+--   hold an organization's name too, which also has columns of its own;
+-- - the generated data, which scripts/generate.py writes. Its columns are plain, and a plain value of a list column is
+--   read as a list of that one item.
+-- A deployment may keep its own mapping, in the same form, in Secret Manager.
 --
 -- Every column is read through read_value (functions.sql). It reads damaged values and null tokens (@nulls, from
 -- config.toml's [input] nulls) as missing, takes the first filled item of a list written as text, and removes control
@@ -26,55 +26,45 @@
 CREATE OR REPLACE TEMP TABLE mapped AS
 WITH firsts AS (
   SELECT * REPLACE (
-    first_item(STD_ADDRESS_ADDRESS) AS STD_ADDRESS_ADDRESS,
-    first_item(ORIGINAL_ADDRESS_ADDRESS) AS ORIGINAL_ADDRESS_ADDRESS,
-    first_item(SOURCE_ADDR_CD_ADDRESS) AS SOURCE_ADDR_CD_ADDRESS,
-    first_item(POST_CD_ADDRESS) AS POST_CD_ADDRESS,
-    first_item(POST_CD_KANA_ADDRESS) AS POST_CD_KANA_ADDRESS,
-    first_item(ADDRESS_ONE_ADDRESS) AS ADDRESS_ONE_ADDRESS,
-    first_item(ADDR_CD_ADDRESS) AS ADDR_CD_ADDRESS,
-    first_item(ADDRESS_TWO_ADDRESS) AS ADDRESS_TWO_ADDRESS,
-    first_item(PHONE_NUM_PHONE) AS PHONE_NUM_PHONE,
-    first_item(CIF_ID_IDENTIFIER) AS CIF_ID_IDENTIFIER
+    first_item(STD_ADDRESS) AS STD_ADDRESS,
+    first_item(ORIGINAL_ADDRESS) AS ORIGINAL_ADDRESS,
+    first_item(SOURCE_ADDR_CD) AS SOURCE_ADDR_CD,
+    first_item(POST_CD) AS POST_CD,
+    first_item(POST_CD_KANA) AS POST_CD_KANA,
+    first_item(ADDRESS_ONE) AS ADDRESS_ONE,
+    first_item(ADDR_CD) AS ADDR_CD,
+    first_item(ADDRESS_TWO) AS ADDRESS_TWO,
+    first_item(PHONE_NUM) AS PHONE_NUM,
+    first_item(PHONE_NUM_4) AS PHONE_NUM_4,
+    first_item(CIF_ID) AS CIF_ID
   ),
-  first_item(ARRAY_REVERSE(PHONE_NUM_PHONE)) AS PHONE_NUM_PHONE_LAST
+  first_item(ARRAY_REVERSE(PHONE_NUM)) AS PHONE_NUM_LAST
   FROM input
 ),
 source AS (
   SELECT
-    read_value(CONT_ID, TRUE, @nulls)              AS id,
-    read_value(FULL_NAME_KANA, FALSE, @nulls)      AS FULL_NAME_KANA,
-    read_value(O_PERSON_NAME_KANA, FALSE, @nulls)  AS O_PERSON_NAME_KANA,
-    read_value(LAST_NAME_KANA, FALSE, @nulls)      AS LAST_NAME_KANA,
-    read_value(GIVEN_NAME_KANA, FALSE, @nulls)     AS GIVEN_NAME_KANA,
+    read_value(CONT_ID, TRUE, @nulls) AS id,
+    read_value(FULL_NAME_KANA, FALSE, @nulls) AS FULL_NAME_KANA,
+    read_value(O_PERSON_NAME_KANA, FALSE, @nulls) AS O_PERSON_NAME_KANA,
+    read_value(LAST_NAME_KANA, FALSE, @nulls) AS LAST_NAME_KANA,
+    read_value(GIVEN_NAME_KANA, FALSE, @nulls) AS GIVEN_NAME_KANA,
     read_value(NYS_CNV_P_NAME_KANA, FALSE, @nulls) AS NYS_CNV_P_NAME_KANA,  -- a person's (P)
     read_value(NYS_CNV_O_NAME_KANA, FALSE, @nulls) AS NYS_CNV_O_NAME_KANA,  -- an organization's (O)
-    read_value(ORG_NAME_KANA, FALSE, @nulls)       AS ORG_NAME_KANA,
-    -- the wide file's lists, each its first item (firsts)
-    read_value(STD_ADDRESS_ADDRESS, FALSE, @nulls)        AS STD_ADDRESS_ADDRESS,
-    read_value(ORIGINAL_ADDRESS_ADDRESS, FALSE, @nulls)   AS ORIGINAL_ADDRESS_ADDRESS,
-    read_value(SOURCE_ADDR_CD_ADDRESS, TRUE, @nulls)     AS SOURCE_ADDR_CD_ADDRESS,
-    read_value(POST_CD_ADDRESS, TRUE, @nulls)            AS POST_CD_ADDRESS,
-    read_value(POST_CD_KANA_ADDRESS, TRUE, @nulls)       AS POST_CD_KANA_ADDRESS,
-    read_value(ADDRESS_ONE_ADDRESS, FALSE, @nulls)        AS ADDRESS_ONE_ADDRESS,
-    read_value(ADDR_CD_ADDRESS, TRUE, @nulls)            AS ADDR_CD_ADDRESS,
-    read_value(ADDRESS_TWO_ADDRESS, FALSE, @nulls)        AS ADDRESS_TWO_ADDRESS,
-    read_value(PHONE_NUM_PHONE, TRUE, @nulls)            AS PHONE_NUM_PHONE,
-    read_value(PHONE_NUM_PHONE_LAST, TRUE, @nulls)       AS PHONE_NUM_PHONE_LAST,
-    read_value(CIF_ID_IDENTIFIER, TRUE, @nulls)          AS CIF_ID_IDENTIFIER,
-    read_value(BIRTH_DT, TRUE, @nulls)             AS BIRTH_DT,
-    -- the generated data's
-    read_value(STD_ADDRESS, FALSE, @nulls)         AS STD_ADDRESS,
-    read_value(ORIGINAL_ADDRESS, FALSE, @nulls)    AS ORIGINAL_ADDRESS,
-    read_value(SOURCE_ADDR_CD, TRUE, @nulls)       AS SOURCE_ADDR_CD,
-    read_value(POST_CD, TRUE, @nulls)              AS POST_CD,
-    read_value(POST_CD_KANA, TRUE, @nulls)         AS POST_CD_KANA,
-    read_value(ADDRESS_ONE, FALSE, @nulls)         AS ADDRESS_ONE,
-    read_value(ADDR_CD, TRUE, @nulls)              AS ADDR_CD,
-    read_value(ADDRESS_TWO, FALSE, @nulls)         AS ADDRESS_TWO,
-    read_value(PHONE_NUM_4, TRUE, @nulls)          AS PHONE_NUM_4,
-    read_value(CIF_ID, TRUE, @nulls)               AS CIF_ID,
-    read_value(BIRTH_DATE, TRUE, @nulls)           AS BIRTH_DATE,
+    read_value(ORG_NAME_KANA, FALSE, @nulls) AS ORG_NAME_KANA,
+    read_value(STD_ADDRESS, FALSE, @nulls) AS STD_ADDRESS,
+    read_value(ORIGINAL_ADDRESS, FALSE, @nulls) AS ORIGINAL_ADDRESS,
+    read_value(SOURCE_ADDR_CD, TRUE, @nulls) AS SOURCE_ADDR_CD,
+    read_value(POST_CD, TRUE, @nulls) AS POST_CD,
+    read_value(POST_CD_KANA, TRUE, @nulls) AS POST_CD_KANA,
+    read_value(ADDRESS_ONE, FALSE, @nulls) AS ADDRESS_ONE,
+    read_value(ADDR_CD, TRUE, @nulls) AS ADDR_CD,
+    read_value(ADDRESS_TWO, FALSE, @nulls) AS ADDRESS_TWO,
+    read_value(PHONE_NUM, TRUE, @nulls) AS PHONE_NUM,
+    read_value(PHONE_NUM_4, TRUE, @nulls) AS PHONE_NUM_4,
+    read_value(CIF_ID, TRUE, @nulls) AS CIF_ID,
+    read_value(PHONE_NUM_LAST, TRUE, @nulls) AS PHONE_NUM_LAST,
+    read_value(BIRTH_DT, TRUE, @nulls) AS BIRTH_DT,
+    read_value(BIRTH_DATE, TRUE, @nulls) AS BIRTH_DATE,  -- the generated data's
     TRIM(nfkc(read_value(PERSON_ORG_CODE, TRUE, @nulls))) AS PERSON_ORG_CODE  -- ２ and 2 alike
   FROM firsts
 )
@@ -104,14 +94,14 @@ SELECT
   END AS company_name,
   COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA, NYS_CNV_P_NAME_KANA,
            NYS_CNV_O_NAME_KANA, ORG_NAME_KANA) AS any_name,
-  COALESCE(STD_ADDRESS_ADDRESS, ORIGINAL_ADDRESS_ADDRESS, STD_ADDRESS, ORIGINAL_ADDRESS) AS address,
-  COALESCE(SOURCE_ADDR_CD_ADDRESS, SOURCE_ADDR_CD) AS address_code,
-  COALESCE(POST_CD_ADDRESS, POST_CD_KANA_ADDRESS, POST_CD, POST_CD_KANA) AS postal_code,
-  COALESCE(ADDRESS_ONE_ADDRESS, ADDRESS_ONE) AS prefecture,
-  COALESCE(ADDR_CD_ADDRESS, ADDR_CD) AS town_code,
-  COALESCE(ADDRESS_TWO_ADDRESS, ADDRESS_TWO) AS city,
-  COALESCE(PHONE_NUM_PHONE, PHONE_NUM_4) AS phone,  -- the whole number, else its last four digits
-  PHONE_NUM_PHONE_LAST AS other_phone,  -- records.sql keeps it if it isn't phone
-  COALESCE(CIF_ID_IDENTIFIER, CIF_ID) AS customer_id,
+  COALESCE(STD_ADDRESS, ORIGINAL_ADDRESS) AS address,
+  SOURCE_ADDR_CD AS address_code,
+  COALESCE(POST_CD, POST_CD_KANA) AS postal_code,
+  ADDRESS_ONE AS prefecture,
+  ADDR_CD AS town_code,
+  ADDRESS_TWO AS city,
+  COALESCE(PHONE_NUM, PHONE_NUM_4) AS phone,  -- the whole number, else its last four digits
+  PHONE_NUM_LAST AS other_phone,  -- records.sql keeps it if it isn't phone
+  CIF_ID AS customer_id,
   COALESCE(BIRTH_DT, BIRTH_DATE) AS birth_date
 FROM source;
