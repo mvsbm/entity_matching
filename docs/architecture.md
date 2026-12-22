@@ -105,7 +105,7 @@ ISO/IEC 25010. Chapter 4 explains how the design reaches each goal, and chapter 
 | # | Quality characteristic (ISO/IEC 25010) | Goal |
 |---|---|---|
 | 1 | Functional correctness | A higher score means a more likely match, and no record joins another record without a person's decision. |
-| 2 | Confidentiality | nayose processes the records only inside BigQuery, the learning of the weights included. |
+| 2 | Confidentiality | In this setup, nayose processes the records only inside BigQuery, the learning of the weights included. |
 | 3 | Testability | The same SQL gives the same results on BigQuery and on DuckDB, so tests can check the method without BigQuery. |
 | 4 | Resource utilization | nayose is built for runs of a few million records, and it compares only candidate pairs. |
 | 5 | Analysability | Each stage is one SQL file that reads from top to bottom. The code has few files and short chains of calls. |
@@ -127,7 +127,7 @@ the platform, from the data and from the repository.
 
 | Constraint | Reason |
 |---|---|
-| Every step executes inside BigQuery, the learning of the weights included. | The records must not leave BigQuery. |
+| Every step executes inside BigQuery, the learning of the weights included. | This setup uses no other machine to process the records. |
 | A Python function that BigQuery executes uses only the standard library of Python 3.11. | BigQuery receives the source of a Python function as one text, without packages. |
 | People need a web browser and two roles: *BigQuery User* on the project and *BigQuery Data Editor* on the dataset. | People operate nayose by hand, without a Python installation. |
 | The method is one SQL text in BigQuery's dialect, and DuckDB can execute it too. | Tests check the method without BigQuery. |
@@ -1014,7 +1014,7 @@ nayose's tables are next to the external tables, which it never writes to. Statu
 
 ### Decision 4: clustered tables, and no cost tuning of the update
 
-An update reads the key index by `key`, and the lookup of the planned setups reads five tables by one column.
+An update reads the key index by `key`, and the lookup of the other setups reads five tables by one column.
 So the stage files cluster `records` and `gold` by `id`, `every_key` and `rule_keys` by `key`, and `name_counts` by
 `person_name`. Pull requests #299 and #301 reduced the bytes that an update reads. Commit 01a325c reverted both,
 because at a few million records they do not pay. Status: in effect. Source: the stage files and commit 01a325c.
@@ -1131,7 +1131,7 @@ may bill, which the [console guide](console.md#cap-what-a-job-costs) describes.
 ### A diagram drawn by hand drifts away from the code
 
 A reader would trust a wrong picture. Review checks the diagrams. A test checks the lineage diagram, and another test
-checks that the document of the setup in use matches the template.
+checks that the tracked document matches the template.
 
 ### Technical debt
 

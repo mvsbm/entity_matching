@@ -384,14 +384,14 @@ def test_the_architecture_s_lineage_is_the_code_s() -> None:
     assert drawn, "docs/architecture.template.md has no lineage marks"
     assert drawn[1] == found, (
         f"paste this between docs/architecture.template.md's lineage marks, then run"
-        f" python scripts/design.py {design.TODAY}:\n{found}"
+        f" python scripts/design.py {design.TRACKED}:\n{found}"
     )
 
 
 def test_the_architecture_doc_is_what_the_template_writes() -> None:
-    """docs/architecture.md is the design document scripts/design.py writes for the setup in use."""
-    assert (ROOT / "docs" / "architecture.md").read_text(encoding="utf-8") == design.page(design.TODAY), (
-        f"docs/architecture.md is stale: python scripts/design.py {design.TODAY}"
+    """docs/architecture.md is the design document scripts/design.py writes for the tracked setup."""
+    assert (ROOT / "docs" / "architecture.md").read_text(encoding="utf-8") == design.page(design.TRACKED), (
+        f"docs/architecture.md is stale: python scripts/design.py {design.TRACKED}"
     )
 
 

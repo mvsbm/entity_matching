@@ -1,14 +1,14 @@
 """Write nayose's design document for one setup from docs/architecture.template.md.
 
-    .venv/bin/python scripts/design.py bigquery     writes docs/architecture.md, the document of the setup in use
+    .venv/bin/python scripts/design.py bigquery     writes docs/architecture.md, the tracked document
     .venv/bin/python scripts/design.py local        writes docs/architecture-local.md, and so on for each setup
 
 The template holds the text of every setup. Text that only some setups have stands in a block between two marks. In
 the Markdown, the marks are `<!-- only: jenkins -->` and `<!-- /only -->`. Inside a Mermaid diagram, they are
 `%% only: pc` and `%% /only`, which Mermaid reads as comments, so the template still draws. Both marks can also stand
 within one line, around a part of it. A setup keeps a block when it has one of the tags that the block names, and
-blocks can nest. The text outside every block belongs to every setup. Only the document of the setup in use is
-tracked, and git ignores the others.
+blocks can nest. The text outside every block belongs to every setup. Only the document of TRACKED is tracked, and git
+ignores the others.
 """
 
 import argparse
@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "docs" / "architecture.template.md"
 SETUPS = {  # each setup: its tags, its name in the documents, and whether it is in use
-    "local": ({"local", "pc"}, "local only", "planned"),
+    "local": ({"local", "pc"}, "local only", "in use"),
     "bigquery": ({"bigquery", "console"}, "BigQuery only", "in use"),
     "local-bigquery-jenkins": ({"pc", "bigquery", "jenkins"}, "local and BigQuery with Jenkins", "planned"),
     "local-bigquery-dataform-jenkins": (
@@ -27,7 +27,7 @@ SETUPS = {  # each setup: its tags, its name in the documents, and whether it is
         "planned",
     ),
 }
-TODAY = "bigquery"  # the setup in use, whose document is docs/architecture.md
+TRACKED = "bigquery"  # the setup whose document is docs/architecture.md
 MARK = re.compile(r"^(?:<!--|%%) (/?)only(?:: ([\w ]+?))?(?: -->)?$")
 INLINE = re.compile(r"<!-- only: ([\w ]+?) -->(.*?)<!-- /only -->")  # a block within one line, as in a table's cell
 SETUP_LINE = "<!-- the setup -->"  # the template's line that says which setup a document is for
@@ -35,7 +35,7 @@ SETUP_LINE = "<!-- the setup -->"  # the template's line that says which setup a
 
 def path_of(setup: str) -> Path:
     """Return where the document of a setup is written."""
-    return ROOT / "docs" / ("architecture.md" if setup == TODAY else f"architecture-{setup}.md")
+    return ROOT / "docs" / ("architecture.md" if setup == TRACKED else f"architecture-{setup}.md")
 
 
 def shown(tags: set[str], line: str) -> str:
