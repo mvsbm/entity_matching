@@ -46,6 +46,7 @@ from nayose.engines import DuckDB, sql_text
 from nayose.method import InputError
 
 RUN = "run.duckdb"
+RENAME_WAIT = 60.0  # shortcut: seconds a finished job waits to replace the run; more if a reader holds it open longer
 Result = dict[str, typing.Any]  # what a job prints, as JSON
 
 
@@ -272,10 +273,33 @@ def writing(out: Path, make: bool = False, compute: dict[str, str] | None = None
         try:
             yield engine
             engine.close()  # before the rename: Windows can't replace an open file
-            new.replace(out / RUN)
-        finally:
-            engine.close()  # a job that failed too; a second close does nothing
+        except BaseException:  # a job that failed, or was stopped
+            engine.close()  # a second close does nothing
             new.unlink(missing_ok=True)
+            raise
+        put_in_place(new, out / RUN)
+
+
+def put_in_place(new: Path, run: Path) -> None:
+    """Replace the run with a job's finished copy of it.
+
+    Windows refuses to replace a file while a program has it open, so the rename is tried again for RENAME_WAIT
+    seconds. After that the copy stays beside the run, because it holds the whole job's work, and InputError says how
+    to put it in place.
+    """
+    until = time.monotonic() + RENAME_WAIT
+    while True:
+        try:
+            new.replace(run)
+            return
+        except PermissionError as e:
+            if time.monotonic() >= until:
+                raise InputError(
+                    f"the job is done, but its result can't replace {run}: {e.strerror}",
+                    fix=f"close every program that has {run.name} open, and rename {new.name} to {run.name} before the "
+                    "next job",
+                ) from e
+            time.sleep(0.1)
 
 
 @contextlib.contextmanager

@@ -181,7 +181,9 @@ What the jobs leave and print:
 - **report.txt** describes the run on one page. It contains counts and no value of a record.
 - **One writer at a time.** build, update and decide take the folder's lock (`.lock`). The system frees the lock when
   the process ends, even if the process dies. A writer works on `run.duckdb.new` and puts it in place when it is done.
-  So a job that fails leaves `run.duckdb` as it was. match and lookup never wait. Every job except a lookup needs free
+  So a job that fails leaves `run.duckdb` as it was. Windows refuses to replace a file that a program has open. A
+  finished job therefore waits up to 60 seconds, and after that it keeps `run.duckdb.new` and says how to put it in
+  place. match and lookup never wait. Every job except a lookup needs free
   disk for one more copy of `run.duckdb`, and on Windows a lookup needs it too.
 - **What a job prints:** one JSON object on stdout, and the seconds of each stage as a JSON line on stderr. In a
   terminal, a build or an update also shows a progress line. The line shows the share done, the time so far, the time
