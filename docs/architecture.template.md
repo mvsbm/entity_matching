@@ -1673,8 +1673,8 @@ setup, so a setup that lacks a decision skips its number.
 
 ### Decision 1: every step executes on BigQuery
 
-The records must stay in BigQuery, and some of the work is hard to express in SQL. So every job executes on BigQuery,
-and Python functions learn the model and choose the key plan. As a consequence, nothing outside
+In this setup the records are in BigQuery, and some of the work is hard to express in SQL. So every job executes on
+BigQuery, and Python functions learn the model and choose the key plan. As a consequence, nothing outside
 BigQuery needs to be operated. A Python function takes time to start, whatever its input
 ([performance](performance.md#what-more-slots-shorten)).
 Status: in effect. Source: commit f753e2c for the learning of the model, and `nayose/procedures.py` for the Python
