@@ -420,15 +420,15 @@ def as_prod_writes_it(tmp_path_factory: pytest.TempPathFactory) -> DuckDB:
             "NYS_CNV_P_NAME_KANA": ["ヤマダタロウ", None, None, "株式会社ヤマダショウジ", "スズキイチロ"],
             "FULL_NAME_KANA": [None, None, None, None, "スズキイチロウ"],
             "NYS_CNV_O_NAME_KANA": [None, "ヤマダショウジ", None, None, None],
-            "PHONE_NUM_PHONE": [
+            "PHONE_NUM": [
                 [None, "09012345678"],
                 ["0312345678", "0398765432"],
                 None,
                 None,
                 ["03-1234-5678", "0312345678"],  # one number, written two ways
             ],
-            "CIF_ID_IDENTIFIER": [[12345678901], None, [None], None, None],  # numbers
-            "POST_CD_ADDRESS": ["1000005", None, None, None, None],  # a list column given plain
+            "CIF_ID": [[12345678901], None, [None], None, None],  # numbers
+            "POST_CD": ["1000005", None, None, None, None],  # a list column given plain
             "BIRTH_DT": ["19900102", None, None, None, None],
         }
     ).to_parquet(path, index=False)

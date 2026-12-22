@@ -90,11 +90,9 @@ def test_a_lookup_makes_temporary_tables_alone(
 def test_a_value_typed_for_a_list_column_is_a_list_of_it(engine: DuckDB, asked: list[dict[str, Any]]) -> None:
     name = asked[1]["values"]["FULL_NAME_KANA"]
 
-    in_a_list, plain = (
-        lookup(engine, values={"FULL_NAME_KANA": name, column: "1234"}) for column in ("PHONE_NUM_PHONE", "PHONE_NUM_4")
-    )
+    answer = lookup(engine, values={"FULL_NAME_KANA": name, "PHONE_NUM": "03-1234-5678"})
 
-    assert in_a_list == plain
+    assert answer["record"]["phone"] == "0312345678"
 
 
 @pytest.mark.parametrize(

@@ -149,7 +149,7 @@ class FakeBigQuery:
 
     def get_table(self, table: str) -> SimpleNamespace:
         """Return a loaded table's schema, where the file gave a list column plain, as text."""
-        return SimpleNamespace(schema=[SimpleNamespace(name="PHONE_NUM_PHONE", field_type="STRING", mode="NULLABLE")])
+        return SimpleNamespace(schema=[SimpleNamespace(name="PHONE_NUM", field_type="STRING", mode="NULLABLE")])
 
     def get_dataset(self, dataset: str) -> SimpleNamespace:
         """Return where the dataset is."""

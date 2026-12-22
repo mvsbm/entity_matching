@@ -171,7 +171,7 @@ Two more jobs add new records and look up one record:
 
 # Show the entities that one record would join: a record of the run, or values typed in.
 .venv\Scripts\python -m nayose lookup --out runs\prod --record 1234
-.venv\Scripts\python -m nayose lookup --out runs\prod FULL_NAME_KANA=ヤマダタロウ PHONE_NUM_PHONE=0312345678
+.venv\Scripts\python -m nayose lookup --out runs\prod FULL_NAME_KANA=ヤマダタロウ PHONE_NUM=0312345678
 ```
 
 What the jobs leave and print:

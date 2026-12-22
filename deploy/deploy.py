@@ -84,7 +84,7 @@ SELECT IF(COUNT(*) = 0, 'every column is where this file reads it',
 FROM missing;
 
 -- 2. input_records, the table the build reads: one row per record. A source table that holds one row per record gives
---    plain columns. Each other one gives lists (COLUMN_SUFFIX), each in the order that config.toml names.
+--    plain columns. Each other one gives lists, each in the order that config.toml names.
 CREATE OR REPLACE TABLE `{dataset}.input_records` AS
 WITH ids AS (
   SELECT DISTINCT {id} FROM `{dataset}.{ids}`
@@ -252,8 +252,7 @@ def plain(source: dict[str, typing.Any], dataset: str, key: str, alias: str) -> 
 
 def listed(source: dict[str, typing.Any], dataset: str, key: str) -> Part:
     """Return the part of a source table that holds several rows per record: each column as a list, in order."""
-    name, suffix, order = source["suffix"].lower(), source["suffix"], source["order"]
-    made = [f"{x}_{suffix}" for x in source["columns"]]
+    name, order, made = f"{source['table'].lower()}_lists", source["order"], source["columns"]
     wanted = [(source["table"], [key, order, *source["columns"]])]
     side, read = "x", f"`{dataset}.{source['table']}` AS x JOIN ids USING ({key})"
     if via := source.get("via"):
@@ -263,8 +262,7 @@ def listed(source: dict[str, typing.Any], dataset: str, key: str) -> Part:
         joined = f"`{dataset}.{source['table']}` AS x\n    ON x.{on} = v.{on}"
         read = f"`{dataset}.{via}` AS v JOIN ids USING ({key})\n  JOIN {joined}"
     aggregated = ",\n".join(
-        f"    ARRAY_AGG(CAST(x.{x} AS STRING) IGNORE NULLS ORDER BY x.{order}) AS {x}_{suffix}"
-        for x in source["columns"]
+        f"    ARRAY_AGG(CAST(x.{x} AS STRING) IGNORE NULLS ORDER BY x.{order}) AS {x}" for x in source["columns"]
     )
     return Part(
         wanted=wanted,
@@ -277,7 +275,7 @@ def listed(source: dict[str, typing.Any], dataset: str, key: str) -> Part:
 
 SOURCE_KEYS = {  # the keys a source table of [bigquery] must have, and those it may have, by whether it has `order`
     False: ({"table", "columns"}, {"dates"}),
-    True: ({"table", "columns", "order", "suffix"}, {"via", "on"}),
+    True: ({"table", "columns", "order"}, {"via", "on"}),
 }
 
 
@@ -296,7 +294,7 @@ def source_faults(sources: list[dict[str, typing.Any]], key: str, inputs: list[s
             continue
         if ("via" in s) != ("on" in s) or not set(s.get("dates", [])) <= set(s["columns"]):
             faults.append(f"{s['table']}: via comes with on, and dates names columns of columns")
-        made += [f"{x}_{s['suffix']}" if "order" in s else x for x in s["columns"]]
+        made += s["columns"]
     faults += [f"{x}: made twice" for x in sorted({x for x in made if made.count(x) > 1})]
     faults += [f"{x}: not a column of [input]" for x in sorted(set(made) - set(inputs))]
     return faults
@@ -331,7 +329,14 @@ def run_sql(dataset: str) -> str:
         with_="".join(part.with_ for part in parts),
         columns=",\n".join(part.columns for part in parts),
         joins="\n".join(part.join for part in parts),
-        empty=packed([f"CAST(NULL AS STRING) AS {x}" for x in c["input"]["columns"] if x not in made | {key}], "  "),
+        empty=packed(
+            [
+                f"CAST(NULL AS {'ARRAY<STRING>' if x in c['input']['lists'] else 'STRING'}) AS {x}"
+                for x in c["input"]["columns"]
+                if x not in made | {key}
+            ],
+            "  ",
+        ),
     )
 
 

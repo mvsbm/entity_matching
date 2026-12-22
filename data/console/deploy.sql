@@ -1387,15 +1387,15 @@ DROP TABLE IF EXISTS `aig-sonpo-data-x.cif_dm_masked_data`.cands;
 DROP TABLE IF EXISTS `aig-sonpo-data-x.cif_dm_masked_data`.scored;
 DROP TABLE IF EXISTS `aig-sonpo-data-x.cif_dm_masked_data`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '17d0afb44fbf00ed0befbafadb55dd46a943d3a91ab843c73bf86202aa05e109', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '5a42da713d5360638c73022cf04687f63f7ab23c2b08f018976c7313b84d6eb8', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
--- This file maps the input's columns to the fields that records.sql reads. It reads two inputs, each column a file
--- lacks read as missing:
--- - a wide file, whose related tables' columns are lists (config.toml's [input] lists) and whose phones are whole
---   numbers. A person's name columns may hold an organization's name too, which also has columns of its own;
--- - the generated data, whose plain columns scripts/generate.py writes.
--- A field takes the wide file's columns first. A deployment may keep its own mapping, in the same form, in Secret
--- Manager.
+-- This file maps the input's columns to the fields that records.sql reads. Its columns have the names that the source
+-- tables give them, and a column that a file lacks is read as missing. It reads two inputs alike:
+-- - a wide file, whose related tables' columns are lists (config.toml's [input] lists). A person's name columns may
+--   hold an organization's name too, which also has columns of its own;
+-- - the generated data, which scripts/generate.py writes. Its columns are plain, and a plain value of a list column is
+--   read as a list of that one item.
+-- A deployment may keep its own mapping, in the same form, in Secret Manager.
 --
 -- Every column is read through read_value (functions.sql). It reads damaged values and null tokens (v_nulls, from
 -- config.toml's [input] nulls) as missing, takes the first filled item of a list written as text, and removes control
@@ -1417,55 +1417,45 @@ END IF;
 CREATE OR REPLACE TEMP TABLE mapped AS
 WITH firsts AS (
   SELECT * REPLACE (
-    `aig-sonpo-data-x.cif_dm_masked_data`.first_item(STD_ADDRESS_ADDRESS) AS STD_ADDRESS_ADDRESS,
-    `aig-sonpo-data-x.cif_dm_masked_data`.first_item(ORIGINAL_ADDRESS_ADDRESS) AS ORIGINAL_ADDRESS_ADDRESS,
-    `aig-sonpo-data-x.cif_dm_masked_data`.first_item(SOURCE_ADDR_CD_ADDRESS) AS SOURCE_ADDR_CD_ADDRESS,
-    `aig-sonpo-data-x.cif_dm_masked_data`.first_item(POST_CD_ADDRESS) AS POST_CD_ADDRESS,
-    `aig-sonpo-data-x.cif_dm_masked_data`.first_item(POST_CD_KANA_ADDRESS) AS POST_CD_KANA_ADDRESS,
-    `aig-sonpo-data-x.cif_dm_masked_data`.first_item(ADDRESS_ONE_ADDRESS) AS ADDRESS_ONE_ADDRESS,
-    `aig-sonpo-data-x.cif_dm_masked_data`.first_item(ADDR_CD_ADDRESS) AS ADDR_CD_ADDRESS,
-    `aig-sonpo-data-x.cif_dm_masked_data`.first_item(ADDRESS_TWO_ADDRESS) AS ADDRESS_TWO_ADDRESS,
-    `aig-sonpo-data-x.cif_dm_masked_data`.first_item(PHONE_NUM_PHONE) AS PHONE_NUM_PHONE,
-    `aig-sonpo-data-x.cif_dm_masked_data`.first_item(CIF_ID_IDENTIFIER) AS CIF_ID_IDENTIFIER
+    `aig-sonpo-data-x.cif_dm_masked_data`.first_item(STD_ADDRESS) AS STD_ADDRESS,
+    `aig-sonpo-data-x.cif_dm_masked_data`.first_item(ORIGINAL_ADDRESS) AS ORIGINAL_ADDRESS,
+    `aig-sonpo-data-x.cif_dm_masked_data`.first_item(SOURCE_ADDR_CD) AS SOURCE_ADDR_CD,
+    `aig-sonpo-data-x.cif_dm_masked_data`.first_item(POST_CD) AS POST_CD,
+    `aig-sonpo-data-x.cif_dm_masked_data`.first_item(POST_CD_KANA) AS POST_CD_KANA,
+    `aig-sonpo-data-x.cif_dm_masked_data`.first_item(ADDRESS_ONE) AS ADDRESS_ONE,
+    `aig-sonpo-data-x.cif_dm_masked_data`.first_item(ADDR_CD) AS ADDR_CD,
+    `aig-sonpo-data-x.cif_dm_masked_data`.first_item(ADDRESS_TWO) AS ADDRESS_TWO,
+    `aig-sonpo-data-x.cif_dm_masked_data`.first_item(PHONE_NUM) AS PHONE_NUM,
+    `aig-sonpo-data-x.cif_dm_masked_data`.first_item(PHONE_NUM_4) AS PHONE_NUM_4,
+    `aig-sonpo-data-x.cif_dm_masked_data`.first_item(CIF_ID) AS CIF_ID
   ),
-  `aig-sonpo-data-x.cif_dm_masked_data`.first_item(ARRAY_REVERSE(PHONE_NUM_PHONE)) AS PHONE_NUM_PHONE_LAST
+  `aig-sonpo-data-x.cif_dm_masked_data`.first_item(ARRAY_REVERSE(PHONE_NUM)) AS PHONE_NUM_LAST
   FROM `aig-sonpo-data-x.cif_dm_masked_data`.input_records
 ),
 source AS (
   SELECT
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(CONT_ID, TRUE, v_nulls)              AS id,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(FULL_NAME_KANA, FALSE, v_nulls)      AS FULL_NAME_KANA,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(O_PERSON_NAME_KANA, FALSE, v_nulls)  AS O_PERSON_NAME_KANA,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(LAST_NAME_KANA, FALSE, v_nulls)      AS LAST_NAME_KANA,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(GIVEN_NAME_KANA, FALSE, v_nulls)     AS GIVEN_NAME_KANA,
+    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(CONT_ID, TRUE, v_nulls) AS id,
+    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(FULL_NAME_KANA, FALSE, v_nulls) AS FULL_NAME_KANA,
+    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(O_PERSON_NAME_KANA, FALSE, v_nulls) AS O_PERSON_NAME_KANA,
+    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(LAST_NAME_KANA, FALSE, v_nulls) AS LAST_NAME_KANA,
+    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(GIVEN_NAME_KANA, FALSE, v_nulls) AS GIVEN_NAME_KANA,
     `aig-sonpo-data-x.cif_dm_masked_data`.read_value(NYS_CNV_P_NAME_KANA, FALSE, v_nulls) AS NYS_CNV_P_NAME_KANA,  -- a person's (P)
     `aig-sonpo-data-x.cif_dm_masked_data`.read_value(NYS_CNV_O_NAME_KANA, FALSE, v_nulls) AS NYS_CNV_O_NAME_KANA,  -- an organization's (O)
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(ORG_NAME_KANA, FALSE, v_nulls)       AS ORG_NAME_KANA,
-    -- the wide file's lists, each its first item (firsts)
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(STD_ADDRESS_ADDRESS, FALSE, v_nulls)        AS STD_ADDRESS_ADDRESS,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(ORIGINAL_ADDRESS_ADDRESS, FALSE, v_nulls)   AS ORIGINAL_ADDRESS_ADDRESS,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(SOURCE_ADDR_CD_ADDRESS, TRUE, v_nulls)     AS SOURCE_ADDR_CD_ADDRESS,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(POST_CD_ADDRESS, TRUE, v_nulls)            AS POST_CD_ADDRESS,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(POST_CD_KANA_ADDRESS, TRUE, v_nulls)       AS POST_CD_KANA_ADDRESS,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(ADDRESS_ONE_ADDRESS, FALSE, v_nulls)        AS ADDRESS_ONE_ADDRESS,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(ADDR_CD_ADDRESS, TRUE, v_nulls)            AS ADDR_CD_ADDRESS,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(ADDRESS_TWO_ADDRESS, FALSE, v_nulls)        AS ADDRESS_TWO_ADDRESS,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(PHONE_NUM_PHONE, TRUE, v_nulls)            AS PHONE_NUM_PHONE,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(PHONE_NUM_PHONE_LAST, TRUE, v_nulls)       AS PHONE_NUM_PHONE_LAST,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(CIF_ID_IDENTIFIER, TRUE, v_nulls)          AS CIF_ID_IDENTIFIER,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(BIRTH_DT, TRUE, v_nulls)             AS BIRTH_DT,
-    -- the generated data's
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(STD_ADDRESS, FALSE, v_nulls)         AS STD_ADDRESS,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(ORIGINAL_ADDRESS, FALSE, v_nulls)    AS ORIGINAL_ADDRESS,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(SOURCE_ADDR_CD, TRUE, v_nulls)       AS SOURCE_ADDR_CD,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(POST_CD, TRUE, v_nulls)              AS POST_CD,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(POST_CD_KANA, TRUE, v_nulls)         AS POST_CD_KANA,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(ADDRESS_ONE, FALSE, v_nulls)         AS ADDRESS_ONE,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(ADDR_CD, TRUE, v_nulls)              AS ADDR_CD,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(ADDRESS_TWO, FALSE, v_nulls)         AS ADDRESS_TWO,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(PHONE_NUM_4, TRUE, v_nulls)          AS PHONE_NUM_4,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(CIF_ID, TRUE, v_nulls)               AS CIF_ID,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(BIRTH_DATE, TRUE, v_nulls)           AS BIRTH_DATE,
+    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(ORG_NAME_KANA, FALSE, v_nulls) AS ORG_NAME_KANA,
+    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(STD_ADDRESS, FALSE, v_nulls) AS STD_ADDRESS,
+    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(ORIGINAL_ADDRESS, FALSE, v_nulls) AS ORIGINAL_ADDRESS,
+    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(SOURCE_ADDR_CD, TRUE, v_nulls) AS SOURCE_ADDR_CD,
+    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(POST_CD, TRUE, v_nulls) AS POST_CD,
+    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(POST_CD_KANA, TRUE, v_nulls) AS POST_CD_KANA,
+    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(ADDRESS_ONE, FALSE, v_nulls) AS ADDRESS_ONE,
+    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(ADDR_CD, TRUE, v_nulls) AS ADDR_CD,
+    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(ADDRESS_TWO, FALSE, v_nulls) AS ADDRESS_TWO,
+    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(PHONE_NUM, TRUE, v_nulls) AS PHONE_NUM,
+    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(PHONE_NUM_4, TRUE, v_nulls) AS PHONE_NUM_4,
+    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(CIF_ID, TRUE, v_nulls) AS CIF_ID,
+    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(PHONE_NUM_LAST, TRUE, v_nulls) AS PHONE_NUM_LAST,
+    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(BIRTH_DT, TRUE, v_nulls) AS BIRTH_DT,
+    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(BIRTH_DATE, TRUE, v_nulls) AS BIRTH_DATE,  -- the generated data's
     TRIM(`aig-sonpo-data-x.cif_dm_masked_data`.nfkc(`aig-sonpo-data-x.cif_dm_masked_data`.read_value(PERSON_ORG_CODE, TRUE, v_nulls))) AS PERSON_ORG_CODE  -- ２ and 2 alike
   FROM firsts
 )
@@ -1495,15 +1485,15 @@ SELECT
   END AS company_name,
   COALESCE(FULL_NAME_KANA, O_PERSON_NAME_KANA, LAST_NAME_KANA || GIVEN_NAME_KANA, NYS_CNV_P_NAME_KANA,
            NYS_CNV_O_NAME_KANA, ORG_NAME_KANA) AS any_name,
-  COALESCE(STD_ADDRESS_ADDRESS, ORIGINAL_ADDRESS_ADDRESS, STD_ADDRESS, ORIGINAL_ADDRESS) AS address,
-  COALESCE(SOURCE_ADDR_CD_ADDRESS, SOURCE_ADDR_CD) AS address_code,
-  COALESCE(POST_CD_ADDRESS, POST_CD_KANA_ADDRESS, POST_CD, POST_CD_KANA) AS postal_code,
-  COALESCE(ADDRESS_ONE_ADDRESS, ADDRESS_ONE) AS prefecture,
-  COALESCE(ADDR_CD_ADDRESS, ADDR_CD) AS town_code,
-  COALESCE(ADDRESS_TWO_ADDRESS, ADDRESS_TWO) AS city,
-  COALESCE(PHONE_NUM_PHONE, PHONE_NUM_4) AS phone,  -- the whole number, else its last four digits
-  PHONE_NUM_PHONE_LAST AS other_phone,  -- records.sql keeps it if it isn't phone
-  COALESCE(CIF_ID_IDENTIFIER, CIF_ID) AS customer_id,
+  COALESCE(STD_ADDRESS, ORIGINAL_ADDRESS) AS address,
+  SOURCE_ADDR_CD AS address_code,
+  COALESCE(POST_CD, POST_CD_KANA) AS postal_code,
+  ADDRESS_ONE AS prefecture,
+  ADDR_CD AS town_code,
+  ADDRESS_TWO AS city,
+  COALESCE(PHONE_NUM, PHONE_NUM_4) AS phone,  -- the whole number, else its last four digits
+  PHONE_NUM_LAST AS other_phone,  -- records.sql keeps it if it isn't phone
+  CIF_ID AS customer_id,
   COALESCE(BIRTH_DT, BIRTH_DATE) AS birth_date
 FROM source;
 -- This is stage 1, records. It adds a batch of input records to the run's records. It sets aside the rows it can't
@@ -2944,14 +2934,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `aig-sonpo-data-x.cif_dm_masked_data`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `aig-sonpo-data-x.cif_dm_masked_data`.method AS SELECT '17d0afb44fbf00ed0befbafadb55dd46a943d3a91ab843c73bf86202aa05e109' AS fingerprint;
+CREATE OR REPLACE TABLE `aig-sonpo-data-x.cif_dm_masked_data`.method AS SELECT '5a42da713d5360638c73022cf04687f63f7ab23c2b08f018976c7313b84d6eb8' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `aig-sonpo-data-x.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '17d0afb44fbf00ed0befbafadb55dd46a943d3a91ab843c73bf86202aa05e109', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '5a42da713d5360638c73022cf04687f63f7ab23c2b08f018976c7313b84d6eb8', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -3060,7 +3050,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `aig-sonpo-data-x.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '17d0afb44fbf00ed0befbafadb55dd46a943d3a91ab843c73bf86202aa05e109', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '5a42da713d5360638c73022cf04687f63f7ab23c2b08f018976c7313b84d6eb8', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

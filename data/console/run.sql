@@ -17,7 +17,7 @@ WITH wanted AS (
     STRUCT('ext_tbl_address', ['CONT_ID', 'ADDRESS_ID', 'STD_ADDRESS', 'ORIGINAL_ADDRESS', 'SOURCE_ADDR_CD',
                                'POST_CD', 'POST_CD_KANA', 'ADDRESS_ONE', 'ADDR_CD', 'ADDRESS_TWO']),
     STRUCT('ext_tbl_contactmethod', ['CONT_ID', 'CONTACT_METHOD_ID']),
-    STRUCT('ext_tbl_phone', ['CONTACT_METHOD_ID', 'PHONE_ID', 'PHONE_NUM']),
+    STRUCT('ext_tbl_phone', ['CONTACT_METHOD_ID', 'PHONE_ID', 'PHONE_NUM', 'PHONE_NUM_4']),
     STRUCT('ext_tbl_identifier', ['CONT_ID', 'IDENTIFIER_ID', 'CIF_ID'])
   ]), UNNEST(cs) AS c
 ),
@@ -44,36 +44,37 @@ SELECT IF(COUNT(*) = 0, 'every column is where this file reads it',
 FROM missing;
 
 -- 2. input_records, the table the build reads: one row per record. A source table that holds one row per record gives
---    plain columns. Each other one gives lists (COLUMN_SUFFIX), each in the order that config.toml names.
+--    plain columns. Each other one gives lists, each in the order that config.toml names.
 CREATE OR REPLACE TABLE `aig-sonpo-data-x.cif_dm_masked_data.input_records` AS
 WITH ids AS (
   SELECT DISTINCT CONT_ID FROM `aig-sonpo-data-x.cif_dm_masked_data.ext_tbl_contact`
   ORDER BY CONT_ID LIMIT 100000  -- the smoke run: delete this line for every record
 ),
-address AS (
+ext_tbl_address_lists AS (
   SELECT x.CONT_ID,
-    ARRAY_AGG(CAST(x.STD_ADDRESS AS STRING) IGNORE NULLS ORDER BY x.ADDRESS_ID) AS STD_ADDRESS_ADDRESS,
-    ARRAY_AGG(CAST(x.ORIGINAL_ADDRESS AS STRING) IGNORE NULLS ORDER BY x.ADDRESS_ID) AS ORIGINAL_ADDRESS_ADDRESS,
-    ARRAY_AGG(CAST(x.SOURCE_ADDR_CD AS STRING) IGNORE NULLS ORDER BY x.ADDRESS_ID) AS SOURCE_ADDR_CD_ADDRESS,
-    ARRAY_AGG(CAST(x.POST_CD AS STRING) IGNORE NULLS ORDER BY x.ADDRESS_ID) AS POST_CD_ADDRESS,
-    ARRAY_AGG(CAST(x.POST_CD_KANA AS STRING) IGNORE NULLS ORDER BY x.ADDRESS_ID) AS POST_CD_KANA_ADDRESS,
-    ARRAY_AGG(CAST(x.ADDRESS_ONE AS STRING) IGNORE NULLS ORDER BY x.ADDRESS_ID) AS ADDRESS_ONE_ADDRESS,
-    ARRAY_AGG(CAST(x.ADDR_CD AS STRING) IGNORE NULLS ORDER BY x.ADDRESS_ID) AS ADDR_CD_ADDRESS,
-    ARRAY_AGG(CAST(x.ADDRESS_TWO AS STRING) IGNORE NULLS ORDER BY x.ADDRESS_ID) AS ADDRESS_TWO_ADDRESS
+    ARRAY_AGG(CAST(x.STD_ADDRESS AS STRING) IGNORE NULLS ORDER BY x.ADDRESS_ID) AS STD_ADDRESS,
+    ARRAY_AGG(CAST(x.ORIGINAL_ADDRESS AS STRING) IGNORE NULLS ORDER BY x.ADDRESS_ID) AS ORIGINAL_ADDRESS,
+    ARRAY_AGG(CAST(x.SOURCE_ADDR_CD AS STRING) IGNORE NULLS ORDER BY x.ADDRESS_ID) AS SOURCE_ADDR_CD,
+    ARRAY_AGG(CAST(x.POST_CD AS STRING) IGNORE NULLS ORDER BY x.ADDRESS_ID) AS POST_CD,
+    ARRAY_AGG(CAST(x.POST_CD_KANA AS STRING) IGNORE NULLS ORDER BY x.ADDRESS_ID) AS POST_CD_KANA,
+    ARRAY_AGG(CAST(x.ADDRESS_ONE AS STRING) IGNORE NULLS ORDER BY x.ADDRESS_ID) AS ADDRESS_ONE,
+    ARRAY_AGG(CAST(x.ADDR_CD AS STRING) IGNORE NULLS ORDER BY x.ADDRESS_ID) AS ADDR_CD,
+    ARRAY_AGG(CAST(x.ADDRESS_TWO AS STRING) IGNORE NULLS ORDER BY x.ADDRESS_ID) AS ADDRESS_TWO
   FROM `aig-sonpo-data-x.cif_dm_masked_data.ext_tbl_address` AS x JOIN ids USING (CONT_ID)
   GROUP BY x.CONT_ID
 ),
-phone AS (
+ext_tbl_phone_lists AS (
   SELECT v.CONT_ID,
-    ARRAY_AGG(CAST(x.PHONE_NUM AS STRING) IGNORE NULLS ORDER BY x.PHONE_ID) AS PHONE_NUM_PHONE
+    ARRAY_AGG(CAST(x.PHONE_NUM AS STRING) IGNORE NULLS ORDER BY x.PHONE_ID) AS PHONE_NUM,
+    ARRAY_AGG(CAST(x.PHONE_NUM_4 AS STRING) IGNORE NULLS ORDER BY x.PHONE_ID) AS PHONE_NUM_4
   FROM `aig-sonpo-data-x.cif_dm_masked_data.ext_tbl_contactmethod` AS v JOIN ids USING (CONT_ID)
   JOIN `aig-sonpo-data-x.cif_dm_masked_data.ext_tbl_phone` AS x
     ON x.CONTACT_METHOD_ID = v.CONTACT_METHOD_ID
   GROUP BY v.CONT_ID
 ),
-identifier AS (
+ext_tbl_identifier_lists AS (
   SELECT x.CONT_ID,
-    ARRAY_AGG(CAST(x.CIF_ID AS STRING) IGNORE NULLS ORDER BY x.IDENTIFIER_ID) AS CIF_ID_IDENTIFIER
+    ARRAY_AGG(CAST(x.CIF_ID AS STRING) IGNORE NULLS ORDER BY x.IDENTIFIER_ID) AS CIF_ID
   FROM `aig-sonpo-data-x.cif_dm_masked_data.ext_tbl_identifier` AS x JOIN ids USING (CONT_ID)
   GROUP BY x.CONT_ID
 )
@@ -88,21 +89,18 @@ SELECT
   CAST(s1.ORG_NAME_KANA AS STRING) AS ORG_NAME_KANA,
   SUBSTR(CAST(s1.BIRTH_DT AS STRING), 1, 10) AS BIRTH_DT,
   CAST(s1.PERSON_ORG_CODE AS STRING) AS PERSON_ORG_CODE,
-  address.STD_ADDRESS_ADDRESS, address.ORIGINAL_ADDRESS_ADDRESS, address.SOURCE_ADDR_CD_ADDRESS,
-  address.POST_CD_ADDRESS, address.POST_CD_KANA_ADDRESS, address.ADDRESS_ONE_ADDRESS, address.ADDR_CD_ADDRESS,
-  address.ADDRESS_TWO_ADDRESS,
-  phone.PHONE_NUM_PHONE,
-  identifier.CIF_ID_IDENTIFIER,
+  ext_tbl_address_lists.STD_ADDRESS, ext_tbl_address_lists.ORIGINAL_ADDRESS, ext_tbl_address_lists.SOURCE_ADDR_CD,
+  ext_tbl_address_lists.POST_CD, ext_tbl_address_lists.POST_CD_KANA, ext_tbl_address_lists.ADDRESS_ONE,
+  ext_tbl_address_lists.ADDR_CD, ext_tbl_address_lists.ADDRESS_TWO,
+  ext_tbl_phone_lists.PHONE_NUM, ext_tbl_phone_lists.PHONE_NUM_4,
+  ext_tbl_identifier_lists.CIF_ID,
   -- the columns that the mapping reads and no source table gives: empty here
-  CAST(NULL AS STRING) AS STD_ADDRESS, CAST(NULL AS STRING) AS ORIGINAL_ADDRESS,
-  CAST(NULL AS STRING) AS SOURCE_ADDR_CD, CAST(NULL AS STRING) AS POST_CD, CAST(NULL AS STRING) AS POST_CD_KANA,
-  CAST(NULL AS STRING) AS ADDRESS_ONE, CAST(NULL AS STRING) AS ADDR_CD, CAST(NULL AS STRING) AS ADDRESS_TWO,
-  CAST(NULL AS STRING) AS PHONE_NUM_4, CAST(NULL AS STRING) AS CIF_ID, CAST(NULL AS STRING) AS BIRTH_DATE
+  CAST(NULL AS STRING) AS BIRTH_DATE
 FROM `aig-sonpo-data-x.cif_dm_masked_data.ext_tbl_contact` AS c JOIN ids USING (CONT_ID)
 LEFT JOIN `aig-sonpo-data-x.cif_dm_masked_data.ext_tbl_contactstd` AS s1 USING (CONT_ID)
-LEFT JOIN address USING (CONT_ID)
-LEFT JOIN phone USING (CONT_ID)
-LEFT JOIN identifier USING (CONT_ID);
+LEFT JOIN ext_tbl_address_lists USING (CONT_ID)
+LEFT JOIN ext_tbl_phone_lists USING (CONT_ID)
+LEFT JOIN ext_tbl_identifier_lists USING (CONT_ID);
 
 -- 3. The build: the matching job, a new run from input_records. It cleans and compares the records, learns the
 --    model, makes the records' keys, scores the pairs and makes the entities.
