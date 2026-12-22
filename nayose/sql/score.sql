@@ -408,11 +408,13 @@ SELECT b.*, b.g IN UNNEST((SELECT kept FROM key_plan)) AS lists
 FROM key_blocks AS b WHERE b.n >= @oversized AND b.g IN (SELECT g FROM planned_keys);
 
 -- listed holds every pair of the smaller blocks that the batch is in. mask has a bit for each generator that lists it.
+-- The generators that the plan leaves out go before the join: DuckDB would otherwise make their pairs too, which can be
+-- most of all, and drop them after it.
 CREATE OR REPLACE TEMP TABLE listed AS
 SELECT LEAST(a.id, b.id) AS l, GREATEST(a.id, b.id) AS r, BIT_OR(1 << a.g) AS mask
-FROM key_blocks AS a
+FROM (SELECT g, key, id FROM key_blocks
+      WHERE in_batch AND n < @oversized AND g IN (SELECT g FROM key_plan, UNNEST(kept) AS g)) AS a
 JOIN key_blocks AS b ON a.g = b.g AND a.key = b.key AND a.id <> b.id AND (NOT b.in_batch OR a.id < b.id)
-WHERE a.in_batch AND a.n < @oversized AND a.g IN UNNEST((SELECT kept FROM key_plan))
 GROUP BY l, r;
 
 

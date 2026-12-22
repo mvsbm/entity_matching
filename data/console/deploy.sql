@@ -2695,11 +2695,13 @@ SELECT b.*, b.g IN UNNEST((SELECT kept FROM key_plan)) AS lists
 FROM key_blocks AS b WHERE b.n >= v_oversized AND b.g IN (SELECT g FROM `aig-sonpo-data-x.cif_dm_masked_data`.planned_keys);
 
 -- listed holds every pair of the smaller blocks that the batch is in. mask has a bit for each generator that lists it.
+-- The generators that the plan leaves out go before the join: DuckDB would otherwise make their pairs too, which can be
+-- most of all, and drop them after it.
 CREATE OR REPLACE TEMP TABLE listed AS
 SELECT LEAST(a.id, b.id) AS l, GREATEST(a.id, b.id) AS r, BIT_OR(1 << a.g) AS mask
-FROM key_blocks AS a
+FROM (SELECT g, key, id FROM key_blocks
+      WHERE in_batch AND n < v_oversized AND g IN (SELECT g FROM key_plan, UNNEST(kept) AS g)) AS a
 JOIN key_blocks AS b ON a.g = b.g AND a.key = b.key AND a.id <> b.id AND (NOT b.in_batch OR a.id < b.id)
-WHERE a.in_batch AND a.n < v_oversized AND a.g IN UNNEST((SELECT kept FROM key_plan))
 GROUP BY l, r;
 
 
@@ -3050,9 +3052,9 @@ SELECT
   (SELECT t FROM counts AS t) AS counts, (SELECT ARRAY_AGG(t) FROM fields AS t) AS fields,
   (SELECT ARRAY_AGG(t) FROM scores AS t) AS scores, (SELECT ARRAY_AGG(t) FROM patterns AS t) AS patterns,
   (SELECT ARRAY_AGG(t) FROM generators AS t) AS generators, (SELECT ARRAY_AGG(t) FROM entities AS t) AS entities;
-CREATE OR REPLACE TABLE `aig-sonpo-data-x.cif_dm_masked_data`.method AS SELECT '07ecc42afbccfd14707836271560beddf573c88668fce1be08aa9554c07a6f9d' AS fingerprint;
+CREATE OR REPLACE TABLE `aig-sonpo-data-x.cif_dm_masked_data`.method AS SELECT 'c8a43a4b6d149993672b8d893ef2272bb2a88c59af3053568254bbf55b2bf781' AS fingerprint;
 ELSE
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '07ecc42afbccfd14707836271560beddf573c88668fce1be08aa9554c07a6f9d', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM 'c8a43a4b6d149993672b8d893ef2272bb2a88c59af3053568254bbf55b2bf781', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- This file maps the input's columns to the fields that records.sql reads. Its columns have the names that the source
 -- tables give them, and a column that a file lacks is read as missing. It reads two inputs alike:
 -- - a wide file, whose related tables' columns are lists (config.toml's [input] lists). A person's name columns may
@@ -3804,11 +3806,13 @@ SELECT b.*, b.g IN UNNEST((SELECT kept FROM key_plan)) AS lists
 FROM key_blocks AS b WHERE b.n >= v_oversized AND b.g IN (SELECT g FROM `aig-sonpo-data-x.cif_dm_masked_data`.planned_keys);
 
 -- listed holds every pair of the smaller blocks that the batch is in. mask has a bit for each generator that lists it.
+-- The generators that the plan leaves out go before the join: DuckDB would otherwise make their pairs too, which can be
+-- most of all, and drop them after it.
 CREATE OR REPLACE TEMP TABLE listed AS
 SELECT LEAST(a.id, b.id) AS l, GREATEST(a.id, b.id) AS r, BIT_OR(1 << a.g) AS mask
-FROM key_blocks AS a
+FROM (SELECT g, key, id FROM key_blocks
+      WHERE in_batch AND n < v_oversized AND g IN (SELECT g FROM key_plan, UNNEST(kept) AS g)) AS a
 JOIN key_blocks AS b ON a.g = b.g AND a.key = b.key AND a.id <> b.id AND (NOT b.in_batch OR a.id < b.id)
-WHERE a.in_batch AND a.n < v_oversized AND a.g IN UNNEST((SELECT kept FROM key_plan))
 GROUP BY l, r;
 
 
@@ -4170,7 +4174,7 @@ END;
 CREATE OR REPLACE PROCEDURE `aig-sonpo-data-x.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '07ecc42afbccfd14707836271560beddf573c88668fce1be08aa9554c07a6f9d', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM 'c8a43a4b6d149993672b8d893ef2272bb2a88c59af3053568254bbf55b2bf781', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -4284,7 +4288,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `aig-sonpo-data-x.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '07ecc42afbccfd14707836271560beddf573c88668fce1be08aa9554c07a6f9d', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM 'c8a43a4b6d149993672b8d893ef2272bb2a88c59af3053568254bbf55b2bf781', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.
