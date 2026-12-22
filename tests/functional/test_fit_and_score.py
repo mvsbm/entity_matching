@@ -294,6 +294,18 @@ def test_an_update_makes_only_the_keys_its_build_chose(updated: Updated) -> None
     )
 
 
+def test_the_index_holds_the_keys_that_a_lookup_of_one_field_needs(updated: Updated) -> None:
+    """A build that lists no pairs by the name alone would otherwise answer nothing to a lookup of a name."""
+    index = updated.engine.rows(
+        "SELECT gen.name, p.lists, (SELECT COUNT(*) FROM every_key AS k WHERE k.g = p.g) > 0 "
+        "FROM planned_keys AS p JOIN UNNEST(key_generators()) AS gen ON gen.g = p.g"
+    )
+
+    held = {name for name, _, has_keys in index if has_keys}
+    assert {"name", "company", "birth", "phone"} <= held
+    assert not all(lists for _, lists, _ in index), "every key of the index lists pairs: nothing is tested"
+
+
 def test_an_update_leaves_the_key_index_of_a_build_of_every_record(
     updated: Updated, monkeypatch: pytest.MonkeyPatch
 ) -> None:

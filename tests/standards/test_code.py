@@ -331,21 +331,23 @@ def test_records_sql_lists_a_record_s_fields_alike_each_time() -> None:
     assert [e.alias_or_name for e in made_again.expression.selects] == fields
 
 
-def test_score_sql_names_only_the_rules_and_generators_it_lists() -> None:
+def test_score_sql_names_only_the_rules_and_the_keys_parts_it_makes() -> None:
     """A misspelt name would make no key, or skip a rule's test, without a word."""
     path = method.SQL / "score.sql"
     ((rule_keys,), (keys,), (pairs,)) = (
         made_in(path)[table] for table in ("made_rule_keys", "made_keys", "batch_scored")
     )
-    rules, generators = (
+    rules, generators, atoms = (
         next(tree for sql, tree in parsed(path) if f"TEMP FUNCTION {name}()" in sql)
-        for name in ("rule_names", "key_generators")
+        for name in ("rule_names", "key_generators", "level_atoms")
     )
 
-    listed = {min(strings(struct.expressions[1])) for struct in generators.find_all(exp.Struct)}
+    parts = {part for struct in generators.find_all(exp.Struct) for part in strings(struct.expressions[2])}
+    shared = {part for struct in atoms.find_all(exp.Struct) for x in struct.expressions[3:] for part in strings(x)}
 
-    assert listed
-    assert listed <= strings(keys)
+    assert parts
+    assert parts <= strings(keys)
+    assert shared <= parts
     assert strings(rules) <= strings(rule_keys)
     assert set() < {name for name in strings(pairs) if "~" in name} <= strings(rules)
 

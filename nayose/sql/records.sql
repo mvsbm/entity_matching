@@ -30,9 +30,9 @@ CREATE TABLE IF NOT EXISTS records (
   full_name STRING, person_name STRING, company_name STRING,
   phones ARRAY<STRING>, customer_ids ARRAY<STRING>, address_codes ARRAY<STRING>, addresses ARRAY<STRING>,
   postal_codes ARRAY<STRING>, prefectures ARRAY<STRING>, addresses__address ARRAY<STRING>,
-  addresses__address_first3 ARRAY<STRING>, postal_codes__first3 ARRAY<STRING>,
+  addresses__address_first3 ARRAY<STRING>,
   person_name__kana_fold STRING, company_name__nfkc_strip_legal_form_kana_fold STRING,
-  any_name__initial STRING, given_name__kana_fold STRING,
+  given_name__kana_fold STRING,
   person_name__kana_fold_long_vowel STRING, person_name__kana_fold_one_byte STRING,
   person_name__kana_fold_long_vowel_last3 STRING, person_name__kana_fold_letters_lo INT64,
   person_name__kana_fold_letters_hi INT64, customer STRING, batch INT64
@@ -315,15 +315,12 @@ lists AS (
     ARRAY_AGG(IF(field = 'prefecture', value, NULL) IGNORE NULLS ORDER BY place) AS prefectures,
     ARRAY_AGG(IF(field = 'address__address', value, NULL) IGNORE NULLS ORDER BY place) AS addresses__address,
     ARRAY_AGG(IF(field = 'address__address_first3', value, NULL) IGNORE NULLS ORDER BY place)
-      AS addresses__address_first3,
-    ARRAY_AGG(IF(field = 'postal_code__first3', value, NULL) IGNORE NULLS ORDER BY place) AS postal_codes__first3
+      AS addresses__address_first3
   FROM (
     SELECT id, field, value, place FROM kept_values
     UNION ALL SELECT id, 'address__address', value, MIN(place) FROM address_copies GROUP BY id, value
     UNION ALL SELECT id, 'address__address_first3', SUBSTR(value, 1, 3), MIN(place) FROM address_copies
               GROUP BY id, SUBSTR(value, 1, 3)
-    UNION ALL SELECT id, 'postal_code__first3', SUBSTR(value, 1, 3), MIN(place) FROM kept_values
-              WHERE field = 'postal_code' GROUP BY id, SUBSTR(value, 1, 3)
   )
   GROUP BY id
 ),
@@ -355,7 +352,6 @@ copies AS (
     NULLIF(TRANSLATE(person_name, @kana_fold_from, @kana_fold_to), '') AS person_name__kana_fold,
     NULLIF(TRANSLATE(REGEXP_REPLACE(nfkc(company_name), @legal_regex, ''), @kana_fold_from, @kana_fold_to), '')
       AS company_name__nfkc_strip_legal_form_kana_fold,
-    NULLIF(SUBSTR(any_name, 1, 1), '') AS any_name__initial,
     NULLIF(TRANSLATE(given_name, @kana_fold_from, @kana_fold_to), '') AS given_name__kana_fold
   FROM blanked
 ),
@@ -391,9 +387,8 @@ SELECT
   COALESCE(postal_codes, ARRAY<STRING>[]) AS postal_codes, COALESCE(prefectures, ARRAY<STRING>[]) AS prefectures,
   COALESCE(addresses__address, ARRAY<STRING>[]) AS addresses__address,
   COALESCE(addresses__address_first3, ARRAY<STRING>[]) AS addresses__address_first3,
-  COALESCE(postal_codes__first3, ARRAY<STRING>[]) AS postal_codes__first3,
   person_name__kana_fold, company_name__nfkc_strip_legal_form_kana_fold,
-  any_name__initial, given_name__kana_fold, person_name__kana_fold_long_vowel,
+  given_name__kana_fold, person_name__kana_fold_long_vowel,
   person_name__kana_fold_one_byte,
   NULLIF(SUBSTR(person_name__kana_fold_long_vowel, -3), '') AS person_name__kana_fold_long_vowel_last3,
   IF(person_name__kana_fold_one_byte IS NULL, NULL, letters.lo) AS person_name__kana_fold_letters_lo,

@@ -427,64 +427,64 @@
   "hamming 1": "8b39a570cd90dcd3",
   "hamming 2": "bfec92cee833f333"
  },
- "handmade_records": "276:cd19322163f226a1",
+ "handmade_records": "276:26dd54dcb7d55352",
  "model_whole": "a94ab76e007c53f4",
  "model_sampled": "470e0051de463049",
  "build_match_decide": {
-  "build.records": "632:954ad4e8d527e69f",
+  "build.records": "632:fd4c3b5e6faa0b85",
   "build.model": "23:d23a6c87b9813bf6",
   "build.fit": "1:b325cfeb18cab8c2",
-  "build.scored": "1272:bb6b034d3bc234ad",
-  "build.gated": "4:f93ec29c7621d160",
+  "build.scored": "1272:03122d162c6ea13f",
+  "build.gated": "3:ecd8629bbba378f2",
   "build.placeholders": "0:5a840908a33383ca",
   "build.gold": "632:42179a1ded12f4ae",
-  "match": "91:394092b3ccb84842",
+  "match": "91:f4dafa875a06d030",
   "decide0.gold": "632:dc6ef26ed2a414b4",
   "decide1.gold": "632:8473bb76e62ef08b",
   "match_again": "0:6eb9af7bcf68fcbc",
-  "lookup.listed_crowd": "9c03221b212ff39d",
-  "lookup.one_of_the_crowd": "ba959b3c40489b24"
+  "lookup.listed_crowd": "622baae79e2c02d8",
+  "lookup.one_of_the_crowd": "543da8c5686d41a9"
  },
  "update_lookup": {
-  "update.records": "562:a76b31775744c7e2",
+  "update.records": "562:38b4cbb01a37e167",
   "update.model": "23:c8a65456fda368d6",
   "update.fit": "1:e5c815edf976930f",
-  "update.scored": "95:e15faa18e5b9ebea",
+  "update.scored": "95:acf724522e5882b3",
   "update.gated": "0:0406f0ecef8af473",
   "update.placeholders": "1:e02f54d075cdc5d3",
   "update.gold": "562:96bc4c68a7fd3d3d",
-  "lookup.0000000081": "5e5b9d24ff4738c6",
-  "lookup.0000000074": "63d0c6a8893e3db3",
-  "lookup.0000000135": "a0059de4a8141bd3",
-  "lookup.0000000473": "69ef3da146bae895",
-  "lookup.0000000145": "a746584ea54f4b83",
-  "lookup.name_and_phone": "afe95042119b757f",
-  "lookup.postcode": "5ca49b9e6d93c384",
-  "small_updates.records": "566:a94082dc7e028d57",
+  "lookup.0000000081": "8fdc680802355620",
+  "lookup.0000000074": "5114d2e683c090c2",
+  "lookup.0000000135": "037671c331fc36af",
+  "lookup.0000000473": "ece0538addb2572a",
+  "lookup.0000000145": "5c397b00c2a85d6d",
+  "lookup.name_and_phone": "676a70e864a69db4",
+  "lookup.postcode": "daaf5f59832323f2",
+  "small_updates.records": "566:8af9e8ba0d1463c6",
   "small_updates.model": "23:c8a65456fda368d6",
   "small_updates.fit": "1:e5c815edf976930f",
-  "small_updates.scored": "101:716e152cdb24e3ac",
+  "small_updates.scored": "101:0028624c4c8c09e9",
   "small_updates.gated": "0:0406f0ecef8af473",
   "small_updates.placeholders": "1:e02f54d075cdc5d3",
   "small_updates.gold": "566:6d00fb59a2d748c8"
  },
  "given_model": {
-  "build.records": "316:365577dcbca1f77d",
+  "build.records": "316:d91842c487785b7d",
   "build.model": "23:cba626a76800f342",
   "build.fit": "1:cf96258c49d3c963",
-  "build.scored": "10:51ccafa33920a201",
+  "build.scored": "10:e933f1315eee987a",
   "build.gated": "0:0406f0ecef8af473",
   "build.placeholders": "1:99022c2c312aaf36",
   "build.gold": "316:7204be6bdaf4833d"
  },
  "costs": {
   "build": {
-   "bytes": 1974102,
-   "comparisons": 1758
+   "bytes": 2311975,
+   "comparisons": 1753
   },
   "update": {
-   "bytes": 2013999,
-   "comparisons": 35
+   "bytes": 1543163,
+   "comparisons": 6
   }
  },
  "statements": {

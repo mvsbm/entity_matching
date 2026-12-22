@@ -661,8 +661,16 @@ flowchart LR
   n0 --> n24[/"score.sql<br/>find and score"/]:::file
   n24 --> n51["rule_names, key_generators, level_atoms"]:::sql
   n24 --> n52["key_hash"]:::sql
+  n24 --> n61["name_bits"]:::again
   n24 --> n25["plan_keys"]:::sql
   n25 --> n26("plan"):::py
+  n26 --> n54("cases_of"):::py
+  n54 --> n55("atoms_of"):::py
+  n54 --> n56("fields_together"):::py
+  n54 --> n57("with_conditions"):::py
+  n26 --> n58("cheapest_set"):::py
+  n58 --> n59("cheaper"):::py
+  n59 --> n60("trade_for"):::py
   n24 --> n27["er_hash"]:::again
   n24 --> n28["points_of"]:::sql
   n28 --> n29["name_bits"]:::sql
@@ -1300,13 +1308,15 @@ The first step also sets aside the rows that nayose cannot use. The table `set_a
 reason. A row is set aside when it has no ID, or when its ID is already in the run. Rows that share an ID but differ in
 content are set aside too.
 
-The second step chooses the candidate pairs. nayose knows 29 ways to build a blocking key, the **key types**. Examples
+The second step chooses the candidate pairs. nayose knows 49 ways to build a blocking key, the **key types**. Examples
 are the phone number, or the given name together with the postal code. A build chooses the key types that it needs in
-a **key plan**, and a later job plans again among them.
+a **key plan**, and later jobs use the same ones.
 
-For each pattern of comparison levels that can reach the lowest kept score, the plan keeps the
-cheapest key type that surely finds those pairs. When no key type surely finds them, it keeps the cheapest one that
-likely finds them. A pair that this key type misses is lost.
+The plan starts from the patterns of comparison levels that can reach the lowest kept score. The weights of the build's
+own model decide which patterns can. A pattern counts only if its fields occur together in the build's records. The
+plan then counts the pairs that each key type would list. Finally, it keeps the cheapest set of key types that surely
+finds the pairs of every pattern. When no key type surely finds a pattern's pairs, the set holds one that likely finds
+them. A pair that this key type misses is lost.
 
 A large block adds many pairs, because the pairs grow with the square of the block's size. So the **large-block
 gate** first scores the pairs of a sample of 64 records of each block of 64 records or more. nayose lists all pairs of
@@ -1930,7 +1940,7 @@ halfway leaves the run half built. The measure is to schedule the workflow apart
 
 ### The blocking keys miss a true pair
 
-A true pair is lost when the key plan keeps no key type that surely finds it. It is also lost when only a block of
+A true pair is lost when no key type surely finds it, and it doesn't share the one that likely does. It is also lost when only a block of
 more than 2,000 records contains it, or when the large-block gate stops its block. The review table then never lists
 the pair. The key plan prefers key types that surely find a pattern's pairs, and the gate samples at the lowest kept
 score.
@@ -2023,7 +2033,7 @@ The glossary lists the terms that the document defines, in alphabetical order.
 | job | One operation on a run<!-- only: pc jenkins -->, except a lookup<!-- /only -->: build, update, match or decide. |
 | key index | The tables `every_key` and `rule_keys`, which keep every record's blocking keys for later jobs. |
 | key plan | The key types that a run uses: the cheapest set that still finds the pairs that could reach the lowest kept score. |
-| key type | One of the 30 ways to build a blocking key. |
+| key type | One of the 49 ways to build a blocking key. |
 | large-block gate | The test that lists all pairs of a block of 64 records or more only if a pair of a sample of the block reaches the lowest kept score. |
 | lineage | The diagram that shows which stage writes and reads each table. |
 <!-- only: pc jenkins -->
