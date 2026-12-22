@@ -81,6 +81,7 @@ SELECT given_row.*, CAST(NULL AS STRING) AS reason FROM input AS given_row WHERE
 --    strip_spaces removes every space, of any width.
 --    strip_separators removes what people write between digits, as in 03-1234-5678 or (03) 1234-5678. These are
 --    spaces, hyphens, dashes, minus signs, the long-vowel mark ー, slashes, dots, parentheses and 〒.
+--    dated removes a time of day after a date, so 1990-01-02 00:00:00 reads as 1990-01-02 (birth_date).
 --    padded writes a one-digit part between separators with a leading zero, so 1990/1/2 reads as 1990/01/02, and
 --    1990/1/12 and 1990/11/2 stay apart once the separators go (birth_date).
 --    strip_legal_form removes a legal form (@legal_regex).
@@ -110,8 +111,9 @@ SELECT
   NULLIF(city, '') AS city,
   NULLIF(REGEXP_REPLACE(nfkc(phone), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS phone,
   NULLIF(REGEXP_REPLACE(nfkc(customer_id), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS customer_id,
-  -- padded: twice, as one pass leaves a part whose separator before it the last match took
-  NULLIF(REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(nfkc(birth_date), r'([^0-9])([0-9])([^0-9]|$)', r'\10\2\3'),
+  -- dated, then padded: twice, as one pass leaves a part whose separator before it the last match took
+  NULLIF(REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(nfkc(birth_date), r'[ T][0-9]{1,2}:[0-9]{2}.*$', ''),
+                                                      r'([^0-9])([0-9])([^0-9]|$)', r'\10\2\3'),
                                        r'([^0-9])([0-9])([^0-9]|$)', r'\10\2\3'),
                         r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS birth_date
 FROM admitted;

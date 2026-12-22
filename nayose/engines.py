@@ -375,7 +375,8 @@ class DuckDB:
 
         Each column of each file gets a name of its own (names), and each of `columns` the files lack is added, as
         missing. A column of `lists` is a list of text: added as one if the files lack it, and a value given plain (not
-        in a list) is read as a list of that one item. The files are read in place, never copied: a statement reads
+        in a list) is read as a list of that one item. Any other of `columns` is text, whatever the files store it as (a
+        number, a date). The files are read in place, never copied: a statement reads
         only the columns it names, a row group at a time, so a wide file costs no memory for the columns no step
         reads. Text that isn't UTF-8 is refused where it is read (the mapping reads every column).
         """
@@ -395,16 +396,26 @@ class DuckDB:
             for c in columns
             if c.casefold() in listed and c.casefold() in have and not have[c.casefold()][1].endswith("[]")
         ]
+        typed = [
+            quoted(name)
+            for name, kind in (have[c.casefold()] for c in columns if c.casefold() in have.keys() - listed)
+            if kind != "VARCHAR"
+        ]
         added = [
             f"CAST(NULL AS {'VARCHAR[]' if c.casefold() in listed else 'VARCHAR'}) AS {quoted(c)}"
             for c in columns
             if c.casefold() not in have
         ]
-        if plain or added:
-            lists_made = ", ".join(f"IF({n} IS NULL, NULL, [CAST({n} AS VARCHAR)]) AS {n}" for n in plain)
+        if plain or typed or added:
+            made = ", ".join(
+                [
+                    *(f"IF({n} IS NULL, NULL, [CAST({n} AS VARCHAR)]) AS {n}" for n in plain),
+                    *(f"CAST({n} AS VARCHAR) AS {n}" for n in typed),
+                ]
+            )
             self.con.execute(
                 f"CREATE OR REPLACE TEMP VIEW {quoted(table)} AS SELECT *"
-                f"{f' REPLACE ({lists_made})' if plain else ''}{''.join(f', {a}' for a in added)} "
+                f"{f' REPLACE ({made})' if made else ''}{''.join(f', {a}' for a in added)} "
                 f"FROM ({files_read})"
             )
 

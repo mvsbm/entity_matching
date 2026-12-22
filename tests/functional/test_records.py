@@ -3,6 +3,7 @@ is read as, which rows are set aside, and which values too many records hold to 
 
 from collections.abc import Sequence
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -506,6 +507,38 @@ def test_a_whole_number_counts_wherever_it_stands_in_the_list(tmp_path: Path, em
     engine = records_in(tmp_path, CONT_ID=["1"], PHONE_NUM=[[empty, "0312345678"]], PHONE_NUM_4=[["4321", "5678"]])
 
     assert fields_of(engine, "phones") == {"1": (["0312345678"],)}
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "1990-01-02 00:00:00",
+        "1990/1/2 0:00",
+        "1990-01-02T00:00:00.000",
+        pd.Timestamp("1990-01-02"),
+        date(1990, 1, 2),
+        19900102,
+    ],
+)
+def test_a_birth_date_is_read_whatever_its_column_s_type_and_without_its_time(tmp_path: Path, written: object) -> None:
+    engine = records_in(tmp_path, CONT_ID=["1"], BIRTH_DT=[written])
+
+    assert fields_of(engine, "birth_date") == {"1": ("19900102",)}
+
+
+def test_an_id_and_a_code_stored_as_numbers_are_read_as_their_digits(tmp_path: Path) -> None:
+    """A column that a tool wrote as decimals, for its missing values, gives the same digits."""
+    engine = records_in(
+        tmp_path,
+        CONT_ID=[1000000151, 1000000152],
+        PERSON_ORG_CODE=[2.0, None],
+        NYS_CNV_P_NAME_KANA=["ヤマダ", "サトウ"],
+    )
+
+    assert fields_of(engine, "person_name", "company_name") == {
+        "1000000151": (None, "ヤマダ"),
+        "1000000152": ("サトウ", None),
+    }
 
 
 def test_two_rows_of_an_id_are_one_record_only_if_their_lists_are_the_same(tmp_path: Path) -> None:
