@@ -40,7 +40,7 @@ QUALIFY gamma = MAX(gamma) OVER (PARTITION BY comparison) AND NOT COALESCE(bits 
 -- kept (config.toml's keep_from) unless a rule keeps it.
 SELECT id_l, id_r, points, match_probability, rule
 FROM `aig-sonpo-data-x.cif_dm_masked_data`.scored
-WHERE NOT COALESCE(match_probability BETWEEN 0 AND 1 AND (points >= -3 OR rule IS NOT NULL), FALSE);
+WHERE NOT COALESCE(match_probability BETWEEN 0 AND 1 AND (points >= 4 OR rule IS NOT NULL), FALSE);
 
 -- check_every_pair_is_two_records_once: each pair kept is two different records of the run, the smaller ID first, and
 -- is there once.
@@ -76,4 +76,4 @@ JOIN `aig-sonpo-data-x.cif_dm_masked_data`.gold AS y ON y.id = s.id_r
 LEFT JOIN `aig-sonpo-data-x.cif_dm_masked_data`.matched AS m ON m.id_l = s.id_l AND m.id_r = s.id_r
 LEFT JOIN `aig-sonpo-data-x.cif_dm_masked_data`.decisions AS d
   ON d.id_l = s.id_l AND d.id_r = s.id_r AND d.latest AND d.decision = 'no_match'
-WHERE s.points >= -3 AND x.entity <> y.entity AND m.id_l IS NULL AND d.id_l IS NULL;
+WHERE s.points >= 4 AND x.entity <> y.entity AND m.id_l IS NULL AND d.id_l IS NULL;

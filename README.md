@@ -87,7 +87,7 @@ reads the file where it is. Then five steps follow, and they need no examples of
    for each block:
        if it holds 64 records or more:
            score a sample of 64 of its records first
-           skip the block if no sampled pair reaches -3 points, or if it holds more than 2,000 records
+           skip the block if no sampled pair reaches 4 points, or if it holds more than 2,000 records
        list each pair of the block as a candidate pair, once
    ```
 
@@ -105,7 +105,7 @@ reads the file where it is. Then five steps follow, and they need no examples of
            find how closely the two records agree, such as "exact" or "one digit off"
            add the weight of that agreement to the score
            (a shared name weighs more when fewer records hold it)
-       if score >= -3, or a strict rule finds the pair:
+       if score >= 4, or a strict rule finds the pair:
            keep the pair in scored, with its score
    ```
 
@@ -124,7 +124,7 @@ reads the file where it is. Then five steps follow, and they need no examples of
 5. **Link.** nayose stores the decisions, and the records that `match` decisions connect form one entity. The table
    `gold` holds each record's ID and the ID of its entity. In BigQuery, the user then drops the table `given`.
 
-nayose never joins two records by itself, because only a `match` decision links them. The numbers 64, 2,000 and −3
+nayose never joins two records by itself, because only a `match` decision links them. The numbers 64, 2,000 and 4
 are settings in `nayose/config.toml`.
 
 ## Personal data

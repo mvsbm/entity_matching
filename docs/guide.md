@@ -83,13 +83,13 @@ their fields. Records with the same key form a **block**, and the pairs inside b
 - **Six of them forgive a typo.** They make a key from the value with each character left out in turn. For example,
   マエハラアサ without ラ is マエハアサ. So records A and B share a key, though their names differ.
 - **The key plan uses only the keys that are needed.** It lists every combination of levels that could reach the floor
-  (−3 points), and keeps the cheapest generator that lists each. On the train split it uses 25. A few
+  (4 points), and keeps the cheapest generator that lists each. On the train split it uses 25. A few
   combinations have no key, such as two records that share an address and nothing else: report.txt names them, under
   COVERAGE.
 - **Big blocks are checked first.** A block of 64 records or more is listed only if a sample of its pairs holds a pair
   worth keeping. A block of more than 2,000 records is never listed.
 
-On the train split, this leaves 1.47 million candidates of 488 million pairs. They hold 83% of the true pairs. Most of
+On the train split, this leaves 65,168 candidates of 488 million pairs. They hold 82% of the true pairs. Most of
 the others share no field, and their names don't look alike.
 
 ## 4. Recognize the near-certain pairs
@@ -176,14 +176,13 @@ training gets 0 bits.
 
 ## 7. Let people decide
 
-A run keeps every pair of −3 points or more, and each rule's pairs. `match` lists those at the threshold people set, the
+A run keeps every pair of 4 points or more, and each rule's pairs. `match` lists those at the threshold people set, the
 highest first, with both records side by side and each field's bits. The threshold trades the pairs to read against the
 customers found. The table below shows this trade on the test split of 10,393 records. It assumes that people accept
 every true pair that a list holds, and no other pair.
 
 | Listed from | Pairs to read | True | One household | Wrong | Recall |
 |---|---|---|---|---|---|
-| 0 points | 1,514 | 1,316 | 106 | 92 | 59% |
 | 4 points | 1,147 | 1,125 | 18 | 4 | 50% |
 | 6 points | 1,087 | 1,074 | 9 | 4 | 47% |
 | 10 points | 841 | 832 | 9 | 0 | 37% |

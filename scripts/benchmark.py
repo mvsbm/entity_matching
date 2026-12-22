@@ -80,7 +80,7 @@ def closure(edges: pd.DataFrame, ids: pd.Series) -> pd.Series:
     return pd.Series([root(x) if x in parent else x for x in ids], index=ids.to_numpy())
 
 
-THRESHOLDS = (0, 2, 4, 6, 8, 10, 12)  # points: match runs from keep_from up
+THRESHOLDS = (4, 6, 8, 10, 12)  # points: match runs from keep_from up
 
 
 def by_threshold(engine: DuckDB, truth: pd.DataFrame) -> pd.DataFrame:

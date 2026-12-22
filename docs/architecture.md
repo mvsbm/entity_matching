@@ -751,8 +751,8 @@ Twelve **strict rules** keep a pair whatever its score. An example is two record
 the same full name. A strict rule ignores a key value that 64 or more records share. People decide these pairs as they
 decide every other pair.
 
-nayose stores each pair that a strict rule finds in the table `scored`. It also stores each pair that scores −3 or
-more. This bar of −3 is the **lowest kept score**. People review from far higher scores.
+nayose stores each pair that a strict rule finds in the table `scored`. It also stores each pair that scores 4 or
+more. This bar of 4 is the **lowest kept score**. People choose from how many points up they review.
 
 The fourth step lists the open pairs at or above the review threshold, highest score first. Each row of the review
 table shows the values of both records. The fifth step links the records with the pairs whose latest decision is
@@ -1049,12 +1049,13 @@ So the stage files cluster `records` and `gold` by `id`, `every_key` and `rule_k
 `person_name`. Pull requests #299 and #301 reduced the bytes that an update reads. Commit 01a325c reverted both,
 because at a few million records they do not pay. Status: in effect. Source: the stage files and commit 01a325c.
 
-### Decision 5: a run keeps every pair from −3
+### Decision 5: a run keeps every pair from 4 points
 
-People choose their review threshold after a build, so the run must keep the pairs that they might review. A run
-therefore keeps every pair that scores −3 or more (`keep_from`), and the large-block gate uses the same bar
-(`search_floor`). As a consequence, the run stores more pairs than people review. Status: in effect. Source:
-`keep_from` and `search_floor` in `nayose/config.toml`.
+People choose their review threshold after a build, so the run must keep the pairs that they might review. Below 4
+points, almost every pair shares a name and nothing else, and nobody can decide such a pair. A run therefore keeps every
+pair that scores 4 or more (`keep_from`), and the large-block gate uses the same bar (`search_floor`). As a
+consequence, a review from fewer than 4 points needs a new build. A lookup scores each pair of its record whatever this
+bar says. Status: in effect. Source: `keep_from` and `search_floor` in `nayose/config.toml`.
 
 ### Decision 6: no join without a person's decision
 
@@ -1219,7 +1220,7 @@ The glossary lists the terms that the document defines, in alphabetical order.
 | key type | One of the 30 ways to build a blocking key. |
 | large-block gate | The test that lists all pairs of a block of 64 records or more only if a pair of a sample of the block reaches the lowest kept score. |
 | lineage | The diagram that shows which stage writes and reads each table. |
-| lowest kept score | The bar of −3. A run stores every pair that scores −3 or more. |
+| lowest kept score | The bar of 4 points. A run stores every pair that scores 4 or more. |
 | m rate | How often two records of one customer agree at a comparison level. |
 | match job | The job that writes the review table. |
 | method fingerprint | A hash of everything that defines the method, stored in the table `method`. |
