@@ -1,0 +1,1308 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nayose</title>
+<style>
+:root {
+  --bg: #f8fafd; --surface: #ffffff; --hover: #eef2f8; --sel: #d3e3fd; --sel-ink: #041e49;
+  --primary: #0b57d0; --on-primary: #ffffff; --primary-soft: #e8f0fe; --points: #1a73e8;
+  --ink: #1f1f1f; --muted: #444746; --faint: #747775; --outline: #c4c7c5; --line: #e3e3e3;
+  --good: #146c2e; --good-bg: #e6f4ea; --bad: #b3261e; --bad-bg: #fce8e6; --warn: #7a5900; --warn-bg: #fef7e0;
+  --mark: #fff4ce; --mark-ink: #3d2e00;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #131314; --surface: #1e1f20; --hover: #282a2c; --sel: #004a77; --sel-ink: #c2e7ff;
+    --primary: #a8c7fa; --on-primary: #062e6f; --primary-soft: #1f3760; --points: #8ab4f8;
+    --ink: #e3e3e3; --muted: #c4c7c5; --faint: #8e918f; --outline: #5c5f5e; --line: #3c4043;
+    --good: #6dd58c; --good-bg: #0f3d1f; --bad: #f2b8b5; --bad-bg: #4b1713; --warn: #fdd663; --warn-bg: #3d2f00;
+    --mark: #4a3f10; --mark-ink: #ffe7a3;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+       font: 14px/1.43 Roboto, system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif; }
+button, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+[hidden] { display: none !important; }
+.ic { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.muted { color: var(--muted); } .faint { color: var(--faint); } .grow { flex: 1; }
+code, .path { font: 13px/1.5 ui-monospace, Consolas, Menlo, monospace; }
+
+/* the app bar */
+.appbar { position: fixed; inset: 0 0 auto 0; height: 56px; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 0 16px 0 4px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.iconbtn { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; border: 0; background: transparent; cursor: pointer; color: var(--muted); }
+.iconbtn:hover { background: var(--hover); }
+.logo { display: flex; align-items: center; gap: 8px; font-size: 20px; margin-right: 8px; }
+.logo b { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; background: var(--primary); color: var(--on-primary); font-size: 15px; }
+.folder { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px; border: 1px solid var(--outline); border-radius: 8px; max-width: 260px; }
+.folder span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; max-width: 720px; margin: 0 auto; height: 44px; padding: 0 14px; border-radius: 22px; background: var(--hover); color: var(--muted); }
+.search input { flex: 1; width: 100%; border: 0; background: transparent; color: var(--ink); font-size: 15px; outline: none; }
+kbd { border: 1px solid var(--outline); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; font: 11px ui-monospace, Consolas, monospace; }
+
+/* the side navigation */
+.sidenav { position: fixed; top: 56px; bottom: 0; left: 0; width: 256px; overflow-y: auto; padding: 24px 12px 8px 0; background: var(--surface); border-right: 1px solid var(--line); z-index: 4; }
+.rail { list-style: none; margin: 0; padding: 0; }
+.rail li { position: relative; }
+.rail li:not(:last-child)::before { content: ""; position: absolute; left: 37px; top: 34px; bottom: -6px; width: 2px; background: var(--line); }
+.rail li.done:not(:last-child)::before { background: var(--good); }
+.navitem { display: flex; align-items: flex-start; gap: 16px; width: 100%; min-height: 56px; padding: 8px 16px 8px 24px; border: 0; border-radius: 0 20px 20px 0; background: transparent; cursor: pointer; text-align: left; font-weight: 500; }
+.navitem:hover { background: var(--hover); }
+.navitem[aria-current="page"] { background: var(--sel); color: var(--sel-ink); }
+.navitem:disabled { color: var(--faint); cursor: default; background: transparent; }
+.navitem .sub { display: block; font-size: 12px; font-weight: 400; color: var(--faint); }
+.dot { display: inline-grid; place-items: center; position: relative; flex: none; width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--outline); background: var(--surface); color: var(--muted); }
+.dot .ic { width: 16px; height: 16px; stroke-width: 2.4; }
+.done .dot { border-color: var(--good); background: var(--good); color: #fff; }
+.current .dot { border-color: var(--primary); color: var(--primary); box-shadow: 0 0 0 4px var(--primary-soft); }
+.attention .dot { border-color: var(--warn); background: var(--warn-bg); color: var(--warn); }
+.attention .sub { color: var(--warn); font-weight: 500; }
+.dot .spin { position: absolute; left: -6px; top: -6px; width: calc(100% + 12px); height: calc(100% + 12px); }
+body.collapsed .sidenav { width: 72px; }
+body.collapsed .navitem .stack, body.collapsed .rail li::before { display: none; }
+body.collapsed main { margin-left: 72px; }
+
+/* the page */
+main { margin: 0 0 0 256px; padding: 56px 24px 60px; min-height: 100%; }
+.pagehead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 64px; border-bottom: 1px solid var(--line); margin: 0 -24px 16px; padding: 8px 24px; background: var(--surface); }
+.pagehead h1 { font-size: 22px; font-weight: 400; margin: 0 16px 0 0; }
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 16px; border-radius: 18px; border: 1px solid transparent; background: transparent; cursor: pointer; font-weight: 500; color: var(--primary); white-space: nowrap; }
+.btn:hover { background: var(--primary-soft); }
+.btn.filled { background: var(--primary); color: var(--on-primary); }
+.btn.filled:hover { filter: brightness(1.08); }
+.btn.outlined { border-color: var(--outline); }
+.btn:disabled { opacity: .45; cursor: default; }
+.badge { background: var(--primary); color: var(--on-primary); border-radius: 10px; padding: 0 7px; font-size: 12px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; margin-bottom: 16px; }
+.card h2, .head2 { font-size: 16px; font-weight: 500; margin: 0 0 12px; }
+.qa { display: flex; align-items: center; gap: 12px 20px; flex-wrap: wrap; }
+.qa > .q { flex: 1 1 420px; min-width: 0; }
+.card h2.question { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 400; margin: 0 0 4px; overflow-wrap: anywhere; }
+.card h2.question.big { font-size: 28px; line-height: 1.25; }
+.answer { font-size: 15px; margin: 0; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+.keys { color: var(--faint); font-size: 12px; }
+.then { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+.checks { display: grid; gap: 6px; margin-top: 12px; }
+.checks > div { display: flex; gap: 10px; }
+.checks > div::before { width: 14px; flex: none; text-align: center; font-weight: 700; }
+.checks .ok::before { content: "✓"; color: var(--good); }
+.checks .warn::before { content: "!"; color: var(--warn); }
+.fold { margin-top: 12px; font-size: 13px; }
+.fold > summary { cursor: pointer; color: var(--primary); }
+.empty { text-align: center; padding: 48px 16px; margin: 0; }
+.empty > .ic { width: 48px; height: 48px; color: var(--faint); stroke-width: 1.2; }
+.report { margin: 0; max-height: 360px; overflow: auto; background: var(--hover); border-radius: 8px; padding: 12px; font: 12px/1.5 ui-monospace, Consolas, Menlo, monospace; white-space: pre; }
+.chip { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 12px; font-size: 12px; font-weight: 500; background: var(--hover); color: var(--muted); }
+.chip.good { background: var(--good-bg); color: var(--good); }
+.chip.warn { background: var(--warn-bg); color: var(--warn); }
+.chip.info { background: var(--primary-soft); color: var(--primary); }
+.chip.bad { background: var(--bad-bg); color: var(--bad); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.banner { display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px; border-radius: 8px; margin-bottom: 16px; }
+.banner > div { min-width: 0; overflow-wrap: anywhere; }
+.banner b { display: block; }
+.banner.bad { background: var(--bad-bg); color: var(--bad); }
+.banner.warn { background: var(--warn-bg); color: var(--warn); }
+.banner.info { background: var(--primary-soft); }
+.banner .fix { color: var(--ink); margin-top: 2px; }
+.banner .btn { margin: 4px 0 0 -16px; }
+#lost { position: fixed; top: 56px; left: 0; right: 0; z-index: 6; border-radius: 0; }
+
+/* tables */
+.tablecard { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: auto; margin-bottom: 16px; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 9px 16px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+th { font-weight: 500; font-size: 12px; color: var(--muted); }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td small { display: block; color: var(--muted); }
+tr.pick { cursor: pointer; }
+tr.pick:hover { background: var(--hover); }
+tr[aria-selected="true"] { background: var(--sel); color: var(--sel-ink); }
+.pager { display: flex; align-items: center; gap: 4px; padding: 4px 12px 4px 16px; font-size: 13px; }
+.pairrows { margin-top: 14px; }
+.pairrows th, .pairrows td { padding: 9px 10px; }
+.pairrows :is(th, td):first-child { padding-left: 16px; white-space: nowrap; }
+.pairrows td.f { font-weight: 500; }
+.pairrows td.v { width: 29%; font-size: 15px; }
+.pairrows td.how { width: 24%; color: var(--muted); font-size: 13px; }
+.pairrows tr.differs td { background: color-mix(in srgb, var(--bad-bg) 45%, transparent); }
+.pairrows tfoot td { border: 0; color: var(--muted); font-size: 13px; white-space: normal !important; }
+.pairrows tfoot b { color: var(--ink); }
+.diff { background: var(--mark); color: var(--mark-ink); border-radius: 3px; }
+.diff.gap { display: inline-block; width: 2px; height: 1em; margin: 0 1px; vertical-align: -.1em; background: var(--mark-ink); }
+.points { color: var(--points); }
+.ink-good { color: var(--good); }
+.ink-bad { color: var(--bad); }
+
+/* Results: tiles that each answer a question; Load data: a file's fields */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.tile { display: flex; flex-direction: column; gap: 8px; margin: 0; }
+.tile h2 { margin: 0; font-size: 15px; }
+.tile .big { font-size: 30px; line-height: 1.1; }
+.tile .big span { font-size: 14px; color: var(--muted); margin-left: 6px; }
+.bars { display: grid; grid-template-columns: minmax(90px, max-content) 1fr max-content; gap: 4px 10px; align-items: center; font-size: 13px; }
+.bars .lab { color: var(--muted); }
+.bars .val { font-variant-numeric: tabular-nums; color: var(--faint); text-align: right; }
+.bar { display: block; height: 10px; border-radius: 5px; background: var(--primary); min-width: 2px; }
+.bar.off { background: var(--outline); }
+.pickfile { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+.pickfile .btn { height: 40px; border-radius: 20px; }
+.pickfile input { flex: 1; min-width: 260px; height: 40px; padding: 0 12px; border: 1px solid var(--outline); border-radius: 8px; background: var(--surface); }
+.fields { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-top: 14px; }
+.fields h3 { margin: 0; padding: 6px 12px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); background: var(--hover); border-bottom: 1px solid var(--line); }
+.fields > div { display: flex; align-items: center; gap: 14px; min-height: 36px; padding: 0 14px; border-bottom: 1px solid var(--line); }
+.fields > div:last-child { border-bottom: 0; }
+.fields .name { width: 170px; flex: none; font-weight: 500; }
+.fields .fill { width: 120px; flex: none; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.fields .fill i { display: block; height: 100%; background: var(--primary); }
+.fields .pc { width: 48px; flex: none; text-align: right; font-variant-numeric: tabular-nums; }
+.fields .eg { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.steps { list-style: none; padding: 0; margin: 14px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+.steps li { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.steps li.now { color: var(--ink); font-weight: 500; }
+.steps li > .ic { color: var(--good); }
+
+/* Review and Look up */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: -8px 0 16px; }
+.tab { border: 0; background: transparent; padding: 10px 16px; font-weight: 500; color: var(--muted); cursor: pointer; border-bottom: 3px solid transparent; }
+.tab[aria-selected="true"] { color: var(--primary); border-bottom-color: var(--primary); }
+.tab:hover { background: var(--hover); }
+.split { display: grid; grid-template-columns: minmax(0, 62fr) minmax(0, 38fr); gap: 16px; align-items: start; }
+.card.one { border-left: 4px solid var(--primary); margin: 0; }
+.scope { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.scope .ic { width: 16px; height: 16px; }
+.why { color: var(--muted); margin: 0 0 12px; }
+.tag { padding: 1px 8px; border-radius: 10px; font-size: 12px; background: var(--hover); color: var(--muted); margin-left: 6px; }
+.reason { width: 100%; margin-top: 10px; padding: 7px 12px; border: 1px solid var(--outline); border-radius: 8px; background: var(--surface); }
+.from { display: grid; gap: 8px; }
+.from input { width: 72px; padding: 6px 8px; border: 1px solid var(--outline); border-radius: 6px; background: var(--surface); }
+.find { display: flex; align-items: center; gap: 6px; border: 1px solid var(--outline); border-radius: 8px; padding: 6px 10px; margin-top: 10px; color: var(--muted); }
+.find input { flex: 1; min-width: 80px; border: 0; outline: none; background: transparent; color: var(--ink); }
+.queue th, .queue td { padding: 8px 10px; }
+.queue .tablewrap { overflow: auto; max-height: 62vh; }
+.lu-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0 16px; margin-top: 16px; }
+.field { display: block; margin: 0 0 14px; }
+.field span { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.field input { width: 100%; padding: 10px 12px; border: 1px solid var(--outline); border-radius: 4px; background: var(--surface); }
+.lu-act { display: flex; gap: 16px; align-items: flex-end; flex-wrap: wrap; margin-top: 12px; }
+.lu-act .field { flex: 0 1 320px; margin: 0; }
+.lu-act .field.small { flex: 0 0 104px; }
+.hit { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.hit .points { font-size: 20px; font-weight: 500; min-width: 64px; }
+
+/* loading: the circular indicator where one thing works, the linear one where an area waits */
+.spin { width: 20px; height: 20px; flex: none; animation: turn 1.5s linear infinite; }
+.spin circle { fill: none; stroke: var(--primary); stroke-width: 4.5; stroke-linecap: round; stroke-dasharray: 80 200; }
+.lin { position: relative; height: 4px; max-width: 480px; margin-top: 8px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, var(--primary) 22%, transparent); }
+.lin::after { content: ""; position: absolute; inset: 0 60% 0 0; background: var(--primary); animation: slide 1.6s ease-in-out infinite alternate; }
+@keyframes turn { to { transform: rotate(360deg); } }
+@keyframes slide { to { transform: translateX(150%); } }
+@media (prefers-reduced-motion: reduce) { .spin, .lin::after { animation-duration: 5s; } }
+@media (max-width: 1100px) { .split { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 860px) {
+  .sidenav { width: 72px; }
+  .navitem .stack, .rail li::before { display: none; }
+  main { margin-left: 72px; }
+}
+</style>
+</head>
+<body>
+<svg hidden>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></symbol>
+  <symbol id="i-results" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-pairs" viewBox="0 0 24 24"><rect x="3" y="6" width="8" height="12" rx="2"/><rect x="13" y="6" width="8" height="12" rx="2"/><path d="M11 12h2"/></symbol>
+  <symbol id="i-run" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></symbol>
+  <symbol id="i-add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-again" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.1-5M19 4v4h-4"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.8"/></symbol>
+  <symbol id="i-tick" viewBox="0 0 24 24"><path d="M6 12.5l4 4L18 8"/></symbol>
+  <symbol id="i-error" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/></symbol>
+  <symbol id="i-group" viewBox="0 0 24 24"><circle cx="12" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M11 8.2L7.2 15.8M13 8.2l3.8 7.6M8.5 18h7"/></symbol>
+</svg>
+<header class="appbar" id="appbar"></header>
+<div id="lost" class="banner bad" role="alert" hidden></div>
+<nav class="sidenav" id="nav" aria-label="Pages"></nav>
+<main id="main"></main>
+
+<script id="words">
+"use strict";
+// What the page says about a pair. No part of this block touches the page, so the tests run it alone.
+
+// the model's labels, by comparison, as people read them
+const WORDS = {
+  name: {
+    exact: "the same",
+    "fold exact": "the same but for voiced or small kana",
+    "same reading": "the same but for long vowels",
+    "fold JW high": "nearly the same",
+    "given name": "the same given name",
+    "fold JW low": "similar",
+    else: "different",
+  },
+  company: { exact: "the same but for the legal form", "JW low": "similar", else: "different" },
+  address: {
+    "same address": "the same, building aside",
+    "address close": "one or two characters apart",
+    "same postal": "the same postal code",
+    else: "different",
+  },
+  phone: {
+    exact: "the same",
+    "another number": "one number in common",
+    "one digit off": "one digit apart",
+    else: "different",
+  },
+  cif: { exact: "the same", "one digit off": "one digit apart", else: "different" },
+  birth: { exact: "the same", "one digit off": "one digit apart", else: "different" },
+};
+const TITLES = {
+  name: "Name",
+  company: "Company",
+  address: "Address",
+  phone: "Phone",
+  cif: "Customer number",
+  birth: "Birth date",
+};
+// a pair's rows: the field, its title, and the comparison that reads it, on the comparison's first row
+const ROWS = [
+  ["person_name", "Name", "name"],
+  ["company_name", "Company", "company"],
+  ["address", "Address", "address"],
+  ["address_code", "Address code"],
+  ["postal_code", "Postal code"],
+  ["phone", "Phone", "phone"],
+  ["customer_id", "Customer number", "cif"],
+  ["birth_date", "Birth date", "birth"],
+];
+
+const signed = (v) => (Math.abs(v) < 0.05 ? "0.0" : `${v < 0 ? "−" : "+"}${Math.abs(v).toFixed(1)}`);
+
+// two values, each cut in three: what they share at the start, where they differ, and what they share at the end
+function marked(a, b) {
+  let i = 0;
+  let j = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  while (j < a.length - i && j < b.length - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
+  return [a, b].map((v) => [v.slice(0, i), v.slice(i, v.length - j), v.slice(v.length - j)]);
+}
+
+// how a pair's comparison came out, in words, and its bits
+function compared(k, p) {
+  if (p[k] === "missing") return "not compared: one side is empty · 0.0";
+  const code = p.address_code_l && p.address_code_l === p.address_code_r;
+  const words = k === "address" && p[k] === "same address" && code ? "the same address code" : (WORDS[k][p[k]] ?? p[k]);
+  return `${words} · ${signed(p[`${k}_bits`])}`;
+}
+
+// a pair's points in two parts: its fields' bits, and the rest (the prior, and how rare a shared name is)
+function sums(p) {
+  const fields = Object.keys(TITLES).reduce((sum, k) => sum + p[`${k}_bits`], 0);
+  return { fields, rest: p.points - fields };
+}
+</script>
+
+<script>
+"use strict";
+const TOKEN = new URLSearchParams(location.search).get("token") || "";
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => Number(n).toLocaleString("en");
+const many = (n, one, more = `${one}s`) => `${fmt(n)} ${n === 1 ? one : more}`;
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+let S = null; // the server's state, as last read
+const view = {
+  // what the person sees and typed, kept while the page is drawn again
+  load: null,
+  review: { start: 0, i: 0, record: "", rows: null, total: 0 },
+  look: { values: {}, record: "", at_least: null, found: null, entity: null, entities: null, start: 0 },
+  said: null,
+};
+
+// ---------- building the page: every value is written as text, never as HTML ----------
+
+function h(tag, props = {}, ...kids) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith("on")) node[k] = v;
+    else node.setAttribute(k, v === true ? "" : v);
+  }
+  node.append(...kids.flat(Infinity).filter((x) => x !== null && x !== undefined && x !== false));
+  return node;
+}
+function svg(cls, tag, props, box) {
+  const NS = "http://www.w3.org/2000/svg";
+  const node = document.createElementNS(NS, "svg");
+  const child = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries({ class: cls, viewBox: box, "aria-hidden": "true" })) node.setAttribute(k, v);
+  for (const [k, v] of Object.entries(props)) child.setAttribute(k, v);
+  node.append(child);
+  return node;
+}
+const icon = (name) => svg("ic", "use", { href: `#i-${name}` }, "0 0 24 24");
+const spinner = () => svg("spin", "circle", { cx: 24, cy: 24, r: 20 }, "0 0 48 48");
+const btn = (name, text, onclick, cls = "", props = {}) =>
+  h("button", { class: `btn ${cls}`, type: "button", onclick, ...props }, name && icon(name), text);
+const card = (...kids) => h("div", { class: "card" }, ...kids);
+const ask = (question, answer, action = null, big = "") =>
+  h(
+    "div",
+    { class: "qa" },
+    h("div", { class: "q" }, h("h2", { class: `question ${big}` }, question), h("p", { class: "answer" }, answer)),
+    action,
+  );
+const banner = (kind, title, text, ...more) =>
+  h(
+    "div",
+    { class: `banner ${kind}`, role: kind === "bad" ? "alert" : "status" },
+    icon({ bad: "error", warn: "info", info: "check" }[kind]),
+    h("div", {}, h("b", {}, title), text && h("div", { class: "fix" }, text), ...more),
+  );
+const printed = (lines) =>
+  h("details", { class: "fold" }, h("summary", {}, "What it printed last"), h("pre", { class: "report" }, lines.join("\n")));
+const failed = (x, title = "") =>
+  banner("bad", title ? `${title}: ${x.error}` : x.error, x.fix, x.lines?.length > 1 && printed(x.lines));
+const th = (x) => (typeof x === "string" ? h("th", {}, x) : x);
+const table = (heads, rows) => h("table", {}, h("thead", {}, h("tr", {}, heads.map(th))), h("tbody", {}, rows));
+const num = (text, tag = "td") => h(tag, { class: "num" }, text);
+const cell = (v) => h("td", {}, v || empty());
+const empty = () => h("span", { class: "faint" }, "empty");
+const person = (id, name) => h("td", {}, id, h("small", {}, name ?? ""));
+const enter = (act) => (e) => {
+  if (e.key === "Enter" && !e.isComposing) act(); // the Enter that ends a kana conversion does nothing
+};
+function pager(start, shown, total, go) {
+  const range = total ? `${fmt(start + 1)}–${fmt(Math.min(start + shown, total))} of ${fmt(total)}` : "none";
+  return h(
+    "div",
+    { class: "pager" },
+    h("span", { class: "grow" }, range),
+    btn(null, "Previous", () => go(Math.max(0, start - shown)), "", { disabled: start === 0 }),
+    btn(null, "Next", () => go(start + shown), "", { disabled: start + shown >= total }),
+  );
+}
+
+// ---------- the server ----------
+
+// a call's answer, or {error, fix}: a lost server is said above the page, and never thrown
+async function call(name, body = {}) {
+  try {
+    const headers = { "X-Token": TOKEN, "Content-Type": "application/json" };
+    const r = await fetch(`/api/${name}`, { method: "POST", headers, body: JSON.stringify(body) });
+    const answer = await r.json();
+    $("lost").hidden = true;
+    return answer;
+  } catch {
+    const fix = "Start it again with python -m nayose.gui, and open the new link that it prints.";
+    $("lost").replaceChildren(
+      icon("error"),
+      h("div", {}, h("b", {}, "The page lost the GUI's server"), h("div", { class: "fix" }, fix)),
+    );
+    $("lost").hidden = false;
+    return { error: "the GUI's server is not running", fix: "start it again", lost: true };
+  }
+}
+async function refresh() {
+  const s = await call("state");
+  if (!s.error) S = s;
+  else if (!s.lost) view.said = failed(s);
+  return !s.error;
+}
+const running = (...names) => Boolean(S?.job && !S.job.result && (!names.length || names.includes(S.job.name)));
+const tick = () => document.querySelectorAll("[data-clock]").forEach((x) => (x.textContent = clock(S.job.seconds)));
+let following = false;
+async function follow() {
+  // a running job, looked at each second until it ends
+  if (following) return;
+  following = true;
+  while (running()) {
+    await new Promise((r) => setTimeout(r, 1000));
+    const before = S.job.stages.length;
+    if (!(await refresh()) || !running()) continue;
+    if (S.job.stages.length === before) tick();
+    else draw();
+  }
+  following = false;
+  view.review.rows = null;
+  Object.assign(view.look, { entities: null, entity: null, found: null });
+  if (S.job && !S.job.result.error && ["build", "update"].includes(S.job.name)) view.load = null;
+  draw();
+}
+// a job begun: its page shows it until it ends
+async function start(name, body, to) {
+  view.said = null;
+  const x = await call(name, body);
+  if (x.error) {
+    view.said = failed(x);
+    return draw();
+  }
+  await refresh();
+  if (location.hash === to) draw();
+  else location.hash = to;
+  follow();
+}
+
+// ---------- the frame ----------
+
+const HASHES = { "": "results", "#results": "results", "#review": "review", "#answers": "answers", "#lookup": "lookup" };
+const page = () => HASHES[location.hash] ?? "load";
+
+function appbar() {
+  const find = h("input", { id: "find", type: "search", placeholder: "Look up a record ID" });
+  find.setAttribute("aria-label", "Look up a record ID");
+  find.onkeydown = enter(() => {
+    if (find.value.trim()) open_record(find.value.trim());
+    find.value = "";
+  });
+  const fold = () => document.body.classList.toggle("collapsed");
+  $("appbar").replaceChildren(
+    h("button", { class: "iconbtn", "aria-label": "Show or hide the navigation", onclick: fold }, icon("menu")),
+    h("span", { class: "logo" }, h("b", {}, "名"), "nayose"),
+    h("span", { class: "folder", title: S.folder }, icon("folder"), h("span", {}, S.folder)),
+    h("label", { class: "search" }, icon("search"), find, h("kbd", {}, "/")),
+  );
+}
+function review_line() {
+  if (!S.run) return "after the first build";
+  if (running("match")) return "listing the pairs";
+  if (running("decide")) return "applying your decisions";
+  if (S.answers.length) return `${many(S.answers.length, "answer")} to apply`;
+  return S.listed ? `${fmt(S.listed.pairs)} waiting` : "choose the points";
+}
+function results_line() {
+  if (running("build")) return "building";
+  if (running("update")) return "adding records";
+  return S.run ? many(S.run.records, "record") : "start here";
+}
+function frame() {
+  if (!$("find")) appbar();
+  $("find").disabled = !S.run;
+  const here = { load: "results", answers: "review" }[page()] ?? page();
+  const item = (id, name, label, sub, state, busy) => {
+    const go = () => {
+      view.said = null;
+      location.hash = `#${id}`;
+    };
+    const props = { "aria-current": here === id ? "page" : "false", disabled: id !== "results" && !S.run };
+    return h(
+      "li",
+      { class: state },
+      h(
+        "button",
+        { class: "navitem", type: "button", onclick: go, ...props },
+        h("span", { class: "dot" }, icon(name), busy && spinner()),
+        h("span", { class: "stack" }, label, h("span", { class: "sub" }, sub)),
+      ),
+    );
+  };
+  const any = S.run ? "any record or entity" : "after the first build";
+  const items = [
+    item("results", "results", "Results", results_line(), S.run ? "done" : "current", running("build", "update")),
+    item("review", "pairs", "Review", review_line(), S.run ? "attention" : "later", running("match", "decide")),
+    item("lookup", "search", "Look up", any, S.run ? "done" : "later", false),
+  ];
+  $("nav").replaceChildren(h("ol", { class: "rail" }, items));
+}
+const head = (title, ...more) => h("div", { class: "pagehead" }, h("h1", {}, title), ...more);
+
+const JOBS = {
+  build: ["Building the run…", "The run was not built", ["records", "fit", "score", "decide"]],
+  update: ["Adding the records…", "The records were not added", ["records", "score", "decide"]],
+  match: ["Listing the pairs…", "The pairs were not listed", []],
+  decide: ["Applying your decisions…", "Your decisions were not applied", []],
+};
+const STAGES = {
+  records: "Standardize the records",
+  fit: "Learn the weights",
+  score: "Find and score pairs",
+  decide: "Link the entities",
+};
+// the job that runs: its finished stages, the time so far, and the time it took last
+function working() {
+  const j = S.job;
+  const [doing, , order] = JOBS[j.name];
+  const done = new Map(j.stages.map((x) => [x.stage, x.seconds]));
+  const now = order.find((x) => !done.has(x));
+  const last = S.last[j.name];
+  const step = (x) => {
+    const mark = done.has(x) ? icon("tick") : x === now ? spinner() : h("span", { style: "width: 20px" });
+    const took = done.has(x) && h("span", { class: "faint" }, clock(done.get(x)));
+    return h("li", { class: x === now ? "now" : "" }, mark, STAGES[x], took);
+  };
+  const stop = "You can close this page, and the job goes on. To stop it, press Ctrl+C in the terminal: the run then stays as it was.";
+  return card(
+    h("h2", { class: "question" }, spinner(), doing),
+    h(
+      "p",
+      { class: "answer" },
+      h("span", { "data-clock": true }, clock(j.seconds)),
+      ` so far${last ? ` · it took ${clock(last)} last time` : ""}`,
+    ),
+    h("div", { class: "lin" }),
+    order.length > 0 && [h("ol", { class: "steps" }, order.map(step)), h("p", { class: "then" }, stop)],
+  );
+}
+// what the last job came to, on its own page
+function ended(...names) {
+  const r = S.job?.result;
+  if (!r || !names.includes(S.job.name)) return null;
+  if (r.error) return failed(r, JOBS[S.job.name][1]);
+  const says = {
+    build: () => [`The run is built, in ${clock(S.job.seconds)}`, `${many(r.records, "record")}. Now review its pairs.`],
+    update: () =>
+      r.added
+        ? [`${many(r.added, "record")} added`, "List the pairs again to see the new ones."]
+        : ["Nothing was added", "The run already holds every record of the file."],
+    decide: () => [`${many(r.decisions, "decision")} applied`, `The run now has ${many(r.entities, "entity", "entities")}.`],
+  }[S.job.name];
+  return says ? banner("info", ...says()) : null;
+}
+function changed() {
+  if (!S.run?.changed) return null;
+  const again = btn("again", "Build again", () => load_page("again"));
+  const text = "Build the run again. Until then, no other job works on it.";
+  return banner("warn", "This run was built by another version of the method", text, again);
+}
+
+// ---------- Load data ----------
+
+const GROUPS = [
+  ["ID", { id: "Record ID" }],
+  ["Name", { person_name: "Name", given_name: "Given name", company_name: "Company" }],
+  [
+    "Address",
+    {
+      address: "Address",
+      address_code: "Address code",
+      postal_code: "Postal code",
+      prefecture: "Prefecture",
+      city: "City",
+      town_code: "Town code",
+    },
+  ],
+  [
+    "Phone, customer number, birth date",
+    { phone: "Phone", other_phone: "Second phone", customer_id: "Customer number", birth_date: "Birth date" },
+  ],
+];
+const THIN = {
+  person_name: "Name",
+  address: "Address",
+  phone: "Phone",
+  customer_id: "Customer number",
+  birth_date: "Birth date",
+};
+const MODES = {
+  first: { job: "build", button: ["run", "Build"] },
+  add: {
+    job: "update",
+    button: ["add", "Add these records"],
+    chip: ["info", "adds to the run of"],
+    says: "Records that the run already holds are left out, and your decisions stay",
+  },
+  again: {
+    job: "build",
+    again: true,
+    button: ["again", "Build again"],
+    chip: ["warn", "replaces the run of"],
+    says: "The decisions that you applied stay",
+  },
+};
+
+function load_page(mode) {
+  view.load = { mode, path: view.load?.path ?? "", checked: null, error: null, busy: false };
+  view.said = null;
+  if (location.hash === "#load") draw();
+  else location.hash = "#load";
+}
+async function check_file(path) {
+  Object.assign(view.load, { path, checked: null, error: null, busy: true });
+  draw();
+  const x = await call("check", { path });
+  Object.assign(view.load, { busy: false }, x.error ? { error: x } : { checked: x, path: x.path });
+  draw();
+}
+async function choose_file() {
+  const x = await call("choose");
+  if (x.path) return check_file(x.path);
+  view.load.error = x.error ? x : null;
+  draw();
+}
+const percent = (x) => `${Math.round(100 * x)}%`;
+const usable = (c) => ["person_name", "company_name", "address", "phone"].some((k) => c.fields[k].filled);
+const share = (c, k) => (c.rows ? c.fields[k].filled / c.rows : 0);
+// what the check of a file says, each line good or a warning
+function check_lines(c, says) {
+  if (!usable(c)) {
+    const columns = c.columns.slice(0, 12).join(", ") + (c.columns.length > 12 ? " …" : "");
+    return [
+      ["warn", `This file has no name, address or phone that nayose can read. Is it the right file? Its columns are ${columns}.`],
+    ];
+  }
+  const no_id = c.rows - c.fields.id.filled;
+  const thin = Object.entries(THIN).filter(([k]) => share(c, k) < 0.3);
+  return [
+    no_id ? ["warn", `${many(no_id, "row")} checked have no ID: nayose sets them aside`] : ["ok", "Every row checked has an ID"],
+    c.repeated ? ["warn", `${many(c.repeated, "row")} checked repeat an ID`] : ["ok", "No ID comes twice in the rows checked"],
+    ...thin.map(([k, t]) => ["warn", `${t} is ${percent(share(c, k))} filled: matching can lean on it less`]),
+    ...(says ? [["ok", says]] : []),
+  ];
+}
+function field_rows(c) {
+  const row = ([k, title]) =>
+    h(
+      "div",
+      {},
+      h("span", { class: "name" }, title),
+      h("span", { class: "fill" }, h("i", { style: `width: ${100 * share(c, k)}%` })),
+      h("span", { class: "pc" }, percent(share(c, k))),
+      h("span", { class: "eg" }, c.fields[k].example ?? "no value"),
+    );
+  return h("div", { class: "fields" }, GROUPS.map(([group, fields]) => [h("h3", {}, group), Object.entries(fields).map(row)]));
+}
+function draw_load() {
+  view.load ??= { mode: "again", path: "", checked: null, error: null, busy: false };
+  const L = view.load;
+  const c = L.checked;
+  const mode = MODES[S.run ? L.mode : "first"];
+  const input = h("input", {
+    class: "path",
+    value: L.path,
+    placeholder: "or type a path: a Parquet file, or a folder of them",
+    "aria-label": "The file's path",
+    oninput: (e) => (L.path = e.target.value),
+    onkeydown: enter(() => check_file(L.path)),
+  });
+  const pick = h(
+    "div",
+    { class: "pickfile" },
+    btn("folder", c ? "Choose another file" : "Choose a file", choose_file, c ? "outlined" : "filled"),
+    input,
+    btn(null, "Check it", () => check_file(L.path), "outlined"),
+  );
+  const chip = S.run && mode.chip && h("span", { class: `chip ${mode.chip[0]}` }, `${mode.chip[1]} ${many(S.run.records, "record")}`);
+  const top = [head("Load data", chip), view.said, ended("build"), L.error && failed(L.error)];
+  if (!c) {
+    const question = L.busy ? [spinner(), "Reading the file…"] : "Which records do you want to match?";
+    return [...top, card(ask(question, "nayose reads the file where it is, and never changes it."), pick)];
+  }
+  const go = () => start("build", { job: mode.job, path: L.path, again: mode.again }, "#results");
+  const reads = c.columns.length - c.unread.length;
+  const facts = `${many(c.records, "record")} · ${many(c.columns.length, "column")}, of which nayose reads ${reads}`;
+  const rows = c.rows < c.records ? `the first ${fmt(c.rows)}` : `all ${fmt(c.records)}`;
+  const unread = h(
+    "details",
+    { class: "fold" },
+    h("summary", {}, `${many(c.unread.length, "column")} that nayose doesn't read`),
+    h("p", { class: "path" }, c.unread.join(", ")),
+  );
+  const button = btn(...mode.button, go, "filled", { disabled: !usable(c) || running() });
+  return [
+    ...top,
+    card(
+      ask(L.path.split(/[\\/]/).filter(Boolean).pop() ?? L.path, facts, button),
+      h("div", { class: "checks" }, check_lines(c, mode.says).map(([kind, text]) => h("div", { class: kind }, text))),
+      pick,
+      usable(c) && [
+        field_rows(c),
+        h("p", { class: "then" }, `How full each field is, and an example, from ${rows} rows.`),
+        c.unread.length > 0 && unread,
+      ],
+    ),
+  ];
+}
+
+// ---------- Results ----------
+
+function bars(rows) {
+  const most = Math.max(1, ...rows.map(([, n]) => n));
+  const row = ([label, n, off]) => [
+    h("span", { class: "lab" }, label),
+    h("span", {}, h("span", { class: `bar ${off ? "off" : ""}`, style: `width: ${(100 * n) / most}%` })),
+    h("span", { class: "val" }, fmt(n)),
+  ];
+  return h("div", { class: "bars" }, rows.map(row));
+}
+const tile = (question, n, unit, ...more) =>
+  h("div", { class: "card tile" }, h("h2", {}, question), h("div", { class: "big" }, fmt(n), h("span", {}, unit)), ...more);
+async function save_entities() {
+  const x = await call("save");
+  const done = () => banner("info", `The entities of ${many(x.records, "record")} are saved`, h("span", { class: "path" }, x.path));
+  view.said = x.error ? failed(x) : done();
+  draw();
+}
+const from_points = () => `${String(S.keep_from).replace("-", "−")} points up`;
+function draw_results() {
+  if (running("build", "update")) return [head("Results", h("span", { class: "chip info" }, `running · ${S.job.name}`)), working()];
+  const r = S.run;
+  const entities = (low, high) => r.sizes.filter(([n]) => n >= low && n <= high).reduce((sum, [, k]) => sum + k, 0);
+  const sizes = [
+    ["1 record", entities(1, 1), true],
+    ["2 records", entities(2, 2)],
+    ["3 records", entities(3, 3)],
+    ["4 to 9", entities(4, 9)],
+    ["10 or more", entities(10, Infinity)],
+  ].filter(([, n], i) => n || i < 2);
+  const report = h("pre", { class: "report" });
+  call("report").then((x) => (report.textContent = x.text || x.error || "This run has no report."));
+  const review = btn(
+    "pairs",
+    S.listed ? `Review ${many(S.listed.pairs, "pair")}` : "Review the pairs",
+    () => (location.hash = "#review"),
+    "filled",
+  );
+  const kept = r.scores.reduce((sum, [, n]) => sum + n, 0);
+  return [
+    head(
+      "Results",
+      btn("again", "Build again", () => load_page("again")),
+      btn("add", "Add new records", () => load_page("add"), "", { disabled: Boolean(r.changed) }),
+      btn("save", "Save the entities", save_entities),
+    ),
+    view.said,
+    changed(),
+    ended("build", "update"),
+    card(
+      ask(
+        `${many(r.records, "record")} → ${many(r.entities, "entity", "entities")}`,
+        "Two records join only when a person says that they are the same customer.",
+        review,
+        "big",
+      ),
+    ),
+    h(
+      "div",
+      { class: "tiles" },
+      tile("How did the scores come out?", kept, `pairs kept, from ${from_points()}`, bars(r.scores)),
+      tile(
+        "What has joined?",
+        entities(2, Infinity),
+        "entities of two records or more",
+        bars(sizes),
+        h("p", { class: "then" }, "All of them by people's decisions."),
+      ),
+    ),
+    card(h("h2", {}, "report.txt ", h("span", { class: "chip" }, "its counts are of the last build or update")), report),
+  ];
+}
+
+// ---------- Review ----------
+
+const said_of = (p) => S.answers.find((x) => x.id_l === p.id_l && x.id_r === p.id_r);
+const name_of = (p, side) => p[`person_name_${side}`] || p[`company_name_${side}`] || "";
+const VERDICT = { match: ["good", "same"], no_match: ["bad", "different"] };
+const verdict = (d) => h("span", { class: `chip ${VERDICT[d][0]}` }, VERDICT[d][1]);
+const other = (d) => (d === "match" ? "no_match" : "match");
+
+async function read_pairs() {
+  const R = view.review;
+  const x = await call("pairs", { start: R.start, record: R.record });
+  if (x.error) {
+    view.said = failed(x);
+    Object.assign(R, { rows: [], total: 0 });
+  } else {
+    const open = x.pairs.findIndex((p) => !said_of(p));
+    Object.assign(R, { rows: x.pairs, total: x.total, shown: x.shown, i: Math.max(0, open) });
+  }
+  draw();
+}
+const turn_to = (start) => {
+  Object.assign(view.review, { start, i: 0, rows: null });
+  draw();
+};
+function move(step) {
+  const R = view.review;
+  if (!R.rows) return;
+  if (R.i + step >= R.rows.length && R.start + R.rows.length < R.total) return turn_to(R.start + R.shown);
+  R.i = Math.min(R.rows.length - 1, Math.max(0, R.i + step));
+  draw();
+}
+let sending = false;
+async function answer_pair(decision) {
+  const p = view.review.rows?.[view.review.i];
+  if (!p || sending) return;
+  sending = true; // one answer at a time: a held key answers once
+  const names = { name_l: name_of(p, "l"), name_r: name_of(p, "r") };
+  const x = await call("answer", { id_l: p.id_l, id_r: p.id_r, decision, why: $("reason")?.value.trim(), ...names });
+  sending = false;
+  view.said = x.error ? failed(x) : null;
+  if (x.error) return draw();
+  await refresh();
+  move(1);
+}
+function value(text, parts) {
+  if (!text) return empty();
+  if (!parts) return text;
+  const gap = h("span", { class: "diff gap", title: "the other holds more here" });
+  return [parts[0], parts[1] ? h("span", { class: "diff" }, parts[1]) : gap, parts[2]];
+}
+function pair_rows(p) {
+  const none = [];
+  const rows = ROWS.map(([field, title, k]) => {
+    const a = p[`${field}_l`];
+    const b = p[`${field}_r`];
+    if (!a && !b) {
+      if (k) none.push(title.toLowerCase());
+      return null;
+    }
+    const differ = a && b && a !== b;
+    const [x, y] = differ ? marked(a, b) : [];
+    return h(
+      "tr",
+      { class: differ ? "differs" : "" },
+      h("td", { class: "f" }, title),
+      h("td", { class: "v" }, value(a, x)),
+      h("td", { class: "v" }, value(b, y)),
+      h("td", { class: "how" }, k ? compared(k, p) : ""),
+    );
+  });
+  const s = sums(p);
+  const both = [h("th", {}, p.id_l, h("br"), "A"), h("th", {}, p.id_r, h("br"), "B")];
+  const t = table(["Field", ...both, "Compared as"], rows);
+  const adds = h(
+    "td",
+    { colspan: 4 },
+    none.length ? `Neither record has a ${none.join(" or a ")}. ` : "",
+    "The fields give ",
+    h("b", {}, signed(s.fields)),
+    ". The start, and how rare the name is, give ",
+    h("b", {}, signed(s.rest)),
+    ". Together: ",
+    h("b", {}, `${p.points.toFixed(1)} points`),
+    ".",
+  );
+  t.append(h("tfoot", {}, h("tr", {}, adds)));
+  return h("div", { class: "tablecard pairrows" }, t);
+}
+function pair_card(p) {
+  const a = said_of(p);
+  const press = (d, text) => {
+    const filled = a ? a.decision === d : d === "match";
+    const props = { "aria-pressed": String(a?.decision === d) };
+    return btn(null, text, () => answer_pair(d), filled ? "filled" : "outlined", props);
+  };
+  const key = (k, text) => [h("kbd", {}, k), text];
+  const keys = [key("M", " same · "), key("N", " different · "), key("S", " skip · "), key("↑", ""), key("↓", " move")];
+  const reason = { class: "reason", id: "reason", value: a?.why ?? "", placeholder: "A reason, if you like" };
+  const then =
+    "Same: the two join when you apply your decisions. Different: this pair doesn't join them, but matches with other records still can.";
+  return h(
+    "div",
+    { class: "card one" },
+    h("div", { class: "scope" }, icon("pairs"), `Pair ${fmt(p.place)} of ${fmt(S.listed.pairs)}`),
+    h("h2", { class: "question" }, "Same customer?", a && verdict(a.decision)),
+    h(
+      "p",
+      { class: "why" },
+      `${p.points.toFixed(1)} points${p.rule ? " · kept by a strict rule" : ""}`,
+      p.household && h("span", { class: "tag" }, "maybe one household"),
+    ),
+    h(
+      "div",
+      { class: "actions" },
+      press("match", "Same"),
+      press("no_match", "Different"),
+      btn(null, "Skip", () => move(1)),
+      h("span", { class: "keys" }, keys),
+    ),
+    h("input", { ...reason, "aria-label": "A reason" }),
+    h("p", { class: "then" }, then),
+    pair_rows(p),
+  );
+}
+const apply_button = (cls) =>
+  btn(
+    "check",
+    ["Apply decisions ", h("span", { class: "badge" }, fmt(S.answers.length))],
+    () => start("apply", {}, "#review"),
+    cls,
+    { disabled: !S.answers.length || running() || Boolean(S.run.changed) },
+  );
+function list_form() {
+  const L = S.listed;
+  const R = view.review;
+  R.form ??= { threshold: L?.threshold ?? "", sample: L?.sample || "" };
+  const list = () => {
+    Object.assign(R, { start: 0, i: 0, record: "", rows: null });
+    start("list", R.form, "#review");
+  };
+  const typed = (k, label) =>
+    h("input", {
+      type: "text",
+      inputmode: "decimal",
+      value: R.form[k],
+      "aria-label": label,
+      oninput: (e) => (R.form[k] = e.target.value),
+      onkeydown: enter(list),
+    });
+  const find = h("input", {
+    type: "search",
+    value: R.record,
+    placeholder: "Pairs of a record ID",
+    "aria-label": "Pairs of a record ID",
+    onchange: (e) => {
+      R.record = e.target.value.trim();
+      turn_to(0);
+    },
+  });
+  const help = `The run keeps pairs from ${from_points()}. A sample takes pairs from every score, so you can see from where on they match.`;
+  const count = () => {
+    const more = `${L.sample ? ", a sample" : ""}${S.answers.length ? ` · ${fmt(S.answers.length)} answered, to apply` : ""}`;
+    return h("p", { class: "answer", style: "margin-top: 10px" }, h("b", {}, many(L.pairs, "pair")), ` from ${L.threshold} points${more}`);
+  };
+  const off = { disabled: running() || Boolean(S.run.changed) };
+  return card(
+    h(
+      "div",
+      { class: "from" },
+      h("label", {}, "Review from ", typed("threshold", "Points"), " points"),
+      h("label", {}, "Only a sample of ", typed("sample", "Pairs of a sample"), " pairs, if you like"),
+    ),
+    L ? [h("label", { class: "find" }, icon("search"), find), count()] : h("p", { class: "muted" }, help),
+    h(
+      "div",
+      { class: "actions" },
+      btn("pairs", L ? "List again" : "List the pairs", list, L ? "outlined" : "filled", off),
+      L && apply_button("outlined"),
+    ),
+  );
+}
+function review_tabs() {
+  const n = S.answers.length;
+  const tab = (to, text) => {
+    const props = { "aria-selected": String(location.hash === to), onclick: () => (location.hash = to) };
+    return h("button", { class: "tab", type: "button", ...props }, text);
+  };
+  const answers = ["Your answers ", h("span", { class: `chip ${n ? "warn" : ""}` }, fmt(n))];
+  return h("div", { class: "tabs" }, tab("#review", "Same customer?"), tab("#answers", answers));
+}
+// the pairs that people called different and that other matches still join
+const conflicts = () =>
+  S.run.conflicts.map((x) =>
+    banner(
+      "warn",
+      "A pair that was called different is still one entity",
+      `${x.id_l} and ${x.id_r} (${x.name ?? "no name"}) are joined through matches with other records. If they are two customers, change one of those matches.`,
+      btn("group", "Open the entity", () => open_record(x.id_l)),
+    ),
+  );
+function queue() {
+  const R = view.review;
+  const row = (p, k) => {
+    const a = said_of(p);
+    const mark = a && h("span", { class: a.decision === "match" ? "ink-good" : "ink-bad" }, a.decision === "match" ? "✓ " : "✗ ");
+    const pick = () => {
+      R.i = k;
+      draw();
+    };
+    return h(
+      "tr",
+      { class: "pick", "aria-selected": String(k === R.i), onclick: pick },
+      h("td", { class: "num faint" }, fmt(p.place)),
+      person(p.id_l, name_of(p, "l")),
+      person(p.id_r, name_of(p, "r")),
+      num([mark, h("span", { class: "points" }, p.points.toFixed(1))]),
+    );
+  };
+  const heads = [num("#", "th"), "Record A", "Record B", num("Points", "th")];
+  return h(
+    "div",
+    { class: "tablecard" },
+    h("div", { class: "tablewrap" }, table(heads, R.rows.map(row))),
+    pager(R.start, R.shown ?? 100, R.total, turn_to),
+  );
+}
+const nothing = (name, title, text) => h("div", { class: "card empty" }, icon(name), h("h2", {}, title), text && h("p", { class: "muted" }, text));
+function draw_review() {
+  const R = view.review;
+  if (running("match", "decide")) return [head("Review"), review_tabs(), working()];
+  const stale = S.listed?.stale && banner("warn", "The run has changed since these pairs were listed", "List them again to see today's pairs.");
+  const top = [head("Review"), review_tabs(), view.said, changed(), ended("match", "decide"), conflicts(), stale];
+  if (!S.listed) {
+    const none = nothing("pairs", "No pairs are listed yet", "Say on the right from how many points you want to review.");
+    return [...top, h("div", { class: "split" }, none, list_form())];
+  }
+  if (!R.rows) {
+    read_pairs();
+    return [...top, card(h("h2", { class: "question" }, spinner(), "Reading the pairs…"))];
+  }
+  const p = R.rows[R.i];
+  const none = nothing("check", R.record ? "No open pair names this record" : "No pair waits from these points");
+  return [...top, h("div", { class: "split" }, p ? pair_card(p) : none, h("div", { class: "queue" }, list_form(), queue()))];
+}
+async function change_answer(x, decision) {
+  const y = await call("answer", { ...x, decision });
+  view.said = y.error ? failed(y) : null;
+  await refresh();
+  draw();
+}
+function draw_answers() {
+  const row = (x) =>
+    h(
+      "tr",
+      {},
+      person(x.id_l, x.name_l),
+      person(x.id_r, x.name_r),
+      h("td", {}, verdict(x.decision)),
+      h("td", {}, x.why ?? ""),
+      num([
+        btn(null, `Change to ${VERDICT[other(x.decision)][1]}`, () => change_answer(x, other(x.decision))),
+        btn(null, "Remove", () => change_answer(x, null)),
+      ]),
+    );
+  const n = S.answers.length;
+  const says = "They change nothing until you apply them. You can still change or remove each one.";
+  const rows = [...S.answers].reverse().map(row);
+  return [
+    head("Review"),
+    review_tabs(),
+    view.said,
+    changed(),
+    running() && working(),
+    card(ask(`${many(n, "answer")} to apply`, says, apply_button("filled"))),
+    n > 0 && h("div", { class: "tablecard" }, table(["Record A", "Record B", "Your answer", "Reason", ""], rows)),
+  ];
+}
+
+// ---------- Look up ----------
+
+const TYPED = [
+  ["Full name", "FULL_NAME_KANA"],
+  ["Company name", "ORG_NAME_KANA"],
+  ["Address", "STD_ADDRESS"],
+  ["Address code", "SOURCE_ADDR_CD"],
+  ["Postal code", "POST_CD"],
+  ["Phone", "PHONE_NUM"],
+  ["Customer number", "CIF_ID"],
+  ["Birth date", "BIRTH_DT"],
+];
+function open_record(id) {
+  Object.assign(view.look, { record: id, values: {}, found: null, entity: null });
+  if (location.hash === "#lookup") return look_up();
+  view.look.go = true;
+  location.hash = "#lookup";
+}
+async function look_up() {
+  const K = view.look;
+  Object.assign(K, { busy: true, go: false, found: null, entity: null, error: null });
+  draw();
+  const entity = K.record ? await call("entity", { record: K.record }) : null;
+  const asked = { record: K.record, values: K.values, at_least: K.at_least ?? S.at_least };
+  const found = entity?.error ? entity : await call("lookup", asked);
+  Object.assign(K, { busy: false, entity: entity?.error ? null : entity }, found.error ? { error: found } : { found });
+  draw();
+}
+async function read_entities(start) {
+  const x = await call("entities", { start });
+  Object.assign(view.look, { start, entities: x.error ? { total: 0, shown: 100, entities: [] } : x });
+  if (x.error) view.look.error = x;
+  draw();
+}
+function entity_card(e) {
+  const K = view.look;
+  const names = Object.fromEntries(e.records.map((r) => [r.id, r.person_name || r.company_name]));
+  const flip = (x) => change_answer({ ...x, name_l: names[x.id_l], name_r: names[x.id_r] }, other(x.decision));
+  const waits = (x) => said_of(x) && said_of(x).decision !== x.decision;
+  const record = (r) => {
+    const shown = [r.person_name || r.company_name, r.address, r.postal_code, r.phone, r.customer_id, r.birth_date];
+    return h("tr", { "aria-selected": String(r.id === K.record) }, h("td", {}, r.id), shown.map(cell));
+  };
+  const decision = (x) => {
+    const change = btn(null, `Change to ${VERDICT[other(x.decision)][1]}`, () => flip(x));
+    const waiting = h("span", { class: "chip warn" }, "your change waits in Review");
+    return h(
+      "tr",
+      {},
+      h("td", {}, x.id_l),
+      h("td", {}, x.id_r),
+      h("td", {}, verdict(x.decision)),
+      h("td", {}, x.why ?? ""),
+      num(waits(x) ? waiting : change),
+    );
+  };
+  const n = e.records.length;
+  const heads = ["Record", "Name", "Address", "Postal code", "Phone", "Customer number", "Birth date"];
+  return card(
+    ask(
+      `${names[K.record] ?? names[e.entity] ?? "No name"}: ${many(n, "record")} in this entity`,
+      n > 1 ? `Entity ${e.entity}, joined by the decisions below.` : "No decision joins it to another record.",
+    ),
+    h("div", { class: "tablecard", style: "margin-top: 14px" }, table(heads, e.records.map(record))),
+    e.decisions.length > 0 && [
+      h(
+        "div",
+        { class: "tablecard", style: "margin: 0" },
+        table(["Record A", "Record B", "Decision", "Reason", ""], e.decisions.map(decision)),
+      ),
+      h("p", { class: "then" }, "A change waits in Review, under Your answers, until you apply it."),
+    ],
+  );
+}
+function hit(e) {
+  const x = e.shown;
+  const shown = [e.record, x.person_name || x.company_name, x.address, x.phone, x.birth_date].filter(Boolean);
+  const agrees = Object.entries(e.compared).filter(([, v]) => v !== "else" && v !== "missing");
+  return card(
+    h(
+      "div",
+      { class: "hit" },
+      h("span", { class: "points" }, signed(e.points)),
+      h("span", { class: `chip ${e.likely ? "good" : "info"}` }, e.likely ? "likely the same" : "possible"),
+      e.rule && h("span", { class: "chip" }, "a strict rule finds it"),
+      h("span", {}, shown.join(" · ")),
+      h("span", { class: "grow" }),
+      btn("group", "Open the entity", () => open_record(e.record)),
+    ),
+    h("div", { class: "chips" }, agrees.map(([k, v]) => h("span", { class: "chip" }, `${TITLES[k].toLowerCase()}: ${WORDS[k][v] ?? v}`))),
+  );
+}
+// the entities that the record, or the values typed in, would join: never the record's own
+function found_cards(K) {
+  const others = K.found.entities.filter((e) => e.entity !== K.entity?.entity);
+  const likely = fmt(others.filter((e) => e.likely).length);
+  const near = K.found.closest;
+  const closest = near && !K.entity ? ` The closest record is ${near.record}, with ${near.points.toFixed(1)}.` : "";
+  const none = `No ${K.entity ? "other " : ""}entity has ${K.found.at_least} points or more with it.${closest}`;
+  const some = `${many(others.length, "possible match", "possible matches")}, ${likely} likely the same`;
+  const question = K.entity ? "Could it join another entity?" : "What would nayose do with it?";
+  return [card(ask(question, others.length ? some : none)), others.map(hit)];
+}
+function entity_list(K) {
+  const E = K.entities;
+  const row = (e) =>
+    h(
+      "tr",
+      { class: "pick", onclick: () => open_record(e.entity) },
+      h("td", {}, e.entity),
+      num(fmt(e.n)),
+      [e.name, e.address, e.phone].map(cell),
+    );
+  const heads = ["Entity", num("Records", "th"), "Name", "Address", "Phone"];
+  return [
+    h("h2", { class: "head2" }, "Entities of two records or more"),
+    h("div", { class: "tablecard" }, E.total > 0 && table(heads, E.entities.map(row)), pager(K.start, E.shown, E.total, read_entities)),
+  ];
+}
+function look_form(K) {
+  const main = TYPED.filter(([, c]) => S.columns.includes(c));
+  const more = S.columns.filter((c) => !main.some(([, m]) => m === c));
+  const field = (label, c) => {
+    const typed = (e) => {
+      K.values[c] = e.target.value;
+      K.record = $("lu-id").value = ""; // the values typed, or an ID: never both
+    };
+    const props = { type: "text", placeholder: c === label ? "" : c, value: K.values[c] ?? "", autocomplete: "off" };
+    return h("label", { class: "field" }, h("span", {}, label), h("input", { ...props, oninput: typed, onkeydown: enter(look_up) }));
+  };
+  const id = { id: "lu-id", type: "text", value: K.record, autocomplete: "off", onkeydown: enter(look_up) };
+  const from = { type: "text", inputmode: "decimal", value: K.at_least ?? S.at_least, onkeydown: enter(look_up) };
+  const others = h(
+    "details",
+    { class: "fold", style: "margin: 0", open: more.some((c) => K.values[c]) },
+    h("summary", {}, "More columns"),
+    h("div", { class: "lu-grid" }, more.map((c) => field(c, c))),
+  );
+  return card(
+    ask("Is this customer already here?", "Type what you know, or a record's ID. Nothing is written to the run."),
+    h("div", { class: "lu-grid" }, main.map(([label, c]) => field(label, c))),
+    more.length > 0 && others,
+    h(
+      "div",
+      { class: "lu-act" },
+      h(
+        "label",
+        { class: "field" },
+        h("span", {}, "or a record's ID"),
+        h("input", { ...id, oninput: (e) => (K.record = e.target.value.trim()) }),
+      ),
+      h(
+        "label",
+        { class: "field small" },
+        h("span", {}, "From points"),
+        h("input", { ...from, oninput: (e) => (K.at_least = e.target.value) }),
+      ),
+      btn("search", "Look up", look_up, "filled", { disabled: K.busy || Boolean(S.run.changed) }),
+    ),
+  );
+}
+function draw_lookup() {
+  const K = view.look;
+  if (K.go) {
+    look_up();
+    return [];
+  }
+  const asked = K.found || K.entity || K.error;
+  const all = btn(null, "Show all entities", () => {
+    Object.assign(K, { found: null, entity: null, error: null, record: "", values: {} });
+    draw();
+  });
+  if (!K.entities && !asked && !K.busy) read_entities(0);
+  return [
+    head("Look up", asked && all),
+    view.said,
+    changed(),
+    look_form(K),
+    K.error && failed(K.error),
+    K.busy && card(h("h2", { class: "question" }, spinner(), "Looking it up…")),
+    K.entity && entity_card(K.entity),
+    K.found && found_cards(K),
+    !asked && !K.busy && K.entities && entity_list(K),
+  ];
+}
+
+// ---------- drawing, and the keys ----------
+
+const PAGES = { load: draw_load, results: draw_results, review: draw_review, answers: draw_answers, lookup: draw_lookup };
+function draw() {
+  if (!S) return;
+  if (!S.run && !running() && page() !== "load") history.replaceState(null, "", "#load");
+  frame();
+  const inside = !S.run && running() ? [head("Results"), working()] : PAGES[page()]();
+  $("main").replaceChildren(...inside.flat(Infinity).filter(Boolean));
+}
+addEventListener("hashchange", () => {
+  scrollTo(0, 0);
+  draw();
+});
+addEventListener("focus", async () => {
+  // another window's job may run, or may have ended: seen when this page is looked at again
+  if (!S || running() || !(await refresh())) return;
+  if (running()) {
+    draw();
+    follow();
+  } else frame();
+});
+addEventListener("keydown", (e) => {
+  // a letter typed, a kana word chosen, or the browser's own key
+  if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.target.matches?.("input, textarea")) return;
+  if (e.key === "/") {
+    e.preventDefault();
+    return $("find")?.focus();
+  }
+  if (page() !== "review" || running() || !S?.listed || (e.repeat && !e.key.startsWith("Arrow"))) return;
+  const act = {
+    m: () => answer_pair("match"),
+    n: () => answer_pair("no_match"),
+    s: () => move(1),
+    ArrowDown: () => move(1),
+    ArrowUp: () => move(-1),
+  }[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+  if (!act) return;
+  e.preventDefault();
+  act();
+});
+refresh().then((ok) => {
+  draw();
+  if (ok) follow();
+});
+</script>
+</body>
+</html>

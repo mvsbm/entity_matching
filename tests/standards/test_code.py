@@ -22,7 +22,7 @@ from scripts import design
 from tests.helpers import reserved_names
 
 ROOT = Path(__file__).resolve().parents[2]
-FILE_BUDGET = 90  # the most tracked files the repository holds
+FILE_BUDGET = 93  # the most tracked files the repository holds
 DEEPEST = 10  # the most functions one inside another, from a command to the last one it reaches
 
 # ---------- the files ----------

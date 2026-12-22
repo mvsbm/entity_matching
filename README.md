@@ -51,9 +51,9 @@ flowchart LR
   user -->|"Loads the decisions into given"| join
 ```
 
-In the PC setup, a user starts each job on a PC with the command `python -m nayose`. The records come from a Parquet
-file, which has one row per record. DuckDB, a database that works inside the Python process, executes the SQL. The run
-stays in a folder on that PC, the **run folder**. The open pairs and people's decisions are Parquet files too.
+In the PC setup, a user starts each job on a PC, in a page of the browser or with a command. The records come from a
+Parquet file, which has one row per record. DuckDB, a database that works inside the Python process, executes the SQL.
+The run stays in a folder on that PC, the **run folder**. The open pairs and people's decisions are Parquet files too.
 
 In BigQuery, `run.sql` first copies the source columns of each record into the table `input_records`. On a PC, nayose
 reads the file where it is. Then five steps follow, and they need no examples of known matches.
@@ -172,7 +172,8 @@ when the session that made it ends.
 On a PC, the file `run.duckdb` of the run folder holds the same tables, apart from `input_records`, `given` and
 `matched`. There, `set_aside` holds every column of the Parquet file, even the columns that nayose does not read. The
 open pairs are Parquet files in the folder `matched/` of the run folder. A match works on a copy of `run.duckdb` in the
-PC's temporary folder, and it deletes the copy when it ends. On Windows, a lookup does so too.
+PC's temporary folder, and it deletes the copy when it ends. On Windows, the lookup command does so too. The page keeps
+the answers that a person has not applied yet in `answers.parquet`, and only that PC can open the page.
 
 In BigQuery, each table stays in the dataset until the user executes `run.sql` again. That creates every table anew, but
 it keeps people's decisions. When the user adds new records, they replace the rows of `input_records`. On a PC, the run
@@ -191,7 +192,7 @@ is a set of tables in a BigQuery dataset or in a DuckDB file.
 | Setup | How the jobs start | Status | Page |
 |---|---|---|---|
 | BigQuery console | A user pastes the SQL files of `data/console/` into the BigQuery console. | In use | [Console guide](docs/console.md) |
-| PC | A user runs `python -m nayose` on a PC, and DuckDB executes the SQL. | In use | [Operations](docs/operations.md#running-on-a-pc) |
+| PC | A user opens the GUI on a PC, or runs `python -m nayose` there, and DuckDB executes the SQL. | In use | [Operations](docs/operations.md#running-on-a-pc) |
 | Jenkins | Jenkins deploys nayose to BigQuery and runs each job that a user starts. | Planned | [Operations](docs/operations.md) |
 | Dataform | A Dataform workflow executes the SQL files of `data/console/`. | Planned | [Dataform guide](docs/dataform.md) |
 
