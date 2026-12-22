@@ -3,11 +3,11 @@
 # Operations: nayose on Google Cloud
 
 The Jenkins setup, its Terraform and the Google Cloud resources below are planned, and they are not set up yet. Today,
-users operate nayose by hand in the BigQuery console ([console guide](console.md)).
+users operate nayose by hand, in the BigQuery console ([console guide](console.md)) or [on a PC](#running-on-a-pc).
 
 This guide is for the DevOps team and for the users who would start the jobs in Jenkins. It says what to do once per
-environment, on each release, for each job, and when something goes wrong. It also covers [a PC](#running-on-a-pc),
-which is planned too. The code is in `deploy/`.
+environment, on each release, for each job, and when something goes wrong. Its code is in `deploy/`. The section
+[Running on a PC](#running-on-a-pc) is for everyone who operates nayose on a PC, and that setup is in use.
 
 ## What runs where
 
@@ -160,8 +160,8 @@ powershell -ExecutionPolicy Bypass -File setup_venv.ps1
 - **The input files** need the columns that `[input]` in `nayose/config.toml` lists. A missing column is read as
   empty. nayose reads the files in place and never copies them. git ignores the folders `records\` and `runs\`.
 - **The threshold** is the user's choice, and a higher threshold lists fewer pairs. A run keeps no pair below −3 points
-  (`keep_from` in `nayose/config.toml`). `--sample N` lists N pairs of every band of points. Once people decide them,
-  report.txt shows how many pairs of each band are matches.
+  (`keep_from` in `nayose/config.toml`). `--sample N` lists at most N pairs, as many from each band of points. Once
+  people decide them, report.txt shows how many pairs of each band are matches.
 
 Two more jobs add new records and look up one record:
 

@@ -84,8 +84,8 @@ There, each statement that calls the JavaScript comparisons uses slot time, even
 
 ## Memory and disk on a PC
 
-The PC setup is planned. Without `--compute memory_limit=…`, DuckDB's memory limit is a quarter of the machine's memory
-(`MEMORY_LIMIT` in `nayose/engines.py`). Past the limit, DuckDB spills to `temp_directory`, so a smaller limit makes a
+Without `--compute memory_limit=…`, DuckDB's memory limit is a quarter of the machine's memory (`MEMORY_LIMIT` in
+`nayose/engines.py`). Past the limit, DuckDB spills to `temp_directory`, so a smaller limit makes a
 build slower (commit 8f4bb82). Most jobs need disk for one more copy of `run.duckdb`. The input is read in place, and
 never copied.
 
