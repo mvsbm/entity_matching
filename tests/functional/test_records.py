@@ -1,6 +1,7 @@
 """Stage 1 on customers written by hand (mapping.sql, records.sql, and functions.sql's read_value): what each raw value
 is read as, which rows are set aside, and which values too many records hold to say anything."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -13,6 +14,7 @@ import nayose
 from nayose import method
 from nayose.engines import DuckDB
 from nayose.procedures import procedures
+from scripts import generate
 from tests.helpers import check_recorded, customer, digest, fields_of, records_of, write
 
 MAPPING = (method.HERE / "mapping.sql").read_text(encoding="utf-8")
@@ -452,6 +454,24 @@ def test_a_list_s_number_is_read_as_text_and_a_plain_value_as_a_list_of_one(as_p
 
     assert fields["1"] == ("12345678901", "1000005", "19900102")
     assert fields["3"] == (None, None, None)
+
+
+def test_a_generated_record_holds_its_current_value_among_the_others(tmp_path: Path) -> None:
+    """A second draw gives the others, so the current values are those of a population without them."""
+    spec = replace(generate.load_spec()[0], entities=300)
+    several = generate.generate(spec, *generate.load_reference())
+
+    generate.check(spec, several)
+
+    alone = generate.population(entities=300, more={})
+    addresses = several.df[["STD_ADDRESS", "POST_CD"]].dropna()
+    assert alone.df.equals(several.current)
+    assert several.df["PHONE_NUM_4"].dropna().str.len().max() > 1
+    assert addresses["STD_ADDRESS"].str.len().equals(addresses["POST_CD"].str.len())  # item n of each is one address
+    several.df.to_parquet(tmp_path / "in.parquet", index=False)
+    engine = DuckDB()
+    nayose.records(engine, [tmp_path / "in.parquet"])
+    assert engine.value("SELECT COUNT(other_phone) FROM records") > 0
 
 
 def test_a_name_goes_to_its_own_field_whichever_column_holds_it(as_prod_writes_it: DuckDB) -> None:

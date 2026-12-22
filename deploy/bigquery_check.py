@@ -162,7 +162,7 @@ def files(folder: Path, entities: int) -> tuple[dict[str, Path], str]:
 
     from scripts import generate
 
-    df = generate.population(entities=entities, households={}).df
+    df = generate.population(entities=entities, households={}, more={}).df
     named = df[df["FULL_NAME_KANA"].notna()]
     crowd, kin = named.head(70).copy(), named.iloc[70:140].copy()
     crowd["CONT_ID"], kin["CONT_ID"] = [f"9{i:09d}" for i in range(70)], [f"8{i:09d}" for i in range(70)]

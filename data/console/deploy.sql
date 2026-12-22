@@ -1387,7 +1387,7 @@ DROP TABLE IF EXISTS `aig-sonpo-data-x.cif_dm_masked_data`.cands;
 DROP TABLE IF EXISTS `aig-sonpo-data-x.cif_dm_masked_data`.scored;
 DROP TABLE IF EXISTS `aig-sonpo-data-x.cif_dm_masked_data`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '5a42da713d5360638c73022cf04687f63f7ab23c2b08f018976c7313b84d6eb8', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM 'ae97b4f4fc9c8cf2bf3f59b33d5696b45ed28326e0123592560ca9fe19bf33b8', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 -- This file maps the input's columns to the fields that records.sql reads. Its columns have the names that the source
 -- tables give them, and a column that a file lacks is read as missing. It reads two inputs alike:
@@ -1429,7 +1429,8 @@ WITH firsts AS (
     `aig-sonpo-data-x.cif_dm_masked_data`.first_item(PHONE_NUM_4) AS PHONE_NUM_4,
     `aig-sonpo-data-x.cif_dm_masked_data`.first_item(CIF_ID) AS CIF_ID
   ),
-  `aig-sonpo-data-x.cif_dm_masked_data`.first_item(ARRAY_REVERSE(PHONE_NUM)) AS PHONE_NUM_LAST
+  `aig-sonpo-data-x.cif_dm_masked_data`.first_item(ARRAY_REVERSE(PHONE_NUM)) AS PHONE_NUM_LAST,
+  `aig-sonpo-data-x.cif_dm_masked_data`.first_item(ARRAY_REVERSE(PHONE_NUM_4)) AS PHONE_NUM_4_LAST
   FROM `aig-sonpo-data-x.cif_dm_masked_data`.input_records
 ),
 source AS (
@@ -1454,6 +1455,7 @@ source AS (
     `aig-sonpo-data-x.cif_dm_masked_data`.read_value(PHONE_NUM_4, TRUE, v_nulls) AS PHONE_NUM_4,
     `aig-sonpo-data-x.cif_dm_masked_data`.read_value(CIF_ID, TRUE, v_nulls) AS CIF_ID,
     `aig-sonpo-data-x.cif_dm_masked_data`.read_value(PHONE_NUM_LAST, TRUE, v_nulls) AS PHONE_NUM_LAST,
+    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(PHONE_NUM_4_LAST, TRUE, v_nulls) AS PHONE_NUM_4_LAST,
     `aig-sonpo-data-x.cif_dm_masked_data`.read_value(BIRTH_DT, TRUE, v_nulls) AS BIRTH_DT,
     `aig-sonpo-data-x.cif_dm_masked_data`.read_value(BIRTH_DATE, TRUE, v_nulls) AS BIRTH_DATE,  -- the generated data's
     TRIM(`aig-sonpo-data-x.cif_dm_masked_data`.nfkc(`aig-sonpo-data-x.cif_dm_masked_data`.read_value(PERSON_ORG_CODE, TRUE, v_nulls))) AS PERSON_ORG_CODE  -- ２ and 2 alike
@@ -1492,7 +1494,8 @@ SELECT
   ADDR_CD AS town_code,
   ADDRESS_TWO AS city,
   COALESCE(PHONE_NUM, PHONE_NUM_4) AS phone,  -- the whole number, else its last four digits
-  PHONE_NUM_LAST AS other_phone,  -- records.sql keeps it if it isn't phone
+  -- the last number of the column that gives phone: records.sql keeps it if it isn't phone
+  IF(PHONE_NUM IS NULL, PHONE_NUM_4_LAST, PHONE_NUM_LAST) AS other_phone,
   CIF_ID AS customer_id,
   COALESCE(BIRTH_DT, BIRTH_DATE) AS birth_date
 FROM source;
@@ -2934,14 +2937,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `aig-sonpo-data-x.cif_dm_masked_data`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `aig-sonpo-data-x.cif_dm_masked_data`.method AS SELECT '5a42da713d5360638c73022cf04687f63f7ab23c2b08f018976c7313b84d6eb8' AS fingerprint;
+CREATE OR REPLACE TABLE `aig-sonpo-data-x.cif_dm_masked_data`.method AS SELECT 'ae97b4f4fc9c8cf2bf3f59b33d5696b45ed28326e0123592560ca9fe19bf33b8' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `aig-sonpo-data-x.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '5a42da713d5360638c73022cf04687f63f7ab23c2b08f018976c7313b84d6eb8', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM 'ae97b4f4fc9c8cf2bf3f59b33d5696b45ed28326e0123592560ca9fe19bf33b8', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -3050,7 +3053,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `aig-sonpo-data-x.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '5a42da713d5360638c73022cf04687f63f7ab23c2b08f018976c7313b84d6eb8', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM 'ae97b4f4fc9c8cf2bf3f59b33d5696b45ed28326e0123592560ca9fe19bf33b8', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

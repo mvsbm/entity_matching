@@ -11,14 +11,15 @@ population, unsplit. Both print how hard it is (profile): what an entity's recor
 
 generate() is the whole of it, in order: it draws each entity (its phones, addresses and names), writes the entity's
 records (record_rows), each with its own noise (Draws), then blanks cells until each column is filled as the spec says
-(blanked). One seed gives one population: the draws come from one generator, in one order.
+(blanked). Last, it gives records the other phones, addresses and customer IDs that they hold, as lists (listed). One
+seed gives one population: the draws come from one generator, in one order.
 """
 
 import argparse
 import itertools
 import tomllib
 import unicodedata
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
@@ -34,6 +35,26 @@ LABELS = ROOT / "data" / "labels"  # their entities
 
 Kind = Literal["person", "company"]
 Noise = Literal["name", "phone", "address", "cif", "birth"]  # what a record may hold wrong
+# the columns that are lists where a record holds several values, by kind; item n of each address column is one address
+LISTS = {
+    "phone": ("PHONE_NUM_4",),
+    "cif": ("CIF_ID",),
+    "address": (
+        "POST_CD",
+        "POST_CD_KANA",
+        "SOURCE_ADDR_CD",
+        "ORIGINAL_ADDRESS",
+        "ADDRESS_FIVE",
+        "ADDRESS_FIVE_KANA",
+        "ADDR_CD_KANA",
+        "ADDR_CD",
+        "STD_ADDRESS",
+        "ADDRESS_ONE",
+        "ADDRESS_TWO",
+        "ADDRESS_THREE",
+    ),
+}
+Others = dict[str, tuple[int, list[dict[str, str]]]]  # by kind: the current value's place, and the others' columns
 
 # ---------- the spec: config/generator.toml ----------
 
@@ -97,6 +118,8 @@ class Spec:
     # year; siblings: of them, the share that are siblings (else a spouse or a parent); alike: of the siblings, the
     # share whose given name starts as theirs; phone: of them all, the share that share the phones
     households: Mapping[str, float] = field(default_factory=dict)
+    # per record and kind of LISTS: the values it holds beside its current one, Poisson; none: the columns are plain
+    more: Mapping[str, float] = field(default_factory=dict)
     phone_typo_rate: float  # per record: one wrong digit of the phone
     address_typo_rate: float  # per record: one wrong digit (else a dropped character) in the original address
     nesting: Mapping[str, float]  # per group: 1 = fully nested missingness, 0 = independent
@@ -117,6 +140,7 @@ class Spec:
         assert all(set(c.parts) <= set(names) for c in self.columns), "parts: other columns"
         assert not own_rate, f"columns made of parts have no rate of their own: {own_rate}"
         assert set(self.households) <= {"share", "siblings", "alike", "phone"}, "households: an unknown share"
+        assert set(self.more) <= set(LISTS), "more: an unknown kind"
 
     @property
     def rates(self) -> dict[str, float]:
@@ -218,7 +242,8 @@ class Entity:
 class Generated:
     """A population: its records, and the truth about them."""
 
-    df: pd.DataFrame  # pipeline columns, with missing cells
+    df: pd.DataFrame  # pipeline columns, with missing cells, and lists where a record holds several values
+    current: pd.DataFrame  # df with each record's current value alone
     clean: pd.DataFrame  # pipeline columns before blanking
     with_truth: pd.DataFrame  # clean, with each record's entity and kind
     truth: pd.DataFrame
@@ -250,7 +275,7 @@ def generate(spec: Spec, persons: pd.DataFrame, companies: pd.DataFrame, towns: 
     cifs = iter(draws.distinct_numbers(spec.entities + n_records.sum(), "CIF_ID"))
     hosts = draws.hosts(np.flatnonzero(np.array(kinds) == "person"))
 
-    rows: list[dict[str, str]] = []
+    rows: list[dict[str, Any]] = []
     households = []  # the entities with a household member
     for e, (kind, persona) in enumerate(zip(kinds, personas, strict=True)):
         phones = [draws.phone() for _ in range(n_phones[e])]
@@ -283,11 +308,13 @@ def generate(spec: Spec, persons: pd.DataFrame, companies: pd.DataFrame, towns: 
     with_truth = pd.DataFrame(rows).sample(frac=1, random_state=rng, ignore_index=True)  # duplicates not adjacent
     with_truth.insert(0, "CONT_ID", [f"{i:0{draws.digits['CONT_ID']}d}" for i in range(1, len(with_truth) + 1)])
     clean = with_truth.reindex(columns=[c.name for c in spec.columns]).astype({c.name: c.dtype for c in spec.columns})
+    others = with_truth.pop("OTHERS")
     with_truth["HOUSEHOLD_ID"] = with_truth["ENTITY_ID"].str.removesuffix("H")  # a member's household is its entity's
     truth = with_truth[["CONT_ID", "ENTITY_ID", "KIND", "HOUSEHOLD_ID"]].astype("string")
     everywhere = pd.Series(True, index=with_truth.index)
     applies = {c.name: with_truth["KIND"].eq(c.kind) if c.kind else everywhere for c in spec.columns}
-    return Generated(blanked(draws, clean, applies), clean, with_truth, truth, applies, draws.typos)
+    current = blanked(draws, clean, applies)
+    return Generated(listed(spec, current, others), current, clean, with_truth, truth, applies, draws.typos)
 
 
 def address_pools(draws: "Draws", towns: pd.DataFrame, needed: pd.Series) -> dict[str, list[Address]]:
@@ -363,7 +390,7 @@ HALFWIDTH |= {"\u3099": "ﾞ", "\u309a": "ﾟ"}  # the voicing marks, written af
 KANA_NAMES = ("FULL_NAME_KANA", "O_PERSON_NAME_KANA", "LAST_NAME_KANA", "GIVEN_NAME_KANA", "NYS_CNV_O_NAME_KANA")
 
 
-def record_rows(draws: "Draws", entity: Entity, n: int, cifs: Iterator[str]) -> Iterator[dict[str, str]]:
+def record_rows(draws: "Draws", entity: Entity, n: int, cifs: Iterator[str]) -> Iterator[dict[str, Any]]:
     """Yield an entity's `n` records, each with its own address, phone, name and noise."""
     spec, rng = draws.spec, draws.rng
     for r in range(n):
@@ -371,10 +398,12 @@ def record_rows(draws: "Draws", entity: Entity, n: int, cifs: Iterator[str]) -> 
         cif = entity.cif
         if r:  # a duplicate: the same customer ID, perhaps mistyped, or a new one
             cif = draws.noisy(entity.cif, "cif") if rng.random() < spec.cif_keep else next(cifs)
-        row = dict(
+        phone = draws.pick(entity.phones)
+        row: dict[str, Any] = dict(
             ENTITY_ID=entity.id,
             KIND=entity.kind,
-            PHONE_NUM_4=draws.noisy(draws.pick(entity.phones)[-draws.digits["PHONE_NUM_4"] :], "phone"),
+            OTHERS=draws.others(entity, phone, address),
+            PHONE_NUM_4=draws.noisy(phone[-draws.digits["PHONE_NUM_4"] :], "phone"),
             CIF_ID=cif,
             ORIGINAL_ADDRESS=original_address(draws, address),
             **address_columns(address),
@@ -479,8 +508,9 @@ def both_ways(pairs: tuple[tuple[str, str], ...]) -> list[tuple[str, str]]:
 class Draws:
     """The population's random draws, and the noise they put in a record.
 
-    `rng` draws everything but two things, which have draws of their own so that adding them changed no other column:
-    the kanji columns (`kanji_rng`), and who has a household member (`household_rng`). `typos` counts the noise.
+    `rng` draws everything but three things, which have draws of their own so that adding them changed no other column:
+    the kanji columns (`kanji_rng`), who has a household member (`household_rng`), and the other values that a record
+    holds (`others_rng`). `typos` counts the noise.
     """
 
     def __init__(self, spec: Spec) -> None:
@@ -488,6 +518,7 @@ class Draws:
         self.rng = np.random.default_rng(spec.seed)
         self.kanji_rng = np.random.default_rng([spec.seed, 1])
         self.household_rng = np.random.default_rng([spec.seed, 2])
+        self.others_rng = np.random.default_rng([spec.seed, 3])
         self.digits = {c.name: c.digits for c in spec.columns if c.digits}
         self.confusions = both_ways(spec.kana_confusions)
         self.variants = both_ways(spec.kanji_variants)
@@ -519,6 +550,23 @@ class Draws:
         """Return which of `people` have a household member."""
         share = self.spec.households.get("share", 0)
         return set(self.household_rng.choice(people, round(share * len(people)), replace=False)) if share else set()
+
+    def others(self, entity: Entity, phone: str, address: Address) -> Others:
+        """Return what a record holds beside its current phone, address and customer ID: the entity's other phones and
+        addresses, and customer IDs of its own. A system adds a value where it learns one, so the current one has any
+        place among them."""
+        rng, held = self.others_rng, dict[str, list[dict[str, str]]]()
+        n = {kind: int(rng.poisson(self.spec.more.get(kind, 0.0))) for kind in LISTS}
+        phones = [x for x in entity.phones if x != phone]
+        addresses = [x for x in entity.addresses if x != address]
+        held["phone"] = [
+            {"PHONE_NUM_4": phones[i][-self.digits["PHONE_NUM_4"] :]}
+            for i in rng.permutation(len(phones))[: n["phone"]]
+        ]
+        held["address"] = [address_columns(addresses[i]) for i in rng.permutation(len(addresses))[: n["address"]]]
+        least = 10 ** (self.digits["CIF_ID"] - 1)
+        held["cif"] = [{"CIF_ID": str(least + int(rng.integers(9 * least)))} for _ in range(n["cif"])]
+        return {kind: (int(rng.integers(len(xs) + 1)), xs) for kind, xs in held.items()}
 
     def noisy(self, text: str, kind: Noise) -> str:
         """Return the text, at its kind's rate with one error in it."""
@@ -583,6 +631,43 @@ def blanked(draws: Draws, clean: pd.DataFrame, applies: dict[str, pd.Series]) ->
     return df
 
 
+def listed(spec: Spec, current: pd.DataFrame, others: "pd.Series[Any]") -> pd.DataFrame:
+    """Return the records with each column of LISTS as a list, of the current value and the others in their order.
+
+    A column that is blank for the current value is blank for them all, as the system that took the record lacks it.
+    Without `more`, the columns stay plain.
+    """
+    if not spec.more:
+        return current
+    df = current.copy()
+    for kind, columns in LISTS.items():
+        for column in columns:
+            values = zip(current[column], others, written_from(spec, current, column), strict=True)
+            df[column] = pd.Series(
+                [cell(x, held[kind], keys) for x, held, keys in values], index=df.index, dtype=object
+            )
+    return df
+
+
+def written_from(spec: Spec, current: pd.DataFrame, column: str) -> Iterable[list[str]]:
+    """Return, for each record, the address columns that another value of `column` is joined from: its parts that the
+    record's system holds, or the column itself. An address typed in earlier is written the standard way."""
+    parts = next(c.parts for c in spec.columns if c.name == column)
+    if not parts:
+        return itertools.repeat(["STD_ADDRESS" if column == "ORIGINAL_ADDRESS" else column], len(current))
+    filled = current[list(parts)].notna().to_numpy()
+    return [list(itertools.compress(parts, row)) for row in filled]
+
+
+def cell(value: Any, held: tuple[int, list[dict[str, str]]], keys: list[str]) -> list[str] | None:
+    """Return a record's list: its current value at its place among the others, or None where that is missing."""
+    if pd.isna(value):
+        return None
+    place, others = held
+    items = ["".join(x[key] for key in keys) for x in others]
+    return [*items[:place], str(value), *items[place:]]
+
+
 def check(spec: Spec, g: Generated) -> None:
     """Stop unless the population holds what the spec says."""
     for c in spec.columns:
@@ -590,32 +675,42 @@ def check(spec: Spec, g: Generated) -> None:
     for group in spec.groups:
         if spec.nesting.get(group[0].group or "", 1.0) == 1:
             for before, c in itertools.pairwise(group):
-                assert not (g.df[c.name].notna() & g.df[before.name].isna()).any(), (before.name, c.name)
+                assert not (g.current[c.name].notna() & g.current[before.name].isna()).any(), (before.name, c.name)
     assert g.df["CONT_ID"].is_unique  # the key a user's input is joined back by
+    if spec.more:
+        check_lists(g)
     assert g.with_truth.groupby("CIF_ID")["ENTITY_ID"].nunique().max() == 1  # no customer ID shared by two entities
     assert g.with_truth.groupby("SOURCE_ADDR_CD")["STD_ADDRESS"].nunique().max() == 1
     assert g.with_truth.groupby("STD_ADDRESS")["SOURCE_ADDR_CD"].nunique().max() == 1
 
 
+def check_lists(g: Generated) -> None:
+    """Stop unless each list holds the record's current value, and is missing where that is."""
+    for column in itertools.chain.from_iterable(LISTS.values()):
+        pairs = zip(g.current[column], g.df[column], strict=True)
+        assert all(xs is None if pd.isna(x) else x in xs for x, xs in pairs), column
+
+
 def check_column(c: Column, g: Generated, rate: float) -> None:
     """Stop unless the column is of its type and digits, and filled as it should be."""
-    values, applies = g.df[c.name], g.applies[c.name]
+    values, applies = g.current[c.name], g.applies[c.name]
     assert values.dtype == c.dtype, c.name
     assert g.clean[c.name].notna().equals(applies), f"{c.name}: clean data must be filled exactly where it applies"
     if c.digits:
         assert values.dropna().str.fullmatch(rf"\d{{{c.digits}}}").all(), c.name
     if c.parts:
-        assert values.isna().equals(g.df[list(c.parts)].isna().all(axis=1)), c.name
+        assert values.isna().equals(g.current[list(c.parts)].isna().all(axis=1)), c.name
     else:
         assert values.notna().sum() == round(rate * applies.sum()), c.name
 
 
 def profile(g: Generated) -> pd.Series:
-    """How hard the population is: the share of true pairs (two records of one entity) that share each field exactly;
+    """How hard the population is, by each record's current values: the share of true pairs (two records of one entity)
+    that share each field exactly;
     the direct share (the same customer ID and name, or the same name, address code and phone), what exact rules settle;
     and the share with nothing in common: no field equal and names not even close (Jaro–Winkler under 0.75 after
     NFKC, spaces dropped), the pairs no method can find. O(pairs)."""
-    d = g.df.merge(g.truth[["CONT_ID", "ENTITY_ID"]], on="CONT_ID")
+    d = g.current.merge(g.truth[["CONT_ID", "ENTITY_ID"]], on="CONT_ID")
     p = d.merge(d, on="ENTITY_ID", suffixes=("_l", "_r"))
     p = p[p["CONT_ID_l"] < p["CONT_ID_r"]]
 
@@ -699,6 +794,10 @@ def main() -> None:
         f"how hard: of {int(hard['true pairs']):,} true pairs, "
         + " · ".join(f"{k} {v:.1%}" for k, v in hard.drop("true pairs").items())
     )
+
+    if spec.more:
+        several = {kind: (g.df[columns[0]].str.len() > 1).mean() for kind, columns in LISTS.items()}
+        print("records with several values: " + " · ".join(f"{kind} {share:.1%}" for kind, share in several.items()))
 
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)

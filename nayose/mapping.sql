@@ -38,7 +38,8 @@ WITH firsts AS (
     first_item(PHONE_NUM_4) AS PHONE_NUM_4,
     first_item(CIF_ID) AS CIF_ID
   ),
-  first_item(ARRAY_REVERSE(PHONE_NUM)) AS PHONE_NUM_LAST
+  first_item(ARRAY_REVERSE(PHONE_NUM)) AS PHONE_NUM_LAST,
+  first_item(ARRAY_REVERSE(PHONE_NUM_4)) AS PHONE_NUM_4_LAST
   FROM input
 ),
 source AS (
@@ -63,6 +64,7 @@ source AS (
     read_value(PHONE_NUM_4, TRUE, @nulls) AS PHONE_NUM_4,
     read_value(CIF_ID, TRUE, @nulls) AS CIF_ID,
     read_value(PHONE_NUM_LAST, TRUE, @nulls) AS PHONE_NUM_LAST,
+    read_value(PHONE_NUM_4_LAST, TRUE, @nulls) AS PHONE_NUM_4_LAST,
     read_value(BIRTH_DT, TRUE, @nulls) AS BIRTH_DT,
     read_value(BIRTH_DATE, TRUE, @nulls) AS BIRTH_DATE,  -- the generated data's
     TRIM(nfkc(read_value(PERSON_ORG_CODE, TRUE, @nulls))) AS PERSON_ORG_CODE  -- ２ and 2 alike
@@ -101,7 +103,8 @@ SELECT
   ADDR_CD AS town_code,
   ADDRESS_TWO AS city,
   COALESCE(PHONE_NUM, PHONE_NUM_4) AS phone,  -- the whole number, else its last four digits
-  PHONE_NUM_LAST AS other_phone,  -- records.sql keeps it if it isn't phone
+  -- the last number of the column that gives phone: records.sql keeps it if it isn't phone
+  IF(PHONE_NUM IS NULL, PHONE_NUM_4_LAST, PHONE_NUM_LAST) AS other_phone,
   CIF_ID AS customer_id,
   COALESCE(BIRTH_DT, BIRTH_DATE) AS birth_date
 FROM source;

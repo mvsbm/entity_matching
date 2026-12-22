@@ -17,8 +17,8 @@ os.environ["PYTHONPATH"] = os.pathsep.join([str(ROOT), *filter(None, [os.environ
 @pytest.fixture(scope="session")
 def population() -> generate.Generated:
     """Return about 500 generated customers (df) and who they truly are (truth). The tests count on them, so what is
-    drawn is fixed here: config/generator.toml's, at 400 entities and without households."""
-    return generate.population(entities=400, households={})
+    drawn is fixed here: config/generator.toml's, at 400 entities, without households and with one value a field."""
+    return generate.population(entities=400, households={}, more={})
 
 
 @pytest.fixture(scope="session")
