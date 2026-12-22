@@ -479,11 +479,11 @@
  },
  "costs": {
   "build": {
-   "bytes": 1977353,
-   "comparisons": 2084
+   "bytes": 1977537,
+   "comparisons": 1758
   },
   "update": {
-   "bytes": 2247131,
+   "bytes": 2247315,
    "comparisons": 35
   }
  },

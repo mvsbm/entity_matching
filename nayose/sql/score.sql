@@ -368,17 +368,19 @@ CREATE OR REPLACE TEMP FUNCTION level_atoms() AS ([
 
 -- key_plan holds the plan, plan_keys' answer, and kept, the generators that list pairs in this job. A generator's cost
 -- counts each pair from its records in the batch, so a build's counts each pair from both ends. Both columns come from
--- an aggregate of the one answer, so that plan_keys runs once (fit.sql, section 3).
+-- an aggregate of the one answer, so that plan_keys runs once (fit.sql, section 3). plan_keys gets its rows in a fixed
+-- order, as BigQuery gives them in any, and the plan lists patterns of equal points in the order it met them.
 -- when: NOT @lookup
 CREATE OR REPLACE TEMP TABLE key_plan AS
 WITH costs AS (SELECT g, SUM(n - 1) AS cost FROM key_blocks WHERE in_batch GROUP BY g),
 planned AS (
   SELECT plan_keys(TO_JSON_STRING(STRUCT(
     (SELECT ARRAY_AGG(STRUCT(comparison, gamma, label,  -- the same name at its most, as two records hold it
-                              IF(comparison = 'name' AND gamma = 6, (SELECT name_most FROM level_bits), bits) AS bits))
-     FROM model) AS model,
+                              IF(comparison = 'name' AND gamma = 6, (SELECT name_most FROM level_bits), bits) AS bits)
+                      ORDER BY position, gamma DESC) FROM model) AS model,
     (SELECT prior_bits FROM level_bits) AS prior_bits, @keep_from AS floor,
-    (SELECT ARRAY_AGG(STRUCT(gen.g AS g, gen.name AS name, gen.shares AS shares, COALESCE(costs.cost, 0) AS cost))
+    (SELECT ARRAY_AGG(STRUCT(gen.g AS g, gen.name AS name, gen.shares AS shares, COALESCE(costs.cost, 0) AS cost)
+                      ORDER BY gen.g)
      FROM UNNEST(key_generators()) AS gen LEFT JOIN costs ON costs.g = gen.g
      WHERE gen.g IN (SELECT g FROM planned_keys) OR NOT EXISTS (SELECT 1 FROM planned_keys)) AS generators,
     (SELECT ARRAY_AGG(t) FROM UNNEST(level_atoms()) AS t) AS levels

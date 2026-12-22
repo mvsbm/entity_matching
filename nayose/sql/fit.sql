@@ -269,10 +269,10 @@ SELECT u_records.* FROM u_records JOIN shares USING (scope)
 WHERE share >= 1 OR MOD(er_hash(id || '_' || @seed), 1000000000) < GREATEST(1, ROUND(share * 1000000000));
 
 -- u_sampled counts the sampled pairs at each level (gamma). A comparison that is sampled has a row at level -1 with no
--- pairs, whatever its pairs reach, so that fit_model knows that it was. Few records fill some fields, so a pair is
--- made for each comparison that both of its records fill, and never for the others.
--- pairs groups the pairs' IDs before they are compared, so that the comparisons are spread over many workers. u_drawn
--- holds a few thousand records, so BigQuery would otherwise make and compare all its pairs on one worker.
+-- pairs, whatever its pairs reach, so that fit_model knows that it was. Each pattern of levels is counted as the pairs
+-- are made, so no pair is stored, and one pass over the pairs serves every comparison.
+-- drawn_pairs groups the pairs' IDs before they are compared, so that the comparisons are spread over many workers.
+-- u_drawn holds a few thousand records, so BigQuery would otherwise make and compare all its pairs on one worker.
 CREATE OR REPLACE TEMP TABLE u_sampled AS
 WITH sampled AS (  -- the comparisons sampled in each scope
   SELECT o.scope, o.comparison
@@ -283,37 +283,37 @@ WITH sampled AS (  -- the comparisons sampled in each scope
   WHERE NOT COALESCE(o.comparison IN ('phone', 'cif', 'birth') AND c.each_held AND c.one_edit AND c.pairs < o.pairs,
                      FALSE)
 ),
-filled AS (  -- the comparisons each drawn record fills
-  SELECT d.scope, f.comparison, d.id
-  FROM u_drawn AS d CROSS JOIN UNNEST([
-    STRUCT('name' AS comparison, d.person_name IS NOT NULL AS fills),
-    STRUCT('company', d.company_name__nfkc_strip_legal_form_kana_fold IS NOT NULL),
-    STRUCT('address', ARRAY_LENGTH(d.address_codes) > 0 OR ARRAY_LENGTH(d.addresses__address) > 0
-                      OR ARRAY_LENGTH(d.postal_codes) > 0),
-    STRUCT('phone', ARRAY_LENGTH(d.phones) > 0), STRUCT('cif', ARRAY_LENGTH(d.customer_ids) > 0),
-    STRUCT('birth', d.birth_date IS NOT NULL)
-  ]) AS f
-  JOIN sampled AS s ON s.scope = d.scope AND s.comparison = f.comparison
-  WHERE f.fills
+asked AS (  -- phone, cif and birth are sampled only at times
+  SELECT scope, LOGICAL_OR(comparison = 'phone') AS phone, LOGICAL_OR(comparison = 'cif') AS cif,
+         LOGICAL_OR(comparison = 'birth') AS birth
+  FROM sampled GROUP BY scope
 ),
-pairs AS (
-  SELECT a.scope, a.comparison, a.id AS l, b.id AS r
-  FROM filled AS a JOIN filled AS b ON a.scope = b.scope AND a.comparison = b.comparison AND a.id < b.id
-  GROUP BY a.scope, a.comparison, a.id, b.id
+drawn_pairs AS (
+  SELECT x.scope, x.id AS l, y.id AS r
+  FROM u_drawn AS x JOIN u_drawn AS y ON x.scope = y.scope AND x.id < y.id
+  GROUP BY x.scope, x.id, y.id
 ),
 paired AS (  -- a pair keeps its two records whole, and name_score runs once a pair for name_level
-  SELECT p.scope, p.comparison, x, y, IF(p.comparison = 'name', name_score(x, y), NULL) AS s_name
-  FROM pairs AS p JOIN u_drawn AS x ON x.scope = p.scope AND x.id = p.l
+  SELECT p.scope, x, y, name_score(x, y) AS s_name
+  FROM drawn_pairs AS p JOIN u_drawn AS x ON x.scope = p.scope AND x.id = p.l
   JOIN u_drawn AS y ON y.scope = p.scope AND y.id = p.r
 ),
-levelled AS (
-  SELECT scope, comparison,
-         CASE comparison WHEN 'name' THEN name_level(x, y, s_name) WHEN 'company' THEN gamma_company(x, y)
-                         WHEN 'address' THEN gamma_address(x, y) WHEN 'phone' THEN gamma_phone(x, y)
-                         WHEN 'cif' THEN gamma_cif(x, y) ELSE gamma_birth(x, y) END AS gamma
-  FROM paired
+patterns AS (
+  SELECT scope, name, company, address, phone, cif, birth, COUNT(*) AS pairs
+  FROM (  -- a subquery, so that the GROUP BY's phone, cif and birth name the levels, not asked's columns of those names
+    SELECT
+      p.scope, name_level(p.x, p.y, p.s_name) AS name, gamma_company(p.x, p.y) AS company,
+      gamma_address(p.x, p.y) AS address, IF(asked.phone, gamma_phone(p.x, p.y), NULL) AS phone,
+      IF(asked.cif, gamma_cif(p.x, p.y), NULL) AS cif, IF(asked.birth, gamma_birth(p.x, p.y), NULL) AS birth
+    FROM paired AS p JOIN asked ON asked.scope = p.scope
+  )
+  GROUP BY scope, name, company, address, phone, cif, birth
 )
-SELECT scope, comparison, gamma, COUNT(*) AS pairs FROM levelled GROUP BY scope, comparison, gamma
+SELECT scope, f.comparison, f.gamma, SUM(pairs) AS pairs
+FROM patterns, UNNEST([STRUCT('name' AS comparison, name AS gamma), STRUCT('company', company),
+                       STRUCT('address', address), STRUCT('phone', phone), STRUCT('cif', cif),
+                       STRUCT('birth', birth)]) AS f
+WHERE f.gamma >= 0 GROUP BY scope, f.comparison, f.gamma
 UNION ALL SELECT scope, comparison, -1, 0 FROM sampled;
 
 -- 3. fit_model learns the model. It takes counts, settings (@settings) and @given_fit (the model that a build was

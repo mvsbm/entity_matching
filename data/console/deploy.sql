@@ -2302,10 +2302,10 @@ WHERE share >= 1 OR MOD(`aig-sonpo-data-x.cif_dm_masked_data`.er_hash(id || '_' 
 CREATE OR REPLACE TABLE `aig-sonpo-data-x.cif_dm_masked_data`.fit AS
 WITH
 -- u_sampled counts the sampled pairs at each level (gamma). A comparison that is sampled has a row at level -1 with no
--- pairs, whatever its pairs reach, so that fit_model knows that it was. Few records fill some fields, so a pair is
--- made for each comparison that both of its records fill, and never for the others.
--- pairs groups the pairs' IDs before they are compared, so that the comparisons are spread over many workers. u_drawn
--- holds a few thousand records, so BigQuery would otherwise make and compare all its pairs on one worker.
+-- pairs, whatever its pairs reach, so that fit_model knows that it was. Each pattern of levels is counted as the pairs
+-- are made, so no pair is stored, and one pass over the pairs serves every comparison.
+-- drawn_pairs groups the pairs' IDs before they are compared, so that the comparisons are spread over many workers.
+-- u_drawn holds a few thousand records, so BigQuery would otherwise make and compare all its pairs on one worker.
 u_sampled AS (
 WITH sampled AS (  -- the comparisons sampled in each scope
   SELECT o.scope, o.comparison
@@ -2316,37 +2316,37 @@ WITH sampled AS (  -- the comparisons sampled in each scope
   WHERE NOT COALESCE(o.comparison IN ('phone', 'cif', 'birth') AND c.each_held AND c.one_edit AND c.pairs < o.pairs,
                      FALSE)
 ),
-filled AS (  -- the comparisons each drawn record fills
-  SELECT d.scope, f.comparison, d.id
-  FROM u_drawn AS d CROSS JOIN UNNEST([
-    STRUCT('name' AS comparison, d.person_name IS NOT NULL AS fills),
-    STRUCT('company', d.company_name__nfkc_strip_legal_form_kana_fold IS NOT NULL),
-    STRUCT('address', ARRAY_LENGTH(d.address_codes) > 0 OR ARRAY_LENGTH(d.addresses__address) > 0
-                      OR ARRAY_LENGTH(d.postal_codes) > 0),
-    STRUCT('phone', ARRAY_LENGTH(d.phones) > 0), STRUCT('cif', ARRAY_LENGTH(d.customer_ids) > 0),
-    STRUCT('birth', d.birth_date IS NOT NULL)
-  ]) AS f
-  JOIN sampled AS s ON s.scope = d.scope AND s.comparison = f.comparison
-  WHERE f.fills
+asked AS (  -- phone, cif and birth are sampled only at times
+  SELECT scope, LOGICAL_OR(comparison = 'phone') AS phone, LOGICAL_OR(comparison = 'cif') AS cif,
+         LOGICAL_OR(comparison = 'birth') AS birth
+  FROM sampled GROUP BY scope
 ),
-pairs AS (
-  SELECT a.scope, a.comparison, a.id AS l, b.id AS r
-  FROM filled AS a JOIN filled AS b ON a.scope = b.scope AND a.comparison = b.comparison AND a.id < b.id
-  GROUP BY a.scope, a.comparison, a.id, b.id
+drawn_pairs AS (
+  SELECT x.scope, x.id AS l, y.id AS r
+  FROM u_drawn AS x JOIN u_drawn AS y ON x.scope = y.scope AND x.id < y.id
+  GROUP BY x.scope, x.id, y.id
 ),
 paired AS (  -- a pair keeps its two records whole, and name_score runs once a pair for name_level
-  SELECT p.scope, p.comparison, x, y, IF(p.comparison = 'name', `aig-sonpo-data-x.cif_dm_masked_data`.name_score(x, y), NULL) AS s_name
-  FROM pairs AS p JOIN u_drawn AS x ON x.scope = p.scope AND x.id = p.l
+  SELECT p.scope, x, y, `aig-sonpo-data-x.cif_dm_masked_data`.name_score(x, y) AS s_name
+  FROM drawn_pairs AS p JOIN u_drawn AS x ON x.scope = p.scope AND x.id = p.l
   JOIN u_drawn AS y ON y.scope = p.scope AND y.id = p.r
 ),
-levelled AS (
-  SELECT scope, comparison,
-         CASE comparison WHEN 'name' THEN `aig-sonpo-data-x.cif_dm_masked_data`.name_level(x, y, s_name) WHEN 'company' THEN `aig-sonpo-data-x.cif_dm_masked_data`.gamma_company(x, y)
-                         WHEN 'address' THEN `aig-sonpo-data-x.cif_dm_masked_data`.gamma_address(x, y) WHEN 'phone' THEN `aig-sonpo-data-x.cif_dm_masked_data`.gamma_phone(x, y)
-                         WHEN 'cif' THEN `aig-sonpo-data-x.cif_dm_masked_data`.gamma_cif(x, y) ELSE `aig-sonpo-data-x.cif_dm_masked_data`.gamma_birth(x, y) END AS gamma
-  FROM paired
+patterns AS (
+  SELECT scope, name, company, address, phone, cif, birth, COUNT(*) AS pairs
+  FROM (  -- a subquery, so that the GROUP BY's phone, cif and birth name the levels, not asked's columns of those names
+    SELECT
+      p.scope, `aig-sonpo-data-x.cif_dm_masked_data`.name_level(p.x, p.y, p.s_name) AS name, `aig-sonpo-data-x.cif_dm_masked_data`.gamma_company(p.x, p.y) AS company,
+      `aig-sonpo-data-x.cif_dm_masked_data`.gamma_address(p.x, p.y) AS address, IF(asked.phone, `aig-sonpo-data-x.cif_dm_masked_data`.gamma_phone(p.x, p.y), NULL) AS phone,
+      IF(asked.cif, `aig-sonpo-data-x.cif_dm_masked_data`.gamma_cif(p.x, p.y), NULL) AS cif, IF(asked.birth, `aig-sonpo-data-x.cif_dm_masked_data`.gamma_birth(p.x, p.y), NULL) AS birth
+    FROM paired AS p JOIN asked ON asked.scope = p.scope
+  )
+  GROUP BY scope, name, company, address, phone, cif, birth
 )
-SELECT scope, comparison, gamma, COUNT(*) AS pairs FROM levelled GROUP BY scope, comparison, gamma
+SELECT scope, f.comparison, f.gamma, SUM(pairs) AS pairs
+FROM patterns, UNNEST([STRUCT('name' AS comparison, name AS gamma), STRUCT('company', company),
+                       STRUCT('address', address), STRUCT('phone', phone), STRUCT('cif', cif),
+                       STRUCT('birth', birth)]) AS f
+WHERE f.gamma >= 0 GROUP BY scope, f.comparison, f.gamma
 UNION ALL SELECT scope, comparison, -1, 0 FROM sampled
 ),
 -- levels lists each comparison's levels, numbered as functions.sql's section 2 numbers them, with what the fit
@@ -2656,16 +2656,18 @@ SELECT
 
 -- key_plan holds the plan, plan_keys' answer, and kept, the generators that list pairs in this job. A generator's cost
 -- counts each pair from its records in the batch, so a build's counts each pair from both ends. Both columns come from
--- an aggregate of the one answer, so that plan_keys runs once (fit.sql, section 3).
+-- an aggregate of the one answer, so that plan_keys runs once (fit.sql, section 3). plan_keys gets its rows in a fixed
+-- order, as BigQuery gives them in any, and the plan lists patterns of equal points in the order it met them.
 CREATE OR REPLACE TEMP TABLE key_plan AS
 WITH costs AS (SELECT g, SUM(n - 1) AS cost FROM key_blocks WHERE in_batch GROUP BY g),
 planned AS (
   SELECT `aig-sonpo-data-x.cif_dm_masked_data`.plan_keys(TO_JSON_STRING(STRUCT(
     (SELECT ARRAY_AGG(STRUCT(comparison, gamma, label,  -- the same name at its most, as two records hold it
-                              IF(comparison = 'name' AND gamma = 6, (SELECT name_most FROM level_bits), bits) AS bits))
-     FROM `aig-sonpo-data-x.cif_dm_masked_data`.model) AS model,
+                              IF(comparison = 'name' AND gamma = 6, (SELECT name_most FROM level_bits), bits) AS bits)
+                      ORDER BY position, gamma DESC) FROM `aig-sonpo-data-x.cif_dm_masked_data`.model) AS model,
     (SELECT prior_bits FROM level_bits) AS prior_bits, v_keep_from AS floor,
-    (SELECT ARRAY_AGG(STRUCT(gen.g AS g, gen.name AS name, gen.shares AS shares, COALESCE(costs.cost, 0) AS cost))
+    (SELECT ARRAY_AGG(STRUCT(gen.g AS g, gen.name AS name, gen.shares AS shares, COALESCE(costs.cost, 0) AS cost)
+                      ORDER BY gen.g)
      FROM UNNEST(`aig-sonpo-data-x.cif_dm_masked_data`.key_generators()) AS gen LEFT JOIN costs ON costs.g = gen.g
      WHERE gen.g IN (SELECT g FROM `aig-sonpo-data-x.cif_dm_masked_data`.planned_keys) OR NOT EXISTS (SELECT 1 FROM `aig-sonpo-data-x.cif_dm_masked_data`.planned_keys)) AS generators,
     (SELECT ARRAY_AGG(t) FROM UNNEST(`aig-sonpo-data-x.cif_dm_masked_data`.level_atoms()) AS t) AS levels
@@ -3046,9 +3048,9 @@ SELECT
   (SELECT t FROM counts AS t) AS counts, (SELECT ARRAY_AGG(t) FROM fields AS t) AS fields,
   (SELECT ARRAY_AGG(t) FROM scores AS t) AS scores, (SELECT ARRAY_AGG(t) FROM patterns AS t) AS patterns,
   (SELECT ARRAY_AGG(t) FROM generators AS t) AS generators, (SELECT ARRAY_AGG(t) FROM entities AS t) AS entities;
-CREATE OR REPLACE TABLE `aig-sonpo-data-x.cif_dm_masked_data`.method AS SELECT '89fc4558da268ce827ae711741904aee1bdd81591e066ff064991a622a81496f' AS fingerprint;
+CREATE OR REPLACE TABLE `aig-sonpo-data-x.cif_dm_masked_data`.method AS SELECT 'a5420a3168e1b592f857d93e3362efb0389bf64f9889235e868fdaef881bd219' AS fingerprint;
 ELSE
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '89fc4558da268ce827ae711741904aee1bdd81591e066ff064991a622a81496f', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM 'a5420a3168e1b592f857d93e3362efb0389bf64f9889235e868fdaef881bd219', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- This file maps the input's columns to the fields that records.sql reads. Its columns have the names that the source
 -- tables give them, and a column that a file lacks is read as missing. It reads two inputs alike:
 -- - a wide file, whose related tables' columns are lists (config.toml's [input] lists). A person's name columns may
@@ -3770,16 +3772,18 @@ SELECT
 
 -- key_plan holds the plan, plan_keys' answer, and kept, the generators that list pairs in this job. A generator's cost
 -- counts each pair from its records in the batch, so a build's counts each pair from both ends. Both columns come from
--- an aggregate of the one answer, so that plan_keys runs once (fit.sql, section 3).
+-- an aggregate of the one answer, so that plan_keys runs once (fit.sql, section 3). plan_keys gets its rows in a fixed
+-- order, as BigQuery gives them in any, and the plan lists patterns of equal points in the order it met them.
 CREATE OR REPLACE TEMP TABLE key_plan AS
 WITH costs AS (SELECT g, SUM(n - 1) AS cost FROM key_blocks WHERE in_batch GROUP BY g),
 planned AS (
   SELECT `aig-sonpo-data-x.cif_dm_masked_data`.plan_keys(TO_JSON_STRING(STRUCT(
     (SELECT ARRAY_AGG(STRUCT(comparison, gamma, label,  -- the same name at its most, as two records hold it
-                              IF(comparison = 'name' AND gamma = 6, (SELECT name_most FROM level_bits), bits) AS bits))
-     FROM `aig-sonpo-data-x.cif_dm_masked_data`.model) AS model,
+                              IF(comparison = 'name' AND gamma = 6, (SELECT name_most FROM level_bits), bits) AS bits)
+                      ORDER BY position, gamma DESC) FROM `aig-sonpo-data-x.cif_dm_masked_data`.model) AS model,
     (SELECT prior_bits FROM level_bits) AS prior_bits, v_keep_from AS floor,
-    (SELECT ARRAY_AGG(STRUCT(gen.g AS g, gen.name AS name, gen.shares AS shares, COALESCE(costs.cost, 0) AS cost))
+    (SELECT ARRAY_AGG(STRUCT(gen.g AS g, gen.name AS name, gen.shares AS shares, COALESCE(costs.cost, 0) AS cost)
+                      ORDER BY gen.g)
      FROM UNNEST(`aig-sonpo-data-x.cif_dm_masked_data`.key_generators()) AS gen LEFT JOIN costs ON costs.g = gen.g
      WHERE gen.g IN (SELECT g FROM `aig-sonpo-data-x.cif_dm_masked_data`.planned_keys) OR NOT EXISTS (SELECT 1 FROM `aig-sonpo-data-x.cif_dm_masked_data`.planned_keys)) AS generators,
     (SELECT ARRAY_AGG(t) FROM UNNEST(`aig-sonpo-data-x.cif_dm_masked_data`.level_atoms()) AS t) AS levels
@@ -4162,7 +4166,7 @@ END;
 CREATE OR REPLACE PROCEDURE `aig-sonpo-data-x.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '89fc4558da268ce827ae711741904aee1bdd81591e066ff064991a622a81496f', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM 'a5420a3168e1b592f857d93e3362efb0389bf64f9889235e868fdaef881bd219', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -4276,7 +4280,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `aig-sonpo-data-x.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '89fc4558da268ce827ae711741904aee1bdd81591e066ff064991a622a81496f', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM 'a5420a3168e1b592f857d93e3362efb0389bf64f9889235e868fdaef881bd219', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

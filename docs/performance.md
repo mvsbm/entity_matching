@@ -123,8 +123,6 @@ pull request that changes SQL quotes these before and after ([contributing](../C
   BigQuery waits for fewer statements, and bills fewer small tables at their minimum of 10 MB.
 - **Constant lists are functions, not tables** (`rule_names`, `key_generators` and `level_atoms` in `score.sql`), as
   reading a function bills nothing.
-- **A pair is sampled for u only in the comparisons that both of its records fill.** Where few records hold an address
-  or a phone, most pairs then need the name's comparison alone.
 - **The tables a job reads by key are clustered by it** (`every_key`, `rule_keys` by key; `records`, `gold` by ID).
 - **On DuckDB,** three more things keep the cost down. DuckDB's own functions compare two strings that hold one byte
   per character. A comparison stops once its threshold is decided. Each large temporary table is dropped after its last
