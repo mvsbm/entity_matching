@@ -1404,7 +1404,7 @@ DROP TABLE IF EXISTS `aig-sonpo-data-x.cif_dm_masked_data`.cands;
 DROP TABLE IF EXISTS `aig-sonpo-data-x.cif_dm_masked_data`.scored;
 DROP TABLE IF EXISTS `aig-sonpo-data-x.cif_dm_masked_data`.gold;
 ELSE
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '4209e80d9a12b873ad2cd1422999e91710b3f1de37d341dcf63dd0b24c3a3c16', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM 'd6496b778f3258ab16593ba661f1d29b72d99aaae4e4274b301b98c5150cb604', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 END IF;
 -- This file maps the input's columns to the fields that records.sql reads. Its columns have the names that the source
 -- tables give them, and a column that a file lacks is read as missing. It reads two inputs alike:
@@ -1447,7 +1447,8 @@ WITH measured AS (
       COALESCE(ARRAY_LENGTH(PHONE_NUM_4), 0),
       COALESCE(ARRAY_LENGTH(CIF_ID), 0)
     ) AS items,
-    `aig-sonpo-data-x.cif_dm_masked_data`.first_item(PHONE_NUM) AS FIRST_PHONE_NUM
+    EXISTS (SELECT 1 FROM UNNEST(PHONE_NUM) AS p WHERE `aig-sonpo-data-x.cif_dm_masked_data`.read_value(CAST(p AS STRING), TRUE, v_nulls) IS NOT NULL)
+      AS holds_number
   FROM `aig-sonpo-data-x.cif_dm_masked_data`.input_records
 ),
 itemized AS (
@@ -1468,7 +1469,7 @@ itemized AS (
 ),
 source AS (
   SELECT
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(CONT_ID, TRUE, v_nulls) AS id, item, items,
+    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(CONT_ID, TRUE, v_nulls) AS id, item, items, holds_number,
     `aig-sonpo-data-x.cif_dm_masked_data`.read_value(FULL_NAME_KANA, FALSE, v_nulls) AS FULL_NAME_KANA,
     `aig-sonpo-data-x.cif_dm_masked_data`.read_value(O_PERSON_NAME_KANA, FALSE, v_nulls) AS O_PERSON_NAME_KANA,
     `aig-sonpo-data-x.cif_dm_masked_data`.read_value(LAST_NAME_KANA, FALSE, v_nulls) AS LAST_NAME_KANA,
@@ -1487,7 +1488,6 @@ source AS (
     `aig-sonpo-data-x.cif_dm_masked_data`.read_value(PHONE_NUM, TRUE, v_nulls) AS PHONE_NUM,
     `aig-sonpo-data-x.cif_dm_masked_data`.read_value(PHONE_NUM_4, TRUE, v_nulls) AS PHONE_NUM_4,
     `aig-sonpo-data-x.cif_dm_masked_data`.read_value(CIF_ID, TRUE, v_nulls) AS CIF_ID,
-    `aig-sonpo-data-x.cif_dm_masked_data`.read_value(FIRST_PHONE_NUM, TRUE, v_nulls) AS FIRST_PHONE_NUM,
     `aig-sonpo-data-x.cif_dm_masked_data`.read_value(BIRTH_DT, TRUE, v_nulls) AS BIRTH_DT,
     `aig-sonpo-data-x.cif_dm_masked_data`.read_value(BIRTH_DATE, TRUE, v_nulls) AS BIRTH_DATE,  -- the generated data's
     TRIM(`aig-sonpo-data-x.cif_dm_masked_data`.nfkc(`aig-sonpo-data-x.cif_dm_masked_data`.read_value(PERSON_ORG_CODE, TRUE, v_nulls))) AS PERSON_ORG_CODE  -- ２ and 2 alike
@@ -1526,7 +1526,7 @@ SELECT
   ADDR_CD AS town_code,
   ADDRESS_TWO AS city,
   -- the whole number. The last four digits stand in only for a record without one, as many customers share them.
-  COALESCE(PHONE_NUM, IF(FIRST_PHONE_NUM IS NULL, PHONE_NUM_4, NULL)) AS phone,
+  COALESCE(PHONE_NUM, IF(holds_number, NULL, PHONE_NUM_4)) AS phone,
   CIF_ID AS customer_id,
   COALESCE(BIRTH_DT, BIRTH_DATE) AS birth_date
 FROM source;
@@ -3130,14 +3130,14 @@ WHERE gen.used;
 CREATE OR REPLACE TEMP TABLE report_entities AS
 SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM `aig-sonpo-data-x.cif_dm_masked_data`.gold GROUP BY entity) GROUP BY n;
 IF v_new_run THEN
-CREATE OR REPLACE TABLE `aig-sonpo-data-x.cif_dm_masked_data`.method AS SELECT '4209e80d9a12b873ad2cd1422999e91710b3f1de37d341dcf63dd0b24c3a3c16' AS fingerprint;
+CREATE OR REPLACE TABLE `aig-sonpo-data-x.cif_dm_masked_data`.method AS SELECT 'd6496b778f3258ab16593ba661f1d29b72d99aaae4e4274b301b98c5150cb604' AS fingerprint;
 END IF;
 END;
 
 CREATE OR REPLACE PROCEDURE `aig-sonpo-data-x.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '4209e80d9a12b873ad2cd1422999e91710b3f1de37d341dcf63dd0b24c3a3c16', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM 'd6496b778f3258ab16593ba661f1d29b72d99aaae4e4274b301b98c5150cb604', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -3246,7 +3246,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `aig-sonpo-data-x.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '4209e80d9a12b873ad2cd1422999e91710b3f1de37d341dcf63dd0b24c3a3c16', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM 'd6496b778f3258ab16593ba661f1d29b72d99aaae4e4274b301b98c5150cb604', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.

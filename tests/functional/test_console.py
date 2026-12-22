@@ -20,7 +20,7 @@ from sqlglot import exp
 import nayose
 from deploy import deploy
 from nayose import method
-from nayose.engines import DuckDB
+from nayose.engines import DuckDB, duckdb_sql
 from scripts import generate
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -108,6 +108,31 @@ def test_the_run_makes_every_column_the_mapping_reads_and_checks_each_one_it_rea
     read = {column.name for column in made.find_all(exp.Column)} - {"*", *INPUT["lists"]}
     assert set(INPUT["columns"]) <= {alias.alias for alias in made.find_all(exp.Alias)}
     assert read <= checked
+
+
+def test_the_run_keeps_each_address_whole_where_a_column_of_it_is_empty(tmp_path: Path) -> None:
+    """Item n of each list is one row of its table. A list that left out its empty items would join two addresses."""
+    engine, source_tables = DuckDB(), {"ext_tbl_contact": ["CONT_ID"], "ext_tbl_contactmethod": ["CONTACT_METHOD_ID"]}
+    for s in method.config()["bigquery"]["sources"]:
+        source_tables[s["table"]] = [*s["columns"], *(s[key] for key in ("order", "on") if key in s)]
+    for table, columns in source_tables.items():
+        engine.con.execute(
+            f"CREATE TABLE {table} ({' VARCHAR, '.join({'CONT_ID': 0} | dict.fromkeys(columns))} VARCHAR)"
+        )
+    engine.con.execute("INSERT INTO ext_tbl_contact VALUES ('1')")
+    engine.con.execute(
+        "INSERT INTO ext_tbl_address (CONT_ID, ADDRESS_ID, STD_ADDRESS, ORIGINAL_ADDRESS, POST_CD, POST_CD_KANA) "
+        "VALUES ('1', 'a', NULL, '大阪府堺市北町4-5-6', NULL, '5900001'), "
+        "('1', 'b', '東京都港区芝1-2-3', NULL, '1050014', NULL)"
+    )
+    (made,) = [sql for sql in method.statements(text_of("run.sql")) if "WITH ids AS" in sql]
+
+    engine.con.execute(duckdb_sql(made.replace(f"{CONSOLE_DATASET}.", "")))
+
+    engine.con.execute(f"COPY input_records TO '{tmp_path / 'in.parquet'}' (FORMAT parquet)")
+    nayose.records(engine, [tmp_path / "in.parquet"])
+    (held,) = engine.rows("SELECT addresses, postal_codes FROM records")
+    assert held == (["大阪府堺市北町4-5-6", "東京都港区芝1-2-3"], ["5900001", "1050014"])
 
 
 def test_the_run_matches_from_the_lowest_points_a_run_keeps() -> None:
