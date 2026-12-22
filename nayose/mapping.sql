@@ -39,7 +39,8 @@ WITH measured AS (
       COALESCE(ARRAY_LENGTH(PHONE_NUM_4), 0),
       COALESCE(ARRAY_LENGTH(CIF_ID), 0)
     ) AS items,
-    first_item(PHONE_NUM) AS FIRST_PHONE_NUM
+    EXISTS (SELECT 1 FROM UNNEST(PHONE_NUM) AS p WHERE read_value(CAST(p AS STRING), TRUE, @nulls) IS NOT NULL)
+      AS holds_number
   FROM input
 ),
 itemized AS (
@@ -60,7 +61,7 @@ itemized AS (
 ),
 source AS (
   SELECT
-    read_value(CONT_ID, TRUE, @nulls) AS id, item, items,
+    read_value(CONT_ID, TRUE, @nulls) AS id, item, items, holds_number,
     read_value(FULL_NAME_KANA, FALSE, @nulls) AS FULL_NAME_KANA,
     read_value(O_PERSON_NAME_KANA, FALSE, @nulls) AS O_PERSON_NAME_KANA,
     read_value(LAST_NAME_KANA, FALSE, @nulls) AS LAST_NAME_KANA,
@@ -79,7 +80,6 @@ source AS (
     read_value(PHONE_NUM, TRUE, @nulls) AS PHONE_NUM,
     read_value(PHONE_NUM_4, TRUE, @nulls) AS PHONE_NUM_4,
     read_value(CIF_ID, TRUE, @nulls) AS CIF_ID,
-    read_value(FIRST_PHONE_NUM, TRUE, @nulls) AS FIRST_PHONE_NUM,
     read_value(BIRTH_DT, TRUE, @nulls) AS BIRTH_DT,
     read_value(BIRTH_DATE, TRUE, @nulls) AS BIRTH_DATE,  -- the generated data's
     TRIM(nfkc(read_value(PERSON_ORG_CODE, TRUE, @nulls))) AS PERSON_ORG_CODE  -- ２ and 2 alike
@@ -118,7 +118,7 @@ SELECT
   ADDR_CD AS town_code,
   ADDRESS_TWO AS city,
   -- the whole number. The last four digits stand in only for a record without one, as many customers share them.
-  COALESCE(PHONE_NUM, IF(FIRST_PHONE_NUM IS NULL, PHONE_NUM_4, NULL)) AS phone,
+  COALESCE(PHONE_NUM, IF(holds_number, NULL, PHONE_NUM_4)) AS phone,
   CIF_ID AS customer_id,
   COALESCE(BIRTH_DT, BIRTH_DATE) AS birth_date
 FROM source;

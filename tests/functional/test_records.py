@@ -501,6 +501,13 @@ def test_the_last_four_digits_stand_in_only_for_a_record_without_a_whole_number(
     assert fields_of(engine, "phones") == {"1": (["0312345678"],), "2": (["5678", "4321"],)}
 
 
+@pytest.mark.parametrize("empty", [None, "", "-"])
+def test_a_whole_number_counts_wherever_it_stands_in_the_list(tmp_path: Path, empty: str | None) -> None:
+    engine = records_in(tmp_path, CONT_ID=["1"], PHONE_NUM=[[empty, "0312345678"]], PHONE_NUM_4=[["4321", "5678"]])
+
+    assert fields_of(engine, "phones") == {"1": (["0312345678"],)}
+
+
 def test_two_rows_of_an_id_are_one_record_only_if_their_lists_are_the_same(tmp_path: Path) -> None:
     lists = [["0311111111"], ["0311111111"], ["0322222222"], ["0322222222", "0333333333"], ["0344444444"]]
 

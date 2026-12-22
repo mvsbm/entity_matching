@@ -45,8 +45,10 @@ because a record can have several addresses, phones or customer numbers. A field
 filled.
 
 **Every item of a list is read.** Item n of each address column is one address, so the address as typed stands in only
-for a standard address that the same item lacks. A plain value of a list column is read as a list of that one item. The
-last four digits of a phone stand in only for a record that has no whole number, because many customers share them.
+for a standard address that the same item lacks. A list therefore keeps an empty item where an address lacks that
+column. `data/console/run.sql` writes one as an empty text, and a Parquet file can hold NULL or an empty text. A plain
+value of a list column is read as a list of that one item. The last four digits of a phone stand in only for a record
+that has no whole number, because many customers share them.
 
 | Field | Columns, in order |
 |---|---|

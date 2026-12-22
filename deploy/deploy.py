@@ -251,7 +251,11 @@ def plain(source: dict[str, typing.Any], dataset: str, key: str, alias: str) -> 
 
 
 def listed(source: dict[str, typing.Any], dataset: str, key: str) -> Part:
-    """Return the part of a source table that holds several rows per record: each column as a list, in order."""
+    """Return the part of a source table that holds several rows per record: each column as a list, in order.
+
+    Item n of each column is the table's row n, as the mapping reads them (mapping.sql). So a row that lacks a value
+    keeps its place as an empty text, which the mapping reads as missing: BigQuery stores no NULL in an array.
+    """
     name, order, made = f"{source['table'].lower()}_lists", source["order"], source["columns"]
     wanted = [(source["table"], [key, order, *source["columns"]])]
     side, read = "x", f"`{dataset}.{source['table']}` AS x JOIN ids USING ({key})"
@@ -262,7 +266,7 @@ def listed(source: dict[str, typing.Any], dataset: str, key: str) -> Part:
         joined = f"`{dataset}.{source['table']}` AS x\n    ON x.{on} = v.{on}"
         read = f"`{dataset}.{via}` AS v JOIN ids USING ({key})\n  JOIN {joined}"
     aggregated = ",\n".join(
-        f"    ARRAY_AGG(CAST(x.{x} AS STRING) IGNORE NULLS ORDER BY x.{order}) AS {x}" for x in source["columns"]
+        f"    ARRAY_AGG(COALESCE(CAST(x.{x} AS STRING), '') ORDER BY x.{order}) AS {x}" for x in source["columns"]
     )
     return Part(
         wanted=wanted,
