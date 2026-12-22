@@ -181,9 +181,9 @@ every true pair that a list holds, and no other pair.
 threshold and other populations. Two people of one household share a family name, an address and often a
 phone. So they can score like a duplicate, and the column `household` marks them.
 
-On a real file, the threshold is a choice to measure, not to guess. On a PC, `match --sample N` lists N pairs of every
-band of points. Once people decide them, the section REVIEWED of report.txt shows how many pairs of each band are
-matches.
+On a real file, the threshold is a choice to measure, not to guess. On a PC, `match --sample N` lists at most N pairs,
+as many from each band of points. Once people decide them, the section REVIEWED of report.txt shows how many pairs of
+each band are matches.
 
 ## 8. Make the entities
 

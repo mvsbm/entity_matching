@@ -142,11 +142,11 @@ inside the Markdown. GitHub draws them, so no image file needs to be rendered or
 
 The design document follows the chapters of arc42 and the views of the C4 model. When a decision shapes the design, it
 gets a row in chapter 9. nayose has four setups (`local`, `bigquery`, `local-bigquery-jenkins` and
-`local-bigquery-dataform-jenkins`), and only `bigquery` is in use. Each setup has its own design document.
+`local-bigquery-dataform-jenkins`). `local` and `bigquery` are in use. Each setup has its own design document.
 
 All four design documents come from one template, `docs/architecture.template.md`. In the template, text that only some
 setups have stands between `<!-- only: TAGS -->` and `<!-- /only -->`. To change a design document, edit the template,
-and then execute `python scripts/design.py bigquery`. Only the document of the setup in use,
+and then execute `python scripts/design.py bigquery`. Only the document of the setup `bigquery`,
 [architecture.md](docs/architecture.md), is tracked. The test `test_the_architecture_doc_is_what_the_template_writes`
 fails when it differs from the template.
 

@@ -1,4 +1,4 @@
-> This is the template of nayose's design documents, one document per setup. Edit it, and then execute `python scripts/design.py SETUP` (CONTRIBUTING.md, section "Docs"). The document of the setup in use is [architecture.md](architecture.md).
+> This is the template of nayose's design documents, one document per setup. Edit it, and then execute `python scripts/design.py SETUP` (CONTRIBUTING.md, section "Docs"). The document of the setup `bigquery` is [architecture.md](architecture.md).
 [← README](../README.md) · [Guide](guide.md) · [Data](data.md)
 
 # Architecture
@@ -110,7 +110,7 @@ ISO/IEC 25010. Chapter 4 explains how the design reaches each goal, and chapter 
 |---|---|---|
 | 1 | Functional correctness | A higher score means a more likely match, and no record joins another record without a person's decision. |
 <!-- only: console -->
-| 2 | Confidentiality | nayose processes the records only inside BigQuery, the learning of the weights included. |
+| 2 | Confidentiality | In this setup, nayose processes the records only inside BigQuery, the learning of the weights included. |
 <!-- /only -->
 <!-- only: local -->
 | 2 | Confidentiality | nayose processes the records only on the PC that stores them, and its report contains counts only. |
@@ -154,7 +154,7 @@ the platform, from the data and from the repository.
 | Constraint | Reason |
 |---|---|
 <!-- only: bigquery -->
-| Every step executes inside BigQuery, the learning of the weights included. | The records must not leave BigQuery. |
+| Every step executes inside BigQuery, the learning of the weights included. | This setup uses no other machine to process the records. |
 | A Python function that BigQuery executes uses only the standard library of Python 3.11. | BigQuery receives the source of a Python function as one text, without packages. |
 <!-- /only -->
 <!-- only: console -->
@@ -1673,8 +1673,8 @@ setup, so a setup that lacks a decision skips its number.
 
 ### Decision 1: every step executes on BigQuery
 
-The records must stay in BigQuery, and some of the work is hard to express in SQL. So every job executes on BigQuery,
-and Python functions learn the model and choose the key plan. As a consequence, nothing outside
+In this setup the records are in BigQuery, and some of the work is hard to express in SQL. So every job executes on
+BigQuery, and Python functions learn the model and choose the key plan. As a consequence, nothing outside
 BigQuery needs to be operated. A Python function takes time to start, whatever its input
 ([performance](performance.md#what-more-slots-shorten)).
 Status: in effect. Source: commit f753e2c for the learning of the model, and `nayose/procedures.py` for the Python
@@ -1700,7 +1700,7 @@ nayose's tables are next to the external tables, which it never writes to. Statu
 
 ### Decision 4: clustered tables, and no cost tuning of the update
 
-<!-- only: jenkins -->A lookup reads five tables by one column, and an update also reads the key index by `key`.<!-- /only --><!-- only: console -->An update reads the key index by `key`, and the lookup of the planned setups reads five tables by one column.<!-- /only -->
+<!-- only: jenkins -->A lookup reads five tables by one column, and an update also reads the key index by `key`.<!-- /only --><!-- only: console -->An update reads the key index by `key`, and the lookup of the other setups reads five tables by one column.<!-- /only -->
 So the stage files cluster `records` and `gold` by `id`, `every_key` and `rule_keys` by `key`, and `name_counts` by
 `person_name`. Pull requests #299 and #301 reduced the bytes that an update reads. Commit 01a325c reverted both,
 because at a few million records they do not pay. Status: in effect. Source: the stage files and commit 01a325c.
@@ -1904,7 +1904,7 @@ which sends alerts at 50%, 90% and 100%.
 ### A diagram drawn by hand drifts away from the code
 
 A reader would trust a wrong picture. Review checks the diagrams. A test checks the lineage diagram, and another test
-checks that the document of the setup in use matches the template.
+checks that the tracked document matches the template.
 
 ### Technical debt
 

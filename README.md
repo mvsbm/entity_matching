@@ -14,20 +14,24 @@ A **field** is one fact in a record. nayose compares five kinds of field: names 
 customer numbers and birth dates. The records of one customer form an **entity**, which is the person or company
 behind them.
 
-nayose has four **setups**, which are ways to operate it, and only one of them is in use. That setup processes these
-data only inside BigQuery, in the dataset that holds the customer data. nayose never writes to the tables that hold the
-customer data, and it joins two records only when a person decides so.
+nayose has four **setups**, which are ways to operate it, and two of them are in use. The **BigQuery setup** processes
+these data inside BigQuery, in the dataset that holds the customer data. The **PC setup** processes them on a PC, from a
+file that holds a copy of the customer data. In both, nayose never changes the customer data, and it joins two records
+only when a person decides so.
 
 ## How nayose processes the data
 
-How do the data move from the source tables to the entities? In the setup in use, a user executes three SQL files, the
-**console scripts**, in the BigQuery console. The BigQuery console is the web page of Google Cloud where people write
-and execute SQL. Every step then executes inside the BigQuery dataset that holds the customer data. Each step writes its
-result as a table in that dataset, and these tables form a **run**.
+How do the data move from the customer data to the entities? Both setups execute the same SQL, so they take the same
+steps. Each step writes its result as a table, and these tables form a **run**. The two setups differ in where the
+records come from and where the run is.
+
+In the BigQuery setup, a user executes three SQL files, the **console scripts**, in the BigQuery console. The BigQuery
+console is the web page of Google Cloud where people write and execute SQL. Every step then executes inside the BigQuery
+dataset that holds the customer data, and the run stays in that dataset. The diagram shows this setup.
 
 ```mermaid
 ---
-title: "Data-flow diagram: how nayose processes the data"
+title: "Data-flow diagram: how nayose processes the data in BigQuery"
 ---
 flowchart LR
   subgraph dataset ["BigQuery dataset that holds the customer data"]
@@ -47,15 +51,19 @@ flowchart LR
   user -->|"Loads the decisions into given"| join
 ```
 
-First, `run.sql` copies the source columns of each record into the table `input_records`. Then five steps follow, and
-they need no examples of known matches.
+In the PC setup, a user starts each job on a PC with the command `python -m nayose`. The records come from a Parquet
+file, which has one row per record. DuckDB, a database that works inside the Python process, executes the SQL. The run
+stays in a folder on that PC, the **run folder**. The open pairs and people's decisions are Parquet files too.
+
+In BigQuery, `run.sql` first copies the source columns of each record into the table `input_records`. On a PC, nayose
+reads the file where it is. Then five steps follow, and they need no examples of known matches.
 
 1. **Standardize.** nayose writes each value in one form, so that one fact written in two ways compares equal. It
    treats a **dummy value**, which far more records share than one customer could, as missing. The table `records`
    holds the standardized fields.
 
    ```text
-   for each record of input_records:
+   for each record:
        if it has no ID, its ID is already in the run, or another row gives its ID with other fields:
            set the record aside in set_aside, with the reason, and skip it
        for each field, apply the field's own chain of steps, for example:
@@ -103,8 +111,8 @@ they need no examples of known matches.
 
 4. **Review.** People choose a **review threshold**, and nayose lists the **open pairs** at or above it in the table
    `matched`, with the values of both records. An open pair is a pair whose records are not one entity yet and that
-   nobody has called `no_match`. People look at the pairs in the BigQuery console. They load their decisions, `match`
-   or `no_match`, from a CSV file into the table `given`.
+   nobody has called `no_match`. People look at the pairs and decide each one, as `match` or `no_match`. In BigQuery,
+   they load their decisions from a CSV file into the table `given`.
 
    ```text
    for each pair of scored whose score >= the review threshold:
@@ -114,18 +122,22 @@ they need no examples of known matches.
    ```
 
 5. **Link.** nayose stores the decisions, and the records that `match` decisions connect form one entity. The table
-   `gold` holds each record's ID and the ID of its entity. Then the user drops the table `given`.
+   `gold` holds each record's ID and the ID of its entity. In BigQuery, the user then drops the table `given`.
 
 nayose never joins two records by itself, because only a `match` decision links them. The numbers 64, 2,000 and −3
 are settings in `nayose/config.toml`.
 
 ## Personal data
 
-Which personal data does nayose read, and where does it keep them? In the setup in use, nayose reads the source columns
-below from the external tables `ext_tbl_…`. It processes them only inside BigQuery, in the dataset `cif_dm_masked_data`
-of the project `aig-sonpo-data-x`. The dataset is in the region asia-northeast1, which is Tokyo ([BigQuery
-locations](https://cloud.google.com/bigquery/docs/locations)). The functions that nayose writes in Python and JavaScript
-execute inside BigQuery too.
+Which personal data does nayose read, and where does it keep them? Both setups read the source columns below, and each
+one keeps the data where it processes them:
+
+- **In BigQuery,** nayose reads the external tables `ext_tbl_…`. It processes them inside BigQuery, in the dataset
+  `cif_dm_masked_data` of the project `aig-sonpo-data-x`. The dataset is in the region asia-northeast1, which is Tokyo
+  ([BigQuery locations](https://cloud.google.com/bigquery/docs/locations)). The functions that nayose writes in Python
+  and JavaScript execute inside BigQuery too.
+- **On a PC,** nayose reads a Parquet file that holds a copy of the customer data. It processes the records on that PC,
+  and it sends them nowhere. It keeps them in the run folder and, while a job works, in temporary files of DuckDB.
 
 | Field | Source columns |
 |---|---|
@@ -140,10 +152,10 @@ nayose identifies each record by `CONT_ID`. It compares the other fields and bui
 `PERSON_ORG_CODE` says whether a name is a person's or a company's. The customer number is evidence only, and never a
 record's ID.
 
-nayose never writes to the source tables, and none of its tables has the name of a source table. The tables below hold
-values of these fields. The tables `every_key`, `planned_keys`, `cands`, `scored`, `model`, `fit` and `method` hold at
-most record IDs, hashes, scores and counts. `report_counts` is a temporary table, which disappears when the session
-that made it ends.
+nayose never writes to the source tables or to the Parquet file, and none of its tables has the name of a source table.
+The tables below hold values of these fields. The tables `every_key`, `planned_keys`, `cands`, `scored`, `model`, `fit`
+and `method` hold at most record IDs, hashes, scores and counts. `report_counts` is a temporary table, which disappears
+when the session that made it ends.
 
 | Table | What it holds |
 |---|---|
@@ -157,12 +169,18 @@ that made it ends.
 | `given`, `decisions` | They hold record IDs, people's decisions and their reasons. |
 | `gold` | It holds each record's ID and the ID of its entity. |
 
-Each table stays in the dataset until the user executes `run.sql` again. That creates every table anew, but it keeps
-people's decisions. When the user adds new records, they replace the rows of `input_records`.
+On a PC, the file `run.duckdb` of the run folder holds the same tables, apart from `input_records`, `given` and
+`matched`. There, `set_aside` holds every column of the Parquet file, even the columns that nayose does not read. The
+open pairs are Parquet files in the folder `matched/` of the run folder. A match works on a copy of `run.duckdb` in the
+PC's temporary folder, and it deletes the copy when it ends. On Windows, a lookup does so too.
 
-Each person reaches these tables with their own roles: *BigQuery User* on the project and *BigQuery Data Editor* on
-the dataset. The repository holds no customer record. Its file `nayose/config.toml` names the project, the dataset and
-the source columns.
+In BigQuery, each table stays in the dataset until the user executes `run.sql` again. That creates every table anew, but
+it keeps people's decisions. When the user adds new records, they replace the rows of `input_records`. On a PC, the run
+folder stays until the user deletes it, and a new build replaces `run.duckdb` but keeps people's decisions.
+
+Each person reaches the tables in BigQuery with their own roles: *BigQuery User* on the project and *BigQuery Data
+Editor* on the dataset. On a PC, whoever can open the run folder can read them. The repository holds no customer record.
+Its file `nayose/config.toml` names the project, the dataset and the source columns.
 
 ## Setups
 
@@ -173,12 +191,12 @@ is a set of tables in a BigQuery dataset or in a DuckDB file.
 | Setup | How the jobs start | Status | Page |
 |---|---|---|---|
 | BigQuery console | A user pastes the SQL files of `data/console/` into the BigQuery console. | In use | [Console guide](docs/console.md) |
-| PC | A user runs `python -m nayose` on a PC, and DuckDB executes the SQL. | Planned | [Operations](docs/operations.md#running-on-a-pc) |
+| PC | A user runs `python -m nayose` on a PC, and DuckDB executes the SQL. | In use | [Operations](docs/operations.md#running-on-a-pc) |
 | Jenkins | Jenkins deploys nayose to BigQuery and runs each job that a user starts. | Planned | [Operations](docs/operations.md) |
 | Dataform | A Dataform workflow executes the SQL files of `data/console/`. | Planned | [Dataform guide](docs/dataform.md) |
 
 The code of every setup is in this repository. Each setup has its own design document, which
-`python scripts/design.py SETUP` writes. The design document of the setup in use is
+`python scripts/design.py SETUP` writes. The repository holds the design document of the BigQuery setup,
 [architecture.md](docs/architecture.md).
 
 ## Which page to read
