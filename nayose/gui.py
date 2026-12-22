@@ -12,11 +12,6 @@ The page is gui.html. This file serves it and answers its calls (CALLS): each ta
   each answer, so a restart loses none, and applying it twice changes nothing (decide.sql).
 - The list of pairs is matched/review.parquet, which the match job writes. The files that people fill in by hand,
   matched/points-<threshold>.parquet, stay as they are.
-- A run keeps one address and one customer ID of a record, and two phones. The page shows every value a record holds:
-  it reads them from the run's own files, which sources.json names.
-
-Only this machine can use the page: the server listens on 127.0.0.1, and each request needs the token of the link it
-prints and a Host of this machine, so no other user and no web page elsewhere can call it.
 """
 
 import argparse
@@ -57,10 +52,7 @@ ANSWER = ("id_l", "id_r", "decision", "why", "name_l", "name_r")  # an answer's 
 FIELDS = (  # a file's fields, as the check of a file shows them
     "id",
     *(f for f in reporting.FIELDS if f not in ("full_name", "any_name")),
-    "other_phone",
 )
-# the fields that a record can hold several values of
-SEVERAL = ("address", "address_code", "postal_code", "phone", "customer_id")
 # The system's own window to choose a file, in a process of its own: tkinter must have a process's main thread
 CHOOSE = """
 import tkinter, tkinter.filedialog
@@ -150,7 +142,7 @@ class Gui(ThreadingHTTPServer):
 
     def state(self, _: Json) -> Json:
         """Return all that every page shows: the run in short, the job, the list of pairs and the answers."""
-        config, sources = method.config(), commands.sources(self.out)
+        config = method.config()
         return dict(
             folder=str(self.out),
             run=self.summary(),
@@ -158,7 +150,6 @@ class Gui(ThreadingHTTPServer):
             last=self.last_times(),
             listed=self.listed and dict(self.listed, stale=self.listed["run"] != self.stamp()),
             answers=list(self.answers.values()),
-            sources=dict(files=sources, missing=[f for f in sources if not Path(f).is_file()]),
             keep_from=config["score"]["keep_from"],
             at_least=config["lookup"]["at_least"],
             columns=[c for c in config["input"]["columns"] if c != config["input"]["id"]],
@@ -309,35 +300,6 @@ class Gui(ThreadingHTTPServer):
         file = self.out / ANSWERS
         return pq.read_table(file).to_pylist() if file.is_file() else []
 
-    # ---------- every value of a record ----------
-
-    def source(self, asked: Json) -> Json:
-        """Take the file or folder that the run was built from, where the run doesn't say or the file has moved."""
-        given = str(asked.get("path") or "").strip().strip('"')
-        files = [f.resolve() for f in commands.files(given)]
-        with self.opened() as engine:
-            some = [x for (x,) in engine.rows(f"SELECT id FROM records ORDER BY batch, id LIMIT {SHOWN}")]
-        if not self.read(files, some):
-            raise InputError(f"{given} holds none of the run's records", fix="choose the file the run was built from")
-        commands.keep_sources(self.out, [str(f) for f in files])
-        return dict(files=[str(f) for f in files])
-
-    def values(self, asked: Json) -> Json:
-        """Return every value that records hold of the fields SEVERAL, by record: see every_value."""
-        there = [Path(f) for f in commands.sources(self.out) if Path(f).is_file()]
-        ids = [str(x) for x in asked.get("ids") or []][: 2 * SHOWN]
-        return dict(values=self.read(there, ids) if there and ids else {})
-
-    def read(self, files: list[Path], ids: list[str]) -> dict[str, dict[str, list[str]]]:
-        """Return every_value of these records, without the run's dummy values."""
-        with self.opened() as engine:
-            dummies = {(field, value) for field, value in engine.rows("SELECT field, value FROM placeholders")}
-        try:
-            return every_value(files, ids, dummies)
-        except (duckdb.Error, pa.ArrowException, OSError) as e:
-            why = str(e).splitlines()[0]
-            raise InputError(f"the run's file can't be read: {why}", fix="choose the file again") from e
-
     # ---------- a record, and the entities ----------
 
     def look_up(self, asked: Json) -> Json:
@@ -412,8 +374,6 @@ CALLS: dict[str, Callable[[Gui, Json], Json]] = {
     "apply": Gui.apply,
     "pairs": Gui.pairs,
     "answer": Gui.answer,
-    "source": Gui.source,
-    "values": Gui.values,
     "lookup": Gui.look_up,
     "entity": Gui.entity,
     "entities": Gui.entities,
@@ -523,7 +483,9 @@ def entity_of(engine: DuckDB, entity: str) -> Json:
     of = "(SELECT id FROM gold WHERE entity = $entity)"
     records = dicts(
         engine.con,
-        "SELECT id, person_name, company_name, address, postal_code, phone, customer_id, birth_date "
+        "SELECT id, person_name, company_name, array_to_string(addresses, ' | ') AS address, "
+        "array_to_string(postal_codes, ' | ') AS postal_code, array_to_string(phones, ' | ') AS phone, "
+        "array_to_string(customer_ids, ' | ') AS customer_id, birth_date "
         f"FROM records WHERE id IN {of} ORDER BY id",
         dict(entity=entity),
     )
@@ -534,45 +496,6 @@ def entity_of(engine: DuckDB, entity: str) -> Json:
         dict(entity=entity),
     )
     return dict(entity=entity, records=records, decisions=decisions)
-
-
-def every_value(files: list[Path], ids: list[str], dummies: set[tuple[str, str]]) -> dict[str, dict[str, list[str]]]:
-    """Return the different values that each record holds in the fields SEVERAL, in the order of its lists.
-
-    A build reads the first item of each list. Here each item becomes a record of its own, so the mapping and
-    records.sql read and standardize it as they would the first. A dummy value of the run is left out. O(N) to find the
-    records in the files, plus their items.
-    """
-    inputs, engine = method.config()["input"], DuckDB()
-    key, lists = inputs["id"], inputs["lists"]
-    try:
-        engine.read_parquet("given", files, inputs["columns"], inputs["lists"])
-        named = f"CAST({key} AS VARCHAR)"
-        engine.con.execute(
-            f"CREATE TEMP TABLE held AS SELECT {', '.join(inputs['columns'])} FROM given "
-            f"WHERE {named} IN (SELECT UNNEST($ids))",
-            dict(ids=ids),
-        )
-        longest = ", ".join(f"COALESCE(LEN({c}), 0)" for c in lists)
-        item = ", ".join(f"[{c}[i]] AS {c}" for c in lists)
-        numbered = f"{named} || '#' || LPAD(CAST(i AS VARCHAR), 6, '0') AS {key}"
-        engine.con.execute(
-            f"CREATE TEMP TABLE input AS SELECT * REPLACE ({numbered}, {item}) "
-            f"FROM held, range(1, GREATEST(1, {longest}) + 1) AS r(i)"
-        )
-        nayose.stage(engine, "functions")
-        nayose.stage(engine, "mapping", **method.values_of("mapping"))
-        nayose.stage(engine, "records", **method.values_of("records"))
-        rows = engine.rows(f"SELECT id, {', '.join(SEVERAL)} FROM records ORDER BY id")
-    finally:
-        engine.close()
-    held: dict[str, dict[str, list[str]]] = {}
-    for item_id, *fields in rows:
-        of = held.setdefault(item_id.rpartition("#")[0], {field: [] for field in SEVERAL})
-        for field, value in zip(SEVERAL, fields, strict=True):
-            if value and value not in of[field] and (field, value) not in dummies:
-                of[field].append(value)
-    return held
 
 
 def file_checked(given: list[Path]) -> Json:
@@ -591,9 +514,10 @@ def file_checked(given: list[Path]) -> Json:
         engine.con.execute("ALTER TABLE first_rows RENAME TO input")
         nayose.stage(engine, "functions")
         nayose.stage(engine, "mapping", **method.values_of("mapping"))
-        counts = ", ".join(f"COUNT({f}), ANY_VALUE({f})" for f in FIELDS)
-        rows, repeated, *fields = engine.con.execute(
-            f"SELECT COUNT(*), COUNT(id) - COUNT(DISTINCT id), {counts} FROM {method.MAPPED}"
+        # a record has a row for each item of its lists: a field is filled where any of them fills it
+        counts = ", ".join(f"COUNT(DISTINCT IF({f} IS NULL, NULL, id)), ANY_VALUE({f})" for f in FIELDS)
+        rows, ids, *fields = engine.con.execute(
+            f"SELECT COUNT(IF(item = 0, 1, NULL)), COUNT(IF(item = 0, id, NULL)), {counts} FROM {method.MAPPED}"
         ).fetchall()[0]
     finally:
         engine.close()
@@ -602,7 +526,7 @@ def file_checked(given: list[Path]) -> Json:
         columns=held,
         unread=[c for c in held if c not in inputs["columns"]],
         rows=rows,
-        repeated=repeated,
+        repeated=ids - fields[0],  # the first field is the ID
         fields={f: dict(filled=n, example=x) for f, n, x in zip(FIELDS, fields[::2], fields[1::2], strict=True)},
     )
 

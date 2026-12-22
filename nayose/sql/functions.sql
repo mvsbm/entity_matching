@@ -18,6 +18,8 @@
 -- 2. The model's comparisons, which the fit (stage 2) and the scores call. Each compares two records on its fields,
 --    and takes both records whole, as rows (x and y). Each returns a gamma, the level the pair lands in. The level is
 --    -1 if either side is missing. The other levels count down from the highest to 0, the else level.
+--    A record can hold several phones, addresses and customer IDs, each field's as a list. A pair's level is then the
+--    best that any value of one record reaches with any value of the other, so the order of a list says nothing.
 --    The cl_*_cut functions compare by character (engines.py). In BigQuery they run as JavaScript, or as BigQuery's
 --    own EDIT_DISTANCE for Levenshtein. Damerau–Levenshtein with a threshold below 2, which the birth date and the
 --    customer ID ask, runs as SQL (procedures.py's ONE_EDIT). In DuckDB they run as DuckDB's own functions if both
@@ -212,25 +214,33 @@ CREATE OR REPLACE TEMP FUNCTION gamma_company(x ANY TYPE, y ANY TYPE) AS (
   END
 );
 
--- address_close is TRUE if two addresses are two edits apart at most (Levenshtein). The costliest test runs last.
+-- shares is TRUE if two lists hold a value in common.
+CREATE OR REPLACE TEMP FUNCTION shares(a ANY TYPE, b ANY TYPE) AS (
+  EXISTS (SELECT 1 FROM UNNEST(a) AS v WHERE v IN UNNEST(b))
+);
+
+-- both_hold is TRUE if both lists hold a value.
+CREATE OR REPLACE TEMP FUNCTION both_hold(a ANY TYPE, b ANY TYPE) AS (ARRAY_LENGTH(a) > 0 AND ARRAY_LENGTH(b) > 0);
+
+-- address_close is TRUE if an address of each record are two edits apart at most (Levenshtein). The costliest test runs
+-- last.
 CREATE OR REPLACE TEMP FUNCTION address_close(x ANY TYPE, y ANY TYPE) AS (
-  CASE
-    WHEN x.address__address IS NULL OR y.address__address IS NULL
-      OR ABS(LENGTH(x.address__address) - LENGTH(y.address__address)) > 2 THEN FALSE
-    ELSE cl_levenshtein_cut(x.address__address, y.address__address, 2) <= 2
-  END
+  EXISTS (SELECT 1 FROM UNNEST(x.addresses__address) AS p, UNNEST(y.addresses__address) AS q
+          WHERE CASE WHEN ABS(LENGTH(p) - LENGTH(q)) > 2 THEN FALSE ELSE cl_levenshtein_cut(p, q, 2) <= 2 END)
 );
 
 -- The comparison address is missing only if the address code, the address and the postal code are each missing on
--- one side or both. The address is the one compared (address__address), so a prefecture alone is missing.
+-- one side or both. The address is the one compared (addresses__address), so a prefecture alone is missing. Each level
+-- tests one part of the addresses, so no level joins the parts of two addresses.
 CREATE OR REPLACE TEMP FUNCTION gamma_address(x ANY TYPE, y ANY TYPE) AS (
   CASE
-    WHEN (x.address_code IS NULL OR y.address_code IS NULL)
-      AND (x.address__address IS NULL OR y.address__address IS NULL)
-      AND (x.postal_code IS NULL OR y.postal_code IS NULL) THEN -1
-    WHEN x.address_code = y.address_code OR x.address__address = y.address__address THEN 3          -- same address
+    WHEN NOT both_hold(x.address_codes, y.address_codes)
+      AND NOT both_hold(x.addresses__address, y.addresses__address)
+      AND NOT both_hold(x.postal_codes, y.postal_codes) THEN -1
+    WHEN shares(x.address_codes, y.address_codes)
+      OR shares(x.addresses__address, y.addresses__address) THEN 3                                   -- same address
     WHEN address_close(x, y) THEN 2                                                                  -- address close
-    WHEN x.postal_code = y.postal_code THEN 1                                                        -- same postal
+    WHEN shares(x.postal_codes, y.postal_codes) THEN 1                                               -- same postal
     ELSE 0
   END
 );
@@ -250,27 +260,31 @@ CREATE OR REPLACE TEMP FUNCTION may_be_one_edit(a STRING, b STRING) AS (
 -- pads the shorter value at its end. cif and birth use Damerau–Levenshtein, which also counts two swapped neighbours
 -- as one edit. Each test has its own CASE branch, because both engines try a CASE's branches in order. So the
 -- distance is computed only if the cheaper tests don't settle the level.
--- phone also has another number: the two records' first numbers differ, but a number of one's phone list (its first
--- or its other) is one of the other's. A record whose first number is missing is missing, its other number aside
--- (shortcut: records.sql reads a placeholder first number as missing, so a real other number behind it compares as
--- nothing; map the list so that its first number is a real one to compare it).
+-- phone_one_off and cif_one_off are TRUE if a value of each list are one digit off.
+CREATE OR REPLACE TEMP FUNCTION phone_one_off(a ANY TYPE, b ANY TYPE) AS (
+  EXISTS (SELECT 1 FROM UNNEST(a) AS p, UNNEST(b) AS q
+          WHERE CASE WHEN NOT may_be_one_edit(p, q) THEN FALSE ELSE cl_hamming_cut(p, q, 1) <= 1 END)
+);
+
+CREATE OR REPLACE TEMP FUNCTION cif_one_off(a ANY TYPE, b ANY TYPE) AS (
+  EXISTS (SELECT 1 FROM UNNEST(a) AS p, UNNEST(b) AS q
+          WHERE CASE WHEN NOT may_be_one_edit(p, q) THEN FALSE ELSE cl_damerau_levenshtein_cut(p, q, 1) <= 1 END)
+);
+
 CREATE OR REPLACE TEMP FUNCTION gamma_phone(x ANY TYPE, y ANY TYPE) AS (
   CASE
-    WHEN x.phone IS NULL OR y.phone IS NULL THEN -1
-    WHEN x.phone = y.phone THEN 3                                                                      -- exact
-    WHEN x.phone = y.other_phone OR x.other_phone IN (y.phone, y.other_phone) THEN 2                  -- another number
-    WHEN NOT may_be_one_edit(x.phone, y.phone) THEN 0
-    WHEN cl_hamming_cut(x.phone, y.phone, 1) <= 1 THEN 1                                               -- one digit off
+    WHEN NOT both_hold(x.phones, y.phones) THEN -1
+    WHEN shares(x.phones, y.phones) THEN 2                                                             -- exact
+    WHEN phone_one_off(x.phones, y.phones) THEN 1                                                      -- one digit off
     ELSE 0
   END
 );
 
 CREATE OR REPLACE TEMP FUNCTION gamma_cif(x ANY TYPE, y ANY TYPE) AS (
   CASE
-    WHEN x.customer_id IS NULL OR y.customer_id IS NULL THEN -1
-    WHEN x.customer_id = y.customer_id THEN 2                                                          -- exact
-    WHEN NOT may_be_one_edit(x.customer_id, y.customer_id) THEN 0
-    WHEN cl_damerau_levenshtein_cut(x.customer_id, y.customer_id, 1) <= 1 THEN 1                      -- one digit off
+    WHEN NOT both_hold(x.customer_ids, y.customer_ids) THEN -1
+    WHEN shares(x.customer_ids, y.customer_ids) THEN 2                                                 -- exact
+    WHEN cif_one_off(x.customer_ids, y.customer_ids) THEN 1                                            -- one digit off
     ELSE 0
   END
 );
@@ -289,11 +303,11 @@ CREATE OR REPLACE TEMP FUNCTION gamma_birth(x ANY TYPE, y ANY TYPE) AS (
 -- ---------- 3. The rules' fuzzy tests (score.sql) ----------
 
 -- near_name is TRUE if two persons' folded names are at most two edits apart (Damerau–Levenshtein). near_company is
--- TRUE if two companies' names are at most one edit apart (Levenshtein). near_address is TRUE if two addresses score
--- 0.9 or more by Jaro–Winkler, and near_phone if two phones are one digit off (Hamming). Each tests equality first,
--- then the lengths (near_address skips them), and calls the distance last. near_name compares the one-byte copies if
--- both names have one. Each test has its own CASE branch, so the distance is computed only if the cheaper tests don't
--- settle the answer.
+-- TRUE if two companies' names are at most one edit apart (Levenshtein). near_address is TRUE if an address of each
+-- record score 0.9 or more by Jaro–Winkler, and near_phone if a phone of each are one digit off at most (Hamming).
+-- Each tests equality first, then the lengths (near_address skips them), and calls the distance last. near_name
+-- compares the one-byte copies if both names have one. Each test has its own CASE branch, so the distance is computed
+-- only if the cheaper tests don't settle the answer.
 CREATE OR REPLACE TEMP FUNCTION near_name(x ANY TYPE, y ANY TYPE) AS (
   CASE
     WHEN x.person_name__kana_fold IS NULL OR y.person_name__kana_fold IS NULL THEN FALSE
@@ -319,19 +333,14 @@ CREATE OR REPLACE TEMP FUNCTION near_company(x ANY TYPE, y ANY TYPE) AS (
 
 CREATE OR REPLACE TEMP FUNCTION near_address(x ANY TYPE, y ANY TYPE) AS (
   CASE
-    WHEN x.address__address IS NULL OR y.address__address IS NULL THEN FALSE
-    WHEN x.address__address = y.address__address THEN TRUE
-    ELSE cl_jaro_winkler_cut(x.address__address, y.address__address, CAST(0.9 AS FLOAT64)) >= CAST(0.9 AS FLOAT64)
+    WHEN shares(x.addresses__address, y.addresses__address) THEN TRUE
+    ELSE EXISTS (SELECT 1 FROM UNNEST(x.addresses__address) AS p, UNNEST(y.addresses__address) AS q
+                 WHERE cl_jaro_winkler_cut(p, q, CAST(0.9 AS FLOAT64)) >= CAST(0.9 AS FLOAT64))
   END
 );
 
 CREATE OR REPLACE TEMP FUNCTION near_phone(x ANY TYPE, y ANY TYPE) AS (
-  CASE
-    WHEN x.phone IS NULL OR y.phone IS NULL THEN FALSE
-    WHEN x.phone = y.phone THEN TRUE
-    WHEN NOT may_be_one_edit(x.phone, y.phone) THEN FALSE
-    ELSE cl_hamming_cut(x.phone, y.phone, 1) <= 1
-  END
+  CASE WHEN shares(x.phones, y.phones) THEN TRUE ELSE phone_one_off(x.phones, y.phones) END
 );
 
 
@@ -339,3 +348,6 @@ CREATE OR REPLACE TEMP FUNCTION near_phone(x ANY TYPE, y ANY TYPE) AS (
 
 -- pairs_of(n) returns the number of pairs that n records make, n(n − 1)/2.
 CREATE OR REPLACE TEMP FUNCTION pairs_of(n INT64) AS (DIV(n * (n - 1), 2));
+
+-- shown_list writes a list as people read it: its values in order, with a bar between them, or NULL if it holds none.
+CREATE OR REPLACE TEMP FUNCTION shown_list(a ANY TYPE) AS (NULLIF(ARRAY_TO_STRING(a, ' | '), ''));

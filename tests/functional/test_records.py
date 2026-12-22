@@ -1,6 +1,7 @@
 """Stage 1 on customers written by hand (mapping.sql, records.sql, and functions.sql's read_value): what each raw value
 is read as, which rows are set aside, and which values too many records hold to say anything."""
 
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -247,7 +248,7 @@ def test_every_field_of_the_mixed_batch_is_as_recorded(mixed: DuckDB) -> None:
 @pytest.mark.parametrize(
     ("record", "field", "value"),
     [
-        pytest.param("00000", "address__address", "千代田区丸の内1-1-1", id="an address's numbers joined"),
+        pytest.param("00000", "addresses__address", ["千代田区丸の内1-1-1"], id="an address's numbers joined"),
         pytest.param("00300", "person_name", "スズキハナコ", id="the next column where one is blank, in katakana"),
         pytest.param("00301", "person_name", "タナカイチロウ", id="a name's halves joined, in full width"),
         pytest.param("00302", "company_name", "株式会社ヤマダショウジ", id="an organization's name"),
@@ -256,7 +257,7 @@ def test_every_field_of_the_mixed_batch_is_as_recorded(mixed: DuckDB) -> None:
         pytest.param("00303", "company_name", None, id="a person's name is no company's"),
     ],
 )
-def test_a_field_of_the_mixed_batch(mixed: DuckDB, record: str, field: str, value: str | None) -> None:
+def test_a_field_of_the_mixed_batch(mixed: DuckDB, record: str, field: str, value: object) -> None:
     assert fields_of(mixed, field)[record] == (value,)
 
 
@@ -373,6 +374,23 @@ def test_a_placeholder_stays_one_though_later_batches_raise_the_bar(tmp_path: Pa
     assert placeholders(records_of(tmp_path, first, later)) == [("phone", "1111", 150)]
 
 
+def test_a_dummy_phone_is_no_evidence_wherever_a_list_holds_it(tmp_path: Path) -> None:
+    """The first batch holds 0000 on 60 records, too few to blank it. The update brings the rest, and blanks both's."""
+    own = [f"{i + 1:04d}" for i in range(3000)]
+    lists = [[own[i], "0000"] if i % 2 else ["0000", own[i]] for i in range(60, 2760)]
+    path = tmp_path / "in.parquet"
+    engine = DuckDB()
+    for batch in ([["0000", x] for x in own[:60]], lists):
+        ids = [f"{len(batch)}-{i}" for i in range(len(batch))]
+        names = [f"サトウ{i}" for i in ids]
+        pq.write_table(pa.table({"CONT_ID": ids, "FULL_NAME_KANA": names, "PHONE_NUM_4": batch}), path)
+        nayose.records(engine, [path])
+
+    assert placeholders(engine) == [("phone", "0000", 2760)]
+    assert engine.rows("SELECT ARRAY_LENGTH(phones), COUNT(*) FROM records GROUP BY 1") == [(1, 2760)]
+    assert fields_of(engine, "phone", "phones")["60-7"] == ("0008", ["0008"])
+
+
 def test_a_dummy_company_name_leaves_the_person_s_own(tmp_path: Path) -> None:
     companies = [customer(i, NYS_CNV_O_NAME_KANA=f"カブシキガイシャヤマダ{i}") for i in range(300)]
     people = [customer(i, FULL_NAME_KANA=f"スズキ{i}", NYS_CNV_O_NAME_KANA="ダミーショウジ") for i in range(300, 380)]
@@ -439,14 +457,57 @@ def as_prod_writes_it(tmp_path_factory: pytest.TempPathFactory) -> DuckDB:
     return engine
 
 
-def test_a_list_of_phones_gives_its_first_number_and_another_one(as_prod_writes_it: DuckDB) -> None:
-    assert fields_of(as_prod_writes_it, "phone", "other_phone") == {
-        "1": ("09012345678", None),
-        "2": ("0312345678", "0398765432"),
-        "3": (None, None),
-        "4": (None, None),
-        "5": ("0312345678", None),
+def test_a_record_holds_each_number_of_its_list_once_in_its_order(as_prod_writes_it: DuckDB) -> None:
+    assert fields_of(as_prod_writes_it, "phone", "phones") == {
+        "1": ("09012345678", ["09012345678"]),
+        "2": ("0312345678", ["0312345678", "0398765432"]),
+        "3": (None, []),
+        "4": (None, []),
+        "5": ("0312345678", ["0312345678"]),
     }
+
+
+def records_in(folder: Path, **columns: Sequence[object]) -> DuckDB:
+    """Return the run of a file of these columns."""
+    pq.write_table(pa.table(columns), folder / "in.parquet")
+    engine = DuckDB()
+    nayose.records(engine, [folder / "in.parquet"])
+    return engine
+
+
+def test_an_item_of_each_address_column_is_one_address(tmp_path: Path) -> None:
+    """The address as typed stands in for a standard one that the same address lacks, not for another address's."""
+    engine = records_in(
+        tmp_path,
+        CONT_ID=["1"],
+        STD_ADDRESS=[[None, "大阪府大阪市北区梅田2-2"]],
+        ORIGINAL_ADDRESS=[["東京都港区芝1-1", "梅田2-2"]],
+        POST_CD=[["1050014", None]],
+    )
+
+    held = fields_of(engine, "addresses", "postal_codes")
+
+    assert held["1"] == (["東京都港区芝1-1", "大阪府大阪市北区梅田2-2"], ["1050014"])
+
+
+def test_the_last_four_digits_stand_in_only_for_a_record_without_a_whole_number(tmp_path: Path) -> None:
+    engine = records_in(
+        tmp_path,
+        CONT_ID=["1", "2"],
+        PHONE_NUM=[["0312345678", None], None],
+        PHONE_NUM_4=[["5678", "4321"], ["5678", "4321"]],
+    )
+
+    assert fields_of(engine, "phones") == {"1": (["0312345678"],), "2": (["5678", "4321"],)}
+
+
+def test_two_rows_of_an_id_are_one_record_only_if_their_lists_are_the_same(tmp_path: Path) -> None:
+    lists = [["0311111111"], ["0311111111"], ["0322222222"], ["0322222222", "0333333333"], ["0344444444"]]
+
+    engine = records_in(tmp_path, CONT_ID=["1", "1", "2", "2", "3"], PHONE_NUM=lists)
+
+    assert fields_of(engine, "phones") == {"1": (["0311111111"],), "3": (["0344444444"],)}
+    assert engine.rows("SELECT CONT_ID, reason FROM set_aside") == [("2", "the same ID with different content")] * 2
 
 
 def test_a_list_s_number_is_read_as_text_and_a_plain_value_as_a_list_of_one(as_prod_writes_it: DuckDB) -> None:
@@ -471,7 +532,7 @@ def test_a_generated_record_holds_its_current_value_among_the_others(tmp_path: P
     several.df.to_parquet(tmp_path / "in.parquet", index=False)
     engine = DuckDB()
     nayose.records(engine, [tmp_path / "in.parquet"])
-    assert engine.value("SELECT COUNT(other_phone) FROM records") > 0
+    assert engine.value("SELECT MAX(ARRAY_LENGTH(phones)) FROM records") > 1
 
 
 def test_a_name_goes_to_its_own_field_whichever_column_holds_it(as_prod_writes_it: DuckDB) -> None:

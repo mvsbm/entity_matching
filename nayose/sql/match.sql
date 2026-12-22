@@ -36,8 +36,8 @@ CREATE OR REPLACE TEMP FUNCTION two_edits_apart(a STRING, b STRING) AS (
 
 CREATE OR REPLACE TEMP FUNCTION household(x ANY TYPE, y ANY TYPE) AS (
   CASE
-    WHEN NOT COALESCE(x.address_code = y.address_code OR x.address__address = y.address__address
-                      OR x.phone = y.phone, FALSE) THEN FALSE
+    WHEN NOT (shares(x.address_codes, y.address_codes) OR shares(x.addresses__address, y.addresses__address)
+              OR shares(x.phones, y.phones)) THEN FALSE
     WHEN two_edits_apart(x.given_name__kana_fold, y.given_name__kana_fold) THEN TRUE
     WHEN two_edits_apart(x.birth_date, y.birth_date) THEN TRUE
     WHEN x.person_name__kana_fold_long_vowel_last3 IS NULL OR y.person_name__kana_fold_long_vowel_last3 IS NULL
@@ -57,8 +57,8 @@ UNION ALL SELECT DISTINCT comparison, -1, 'missing', CAST(0 AS FLOAT64) FROM mod
 -- passed to a function is billed whole.
 CREATE OR REPLACE TABLE matched AS
 WITH pair_records AS (
-  SELECT id, person_name, given_name, company_name, address_code, address, postal_code, phone, customer_id, birth_date,
-         address__address, given_name__kana_fold, person_name__kana_fold_long_vowel_last3, entity
+  SELECT id, person_name, given_name, company_name, address_codes, addresses, postal_codes, phones, customer_ids,
+         birth_date, addresses__address, given_name__kana_fold, person_name__kana_fold_long_vowel_last3, entity
   FROM records JOIN gold USING (id)
 )
 SELECT
@@ -68,9 +68,11 @@ SELECT
   x.person_name AS person_name_l, y.person_name AS person_name_r,
   x.given_name AS given_name_l, y.given_name AS given_name_r,
   x.company_name AS company_name_l, y.company_name AS company_name_r,
-  x.address_code AS address_code_l, y.address_code AS address_code_r,
-  x.address AS address_l, y.address AS address_r, x.postal_code AS postal_code_l, y.postal_code AS postal_code_r,
-  x.phone AS phone_l, y.phone AS phone_r, x.customer_id AS customer_id_l, y.customer_id AS customer_id_r,
+  shown_list(x.address_codes) AS address_code_l, shown_list(y.address_codes) AS address_code_r,
+  shown_list(x.addresses) AS address_l, shown_list(y.addresses) AS address_r,
+  shown_list(x.postal_codes) AS postal_code_l, shown_list(y.postal_codes) AS postal_code_r,
+  shown_list(x.phones) AS phone_l, shown_list(y.phones) AS phone_r,
+  shown_list(x.customer_ids) AS customer_id_l, shown_list(y.customer_ids) AS customer_id_r,
   x.birth_date AS birth_date_l, y.birth_date AS birth_date_r,
   nm.label AS name, nm.bits AS name_bits, c.label AS company, c.bits AS company_bits,
   a.label AS address, a.bits AS address_bits, p.label AS phone, p.bits AS phone_bits,

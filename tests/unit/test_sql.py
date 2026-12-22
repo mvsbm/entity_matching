@@ -47,6 +47,14 @@ def test_a_form_duckdb_would_answer_otherwise_is_refused_by_name(sql: str, named
         ),
         pytest.param("SELECT ARRAY_TO_STRING(['a', NULL, 'b'], ' + ')", [("a + b",)], id="a NULL isn't joined"),
         pytest.param("SELECT 3 * DIV(5 * 5 - 9, 2)", [(24,)], id="DIV takes its sides whole"),
+        pytest.param(
+            "SELECT id, EXISTS (SELECT 1 FROM UNNEST(a) AS p WHERE p IN UNNEST(b)), "
+            "EXISTS (SELECT 1 FROM UNNEST(a) AS p, UNNEST(b) AS q WHERE DIV(p, 2) = DIV(q, 2) AND p <> q) "
+            "FROM UNNEST([STRUCT(1 AS id, [1, 4] AS a, [9, 4] AS b), STRUCT(2, [1, 4], [5]), "
+            "STRUCT(3, [1], ARRAY<INT64>[]), STRUCT(4, CAST(NULL AS ARRAY<INT64>), [1])]) ORDER BY id",
+            [(1, True, False), (2, False, True), (3, False, False), (4, False, False)],
+            id="an EXISTS over the items of lists",
+        ),
         pytest.param("SELECT DIV(DIV(7 - 1, 2), 2)", [(1,)], id="a DIV in a DIV"),
         pytest.param(
             "SELECT i, x FROM UNNEST(['a', 'b']) AS x WITH OFFSET AS i ORDER BY i",

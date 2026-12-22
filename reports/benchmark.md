@@ -48,6 +48,6 @@ limit: nayose's default (a quarter of the machine's memory). Above 60,000 entiti
 | records | recall | false_merges | fp_rate_at_most | false_links | model_links | expected_false |
 | --- | --- | --- | --- | --- | --- | --- |
 | 13019 | 0.4893 | 2 | 0.50% | 1 | 1425 | 1.84 |
-| 25947 | 0.4944 | 0 | 0.13% | 0 | 2798 | 3.92 |
+| 25947 | 0.4944 | 0 | 0.13% | 0 | 2798 | 3.93 |
 | 52115 | 0.4886 | 14 | 0.40% | 11 | 5746 | 9.07 |
 | 77926 | 0.4774 | 20 | 0.37% | 15 | 8219 | 11.87 |

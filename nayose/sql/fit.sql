@@ -45,15 +45,15 @@ CREATE OR REPLACE VIEW compared AS
 SELECT
   id, person_name, full_name, given_name__kana_fold, person_name__kana_fold, person_name__kana_fold_long_vowel,
   person_name__kana_fold_one_byte, person_name__kana_fold_letters_lo, person_name__kana_fold_letters_hi,
-  company_name, company_name__nfkc_strip_legal_form_kana_fold, address_code, address__address, postal_code, phone,
-  other_phone, customer_id, birth_date
+  company_name, company_name__nfkc_strip_legal_form_kana_fold, address_codes, addresses__address, postal_codes, phones,
+  customer_ids, birth_date
 FROM records;
 
 -- A build given a model (@refit false) learns none, so its sample is empty.
 CREATE OR REPLACE TEMP TABLE fit_sample AS
 SELECT compared.* FROM compared
 JOIN (SELECT id FROM records WHERE @refit
-      ORDER BY er_hash(COALESCE(postal_code__first3, person_name__kana_fold,
+      ORDER BY er_hash(COALESCE(SUBSTR(postal_code, 1, 3), person_name__kana_fold,
                                 company_name__nfkc_strip_legal_form_kana_fold)), er_hash(id)
       LIMIT @fit_records)
   USING (id);
@@ -78,9 +78,10 @@ SELECT scope, f.comparison, f.mask, COUNT(*) AS n
 FROM u_records, UNNEST([
   STRUCT('name' AS comparison, IF(person_name IS NULL, 0, 1) AS mask),
   STRUCT('company', IF(company_name__nfkc_strip_legal_form_kana_fold IS NULL, 0, 1)),
-  STRUCT('address', IF(address_code IS NULL, 0, 1) + IF(address__address IS NULL, 0, 2) + IF(postal_code IS NULL, 0, 4)),
-  STRUCT('phone', IF(phone IS NULL, 0, 1)),
-  STRUCT('cif', IF(customer_id IS NULL, 0, 1)),
+  STRUCT('address', IF(ARRAY_LENGTH(address_codes) = 0, 0, 1) + IF(ARRAY_LENGTH(addresses__address) = 0, 0, 2)
+                    + IF(ARRAY_LENGTH(postal_codes) = 0, 0, 4)),
+  STRUCT('phone', IF(ARRAY_LENGTH(phones) = 0, 0, 1)),
+  STRUCT('cif', IF(ARRAY_LENGTH(customer_ids) = 0, 0, 1)),
   STRUCT('birth', IF(birth_date IS NULL, 0, 1))
 ]) AS f
 GROUP BY scope, f.comparison, f.mask;
@@ -101,41 +102,74 @@ JOIN all_pairs USING (scope) LEFT JOIN missing USING (scope, comparison);
 -- 2b. u_counted counts each comparison's equality levels, up to its first fuzzy level. The pairs equal on a set of
 --     columns, all filled, number Σ n(n−1)/2, with n the number of records holding each combination of values. A
 --     level that follows others counts only the pairs equal on it and on no level before it. Address's 'same address'
---     level counts the pairs equal on the address code or on the address. Phone's 'another number' counts the pairs
---     that share a number of their phone lists, first or other (each number's holders, n of them, make n(n−1)/2; a
---     pair that shares both its numbers holds the same two, and is taken away once), less those equal on the first.
+--     level counts the pairs equal on the address code or on the address.
 --     All come by inclusion–exclusion: equal_on names what a term's pairs are equal on, and sign adds or takes away
 --     the term.
+--     A record counts at each value it holds, so a pair that shares several values of a field is counted several
+--     times. Both of its records then hold several. counted_again joins those records alone, and takes the extra
+--     counts away. A pair that shares c codes and a addresses is counted c + a - c·a times, and any other field's c
+--     times.
+--     shortcut: a value that @oversized of those records or more hold is left out of counted_again, so its pairs may
+--     stay counted twice.
 CREATE OR REPLACE TEMP TABLE u_counted AS
-WITH u_records AS (SELECT 'sample' AS scope, * FROM fit_sample UNION ALL SELECT 'file', * FROM compared)
-SELECT scope, comparison, label, SUM(sign * pairs_of(n)) AS pairs
-FROM (
-  SELECT scope, f.comparison, f.label, f.sign, f.equal_on, f.value, COUNT(*) AS n
+WITH u_records AS (SELECT 'sample' AS scope, * FROM fit_sample UNION ALL SELECT 'file', * FROM compared),
+held AS (  -- each record's value for each term of the sums
+  SELECT scope, f.comparison, f.label, f.sign, f.equal_on, value
   FROM u_records, UNNEST([
-    STRUCT('name' AS comparison, 'exact' AS label, 1 AS sign, 'name' AS equal_on, person_name AS value),
-    STRUCT('name', 'fold exact', 1, 'fold', person_name__kana_fold),
-    STRUCT('name', 'fold exact', -1, 'name, fold', person_name || CHR(31) || person_name__kana_fold),
-    STRUCT('name', 'same reading', 1, 'reading', person_name__kana_fold_long_vowel),
-    STRUCT('name', 'same reading', -1, 'name, reading', person_name || CHR(31) || person_name__kana_fold_long_vowel),
+    STRUCT('name' AS comparison, 'exact' AS label, 1 AS sign, 'name' AS equal_on, [person_name] AS items),
+    STRUCT('name', 'fold exact', 1, 'fold', [person_name__kana_fold]),
+    STRUCT('name', 'fold exact', -1, 'name, fold', [person_name || CHR(31) || person_name__kana_fold]),
+    STRUCT('name', 'same reading', 1, 'reading', [person_name__kana_fold_long_vowel]),
+    STRUCT('name', 'same reading', -1, 'name, reading',
+           [person_name || CHR(31) || person_name__kana_fold_long_vowel]),
     STRUCT('name', 'same reading', -1, 'fold, reading',
-           person_name__kana_fold || CHR(31) || person_name__kana_fold_long_vowel),
+           [person_name__kana_fold || CHR(31) || person_name__kana_fold_long_vowel]),
     STRUCT('name', 'same reading', 1, 'name, fold, reading',
-           person_name || CHR(31) || person_name__kana_fold || CHR(31) || person_name__kana_fold_long_vowel),
-    STRUCT('company', 'exact', 1, 'company', company_name__nfkc_strip_legal_form_kana_fold),
-    STRUCT('address', 'same address', 1, 'code', address_code),
-    STRUCT('address', 'same address', 1, 'address', address__address),
-    STRUCT('address', 'same address', -1, 'code, address', address_code || CHR(31) || address__address),
-    STRUCT('phone', 'exact', 1, 'first', phone),
-    STRUCT('phone', 'another number', 1, 'a number', phone),
-    STRUCT('phone', 'another number', 1, 'a number', IF(phone IS NULL, NULL, other_phone)),
-    STRUCT('phone', 'another number', -1, 'both', IF(phone < other_phone, phone || CHR(31) || other_phone,
-                                                     other_phone || CHR(31) || phone)),
-    STRUCT('phone', 'another number', -1, 'first', phone),
-    STRUCT('cif', 'exact', 1, 'cif', customer_id),
-    STRUCT('birth', 'exact', 1, 'birth', birth_date)
-  ]) AS f
-  WHERE f.value IS NOT NULL
-  GROUP BY scope, f.comparison, f.label, f.sign, f.equal_on, f.value
+           [person_name || CHR(31) || person_name__kana_fold || CHR(31) || person_name__kana_fold_long_vowel]),
+    STRUCT('company', 'exact', 1, 'company', [company_name__nfkc_strip_legal_form_kana_fold]),
+    STRUCT('address', 'same address', 1, 'code', address_codes),
+    STRUCT('address', 'same address', 1, 'address', addresses__address),
+    STRUCT('phone', 'exact', 1, 'phone', phones),
+    STRUCT('cif', 'exact', 1, 'cif', customer_ids),
+    STRUCT('birth', 'exact', 1, 'birth', [birth_date])
+  ]) AS f, UNNEST(f.items) AS value
+  WHERE value IS NOT NULL
+  UNION ALL
+  SELECT scope, 'address', 'same address', -1, 'code, address', code || CHR(31) || address
+  FROM u_records, UNNEST(address_codes) AS code, UNNEST(addresses__address) AS address
+),
+several AS (  -- the values of the records that hold several
+  SELECT scope, f.comparison, f.label, f.equal_on, value, id
+  FROM u_records, UNNEST([
+    STRUCT('address' AS comparison, 'same address' AS label, 'code' AS equal_on, address_codes AS items,
+           ARRAY_LENGTH(address_codes) > 1 OR ARRAY_LENGTH(addresses__address) > 1 AS several),
+    STRUCT('address', 'same address', 'address', addresses__address,
+           ARRAY_LENGTH(address_codes) > 1 OR ARRAY_LENGTH(addresses__address) > 1),
+    STRUCT('phone', 'exact', 'phone', phones, ARRAY_LENGTH(phones) > 1),
+    STRUCT('cif', 'exact', 'cif', customer_ids, ARRAY_LENGTH(customer_ids) > 1)
+  ]) AS f, UNNEST(f.items) AS value
+  WHERE f.several
+  QUALIFY COUNT(*) OVER (PARTITION BY scope, f.comparison, f.equal_on, value) < @oversized
+),
+counted_again AS (
+  SELECT scope, comparison, label, SUM(first_kind + second_kind - first_kind * second_kind - 1) AS pairs
+  FROM (
+    SELECT a.scope, a.comparison, a.label, SUM(IF(a.equal_on = 'address', 0, 1)) AS first_kind,
+           SUM(IF(a.equal_on = 'address', 1, 0)) AS second_kind
+    FROM several AS a JOIN several AS b
+      ON b.scope = a.scope AND b.comparison = a.comparison AND b.equal_on = a.equal_on AND b.value = a.value
+         AND a.id < b.id
+    GROUP BY a.scope, a.comparison, a.label, a.id, b.id
+  )
+  GROUP BY scope, comparison, label
+)
+SELECT scope, comparison, label, SUM(pairs) AS pairs
+FROM (
+  SELECT scope, comparison, label, SUM(sign * pairs_of(n)) AS pairs
+  FROM (SELECT scope, comparison, label, sign, equal_on, value, COUNT(*) AS n
+        FROM held GROUP BY scope, comparison, label, sign, equal_on, value)
+  GROUP BY scope, comparison, label
+  UNION ALL SELECT scope, comparison, label, -pairs FROM counted_again
 )
 GROUP BY scope, comparison, label;
 
@@ -146,12 +180,13 @@ GROUP BY scope, comparison, label;
 --     (i+1)-th characters put in order, together with i. If a key's values are held by n records each, the key
 --     makes ((Σn)² − Σn²) / 2 pairs of records whose values differ. A value one character longer than another is
 --     one deletion away from it, so each longer value's deletions are joined to the shorter values.
+--     A record that holds two such values itself is no pair, so own_pairs takes those records away.
 CREATE OR REPLACE TEMP TABLE u_values AS
 WITH u_records AS (SELECT 'sample' AS scope, * FROM fit_sample UNION ALL SELECT 'file', * FROM compared)
-SELECT scope, f.comparison, f.x, COUNT(*) AS n, LENGTH(f.x) AS len
-FROM u_records, UNNEST([STRUCT('phone' AS comparison, phone AS x), STRUCT('cif', customer_id),
-                        STRUCT('birth', birth_date)]) AS f
-WHERE f.x IS NOT NULL GROUP BY scope, f.comparison, f.x;
+SELECT scope, f.comparison, x, COUNT(*) AS n, LENGTH(x) AS len
+FROM u_records, UNNEST([STRUCT('phone' AS comparison, phones AS items), STRUCT('cif', customer_ids),
+                        STRUCT('birth', [birth_date])]) AS f, UNNEST(f.items) AS x
+WHERE x IS NOT NULL GROUP BY scope, f.comparison, x;
 
 CREATE OR REPLACE TEMP TABLE u_one_edit AS
 WITH substituted AS (
@@ -185,20 +220,31 @@ longer AS (
         FROM shorter AS a JOIN u_values AS b
           ON b.scope = a.scope AND b.comparison = a.comparison AND b.x = a.d AND b.len = a.len - 1)
   GROUP BY scope, comparison
+),
+own_pairs AS (  -- two such values in one record
+  SELECT scope, f.comparison, COUNT(*) AS pairs
+  FROM (SELECT 'sample' AS scope, * FROM fit_sample UNION ALL SELECT 'file', * FROM compared),
+    UNNEST([STRUCT('phone' AS comparison, phones AS items), STRUCT('cif', customer_ids)]) AS f,
+    UNNEST(f.items) AS a, UNNEST(f.items) AS b
+  WHERE a < b AND CASE WHEN NOT may_be_one_edit(a, b) THEN FALSE
+                       WHEN f.comparison = 'phone' THEN cl_hamming_cut(a, b, 1) <= 1
+                       ELSE cl_damerau_levenshtein_cut(a, b, 1) <= 1 END
+  GROUP BY scope, f.comparison
 )
 SELECT c.scope, c.comparison, 'one digit off' AS label,
-       COALESCE(s.pairs, 0) + COALESCE(sw.pairs, 0) + COALESCE(lg.pairs, 0) AS pairs
+       COALESCE(s.pairs, 0) + COALESCE(sw.pairs, 0) + COALESCE(lg.pairs, 0) - COALESCE(w.pairs, 0) AS pairs
 FROM (SELECT DISTINCT scope, comparison FROM u_outside WHERE comparison IN ('phone', 'cif', 'birth')) AS c
 LEFT JOIN substituted AS s USING (scope, comparison)
 LEFT JOIN swapped AS sw USING (scope, comparison)
-LEFT JOIN longer AS lg USING (scope, comparison);
+LEFT JOIN longer AS lg USING (scope, comparison)
+LEFT JOIN own_pairs AS w USING (scope, comparison);
 
 -- 2d. The other levels' u is sampled as Splink samples it. A scope's records are drawn if the hash of their ID and
 --     @seed falls under the scope's cut. Every pair of a scope's drawn records gets its level in each comparison,
 --     and the levels are counted. A comparison isn't sampled if all its levels are counted exactly. That happens if
---     its counted levels (exact, and phone's another number) and its one-edit level all hold pairs, and some pairs are
---     left for its else level (shortcut: a pair one digit off that also shares another number is counted at both,
---     and the else level's u is that much short). u_plan tells, for
+--     its counted level (exact) and its one-edit level both hold pairs, and some pairs are left for its else level
+--     (shortcut: a pair that shares a value and also holds two one digit off is counted at both, and the else level's u
+--     is that much short). u_plan tells, for
 --     each scope, whether phone, cif and birth are sampled. The other comparisons have fuzzy levels, so they are
 --     always sampled.
 --     A comparison that no record of a scope fills has no exact count (u_counted), so it is sampled, and its u is
@@ -294,8 +340,7 @@ levels AS (
     STRUCT(3, 'address', 2, 'address close', 'fuzzy'),
     STRUCT(3, 'address', 1, 'same postal', 'exact'),
     STRUCT(3, 'address', 0, 'else', 'else'),
-    STRUCT(4, 'phone', 3, 'exact', 'exact'),
-    STRUCT(4, 'phone', 2, 'another number', 'exact'),
+    STRUCT(4, 'phone', 2, 'exact', 'exact'),
     STRUCT(4, 'phone', 1, 'one digit off', 'fuzzy'),
     STRUCT(4, 'phone', 0, 'else', 'else'),
     STRUCT(5, 'cif', 2, 'exact', 'exact'),
@@ -312,6 +357,12 @@ levels AS (
 -- chance gives (each level's u) are matches, and λ is those matches over the share m of matches that agree on both.
 -- No constant measured on other data enters it: a file whose customer IDs join more or fewer of its matches gives
 -- the same λ. A build given a model (@refit false) learns none, so it counts nothing.
+-- phone_anchors holds each name and phone of a record. A pair that shares a name and several phones counts once: both
+-- its records hold several phones, so the pairs among those alone tell how often it was counted.
+phone_anchors AS (
+  SELECT person_name, phone, id, ARRAY_LENGTH(phones) > 1 AS several
+  FROM compared, UNNEST(phones) AS phone WHERE @refit AND person_name IS NOT NULL
+),
 fit_prior AS (
   SELECT
     (SELECT COUNT(*) FROM fit_sample) AS records,
@@ -321,9 +372,14 @@ fit_prior AS (
     (SELECT COALESCE(SUM(pairs_of(n)), 0) FROM (SELECT COUNT(*) AS n FROM compared
        WHERE @refit AND person_name IS NOT NULL AND birth_date IS NOT NULL GROUP BY person_name, birth_date))
       AS birth_pairs,
-    (SELECT COUNT(*) FROM compared WHERE @refit AND person_name IS NOT NULL AND phone IS NOT NULL) AS phone_anchored,
-    (SELECT COALESCE(SUM(pairs_of(n)), 0) FROM (SELECT COUNT(*) AS n FROM compared
-       WHERE @refit AND person_name IS NOT NULL AND phone IS NOT NULL GROUP BY person_name, phone)) AS phone_pairs
+    (SELECT COUNT(*) FROM compared WHERE @refit AND person_name IS NOT NULL AND ARRAY_LENGTH(phones) > 0)
+      AS phone_anchored,
+    (SELECT COALESCE(SUM(pairs_of(n)), 0) FROM (SELECT COUNT(*) AS n FROM phone_anchors GROUP BY person_name, phone))
+    - (SELECT COALESCE(SUM(shared - 1), 0)
+       FROM (SELECT COUNT(*) AS shared
+             FROM phone_anchors AS a JOIN phone_anchors AS b
+               ON b.person_name = a.person_name AND b.phone = a.phone AND a.id < b.id
+             WHERE a.several AND b.several GROUP BY a.id, b.id)) AS phone_pairs
 ),
 -- EM learns in sessions, one for each field it pairs records by ([fit] em_sessions): the sample's pairs that share
 -- a phone, an address, a birth date or a name. Each pattern of levels is stored once, with its count of pairs. A
@@ -332,15 +388,18 @@ fit_prior AS (
 -- that size is no one entity's: so a session learns from fewer than @fit_records · @oversized / 2 pairs, however
 -- common a name or a birth date is.
 em_values AS (
-  SELECT f.session, f.value, x
-  FROM fit_sample AS x, UNNEST([STRUCT('phone' AS session, x.phone AS value), STRUCT('address', x.address__address),
-                                STRUCT('birth', x.birth_date), STRUCT('name', x.person_name)]) AS f
-  WHERE f.value IS NOT NULL
-  QUALIFY COUNT(*) OVER (PARTITION BY f.session, f.value) < @oversized
+  SELECT f.session, value, x.id
+  FROM fit_sample AS x,
+    UNNEST([STRUCT('phone' AS session, x.phones AS items), STRUCT('address', x.addresses__address),
+            STRUCT('birth', [x.birth_date]), STRUCT('name', [x.person_name])]) AS f, UNNEST(f.items) AS value
+  WHERE value IS NOT NULL
+  QUALIFY COUNT(*) OVER (PARTITION BY f.session, value) < @oversized
 ),
 em_pairs AS (  -- a pair keeps its two records whole; name_score runs once a pair, and not where the name chose it
-  SELECT a.session, a.x AS x, b.x AS y, IF(a.session = 'name', NULL, name_score(a.x, b.x)) AS s_name
-  FROM em_values AS a JOIN em_values AS b ON a.session = b.session AND a.value = b.value AND a.x.id < b.x.id
+  SELECT p.session, x, y, IF(p.session = 'name', NULL, name_score(x, y)) AS s_name
+  FROM (SELECT DISTINCT a.session, a.id AS l, b.id AS r  -- a pair that shares several values is in a session once
+        FROM em_values AS a JOIN em_values AS b ON a.session = b.session AND a.value = b.value AND a.id < b.id) AS p
+  JOIN fit_sample AS x ON x.id = p.l JOIN fit_sample AS y ON y.id = p.r
 ),
 em_patterns AS (
   SELECT session, name, company, address, phone, cif, birth, COUNT(*) AS pairs
@@ -362,8 +421,11 @@ u_filled AS (
   SELECT
     scope, COUNT(*) AS records, COUNT(person_name) AS name,
     COUNT(company_name__nfkc_strip_legal_form_kana_fold) AS company,
-    GREATEST(COUNT(address_code), COUNT(address__address), COUNT(postal_code)) AS address,
-    COUNT(phone) AS phone, COUNT(customer_id) AS cif, COUNT(birth_date) AS birth
+    GREATEST(COUNT(CASE WHEN ARRAY_LENGTH(address_codes) > 0 THEN 1 END),
+             COUNT(CASE WHEN ARRAY_LENGTH(addresses__address) > 0 THEN 1 END),
+             COUNT(CASE WHEN ARRAY_LENGTH(postal_codes) > 0 THEN 1 END)) AS address,
+    COUNT(CASE WHEN ARRAY_LENGTH(phones) > 0 THEN 1 END) AS phone,
+    COUNT(CASE WHEN ARRAY_LENGTH(customer_ids) > 0 THEN 1 END) AS cif, COUNT(birth_date) AS birth
   FROM u_records GROUP BY scope
 ),
 -- u_sampled counts the pairs the sampled levels hold, a comparison at a time, from u_patterns.

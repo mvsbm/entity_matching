@@ -31,7 +31,9 @@ SELECT
   p.points >= @likely_from AND (p.gamma_name >= 0 OR p.gamma_company >= 0) AS likely,
   nm.label AS level_name, c.label AS level_company, d.label AS level_address, h.label AS level_phone,
   i.label AS level_cif, b.label AS level_birth,
-  x.full_name, x.person_name, x.company_name, x.address, x.postal_code, x.phone, x.birth_date, x.customer_id
+  x.full_name, x.person_name, x.company_name, shown_list(x.addresses) AS address,
+  shown_list(x.postal_codes) AS postal_code, shown_list(x.phones) AS phone, x.birth_date,
+  shown_list(x.customer_ids) AS customer_id
 FROM paired AS p
 JOIN gold AS gd ON gd.id = p.other
 JOIN records AS x ON x.id = p.other

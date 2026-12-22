@@ -56,23 +56,36 @@ SELECT i, rule FROM UNNEST([
   'F4_NAME_ADDRCD_PHONE~', 'F5_COMPANY~_PHONE_POSTAL', 'F6_COMPANY~_ADDRCD_PHONE', 'X6_GIVEN_ADDRCD_PHONE'
 ]) AS rule WITH OFFSET AS i;
 
--- made_rule_keys makes the batch's rule keys (in a lookup, every record's, as its index starts empty). CHR(31) joins
--- a key's fields: no field holds it (functions.sql's read_value), so two lists of values never make the same key.
+-- made_rule_keys makes the batch's rule keys (in a lookup, every record's, as its index starts empty). A record has a
+-- key for each of its phones, addresses and customer IDs, and for each two of them that a rule joins. CHR(31) joins a
+-- key's fields: no field holds it (functions.sql's read_value), so two lists of values never make the same key.
 CREATE OR REPLACE TEMP TABLE made_rule_keys AS
 WITH keyed AS (SELECT * FROM records WHERE @lookup OR id IN (SELECT id FROM batch_records))
 SELECT rules.i, key, id FROM (
-  SELECT 'X1_CIF_FULL_NAME' AS rule, customer_id || CHR(31) || full_name AS key, id FROM keyed
-  UNION ALL SELECT 'X2_CIF_COMPANY_NAME', customer_id || CHR(31) || company_name, id FROM keyed
-  UNION ALL SELECT 'X3_CIF_PHONE', customer_id || CHR(31) || phone, id FROM keyed
-  UNION ALL SELECT 'X4_FULL_NAME_ADDRCD_PHONE', full_name || CHR(31) || address_code || CHR(31) || phone, id FROM keyed
-  UNION ALL SELECT 'X5_COMPANY_NAME_ADDRCD_PHONE', company_name || CHR(31) || address_code || CHR(31) || phone, id FROM keyed
-  UNION ALL SELECT 'F1_NAME~_ADDRCD_PHONE', address_code || CHR(31) || phone, id FROM keyed
-  UNION ALL SELECT 'F2_NAME~_ADDRESS~_PHONE', phone || CHR(31) || address__address_first3, id FROM keyed
-  UNION ALL SELECT 'F3_NAME~_CIF', customer_id, id FROM keyed
-  UNION ALL SELECT 'F4_NAME_ADDRCD_PHONE~', person_name || CHR(31) || address_code, id FROM keyed
-  UNION ALL SELECT 'F5_COMPANY~_PHONE_POSTAL', phone || CHR(31) || postal_code, id FROM keyed
-  UNION ALL SELECT 'F6_COMPANY~_ADDRCD_PHONE', address_code || CHR(31) || phone, id FROM keyed
-  UNION ALL SELECT 'X6_GIVEN_ADDRCD_PHONE', given_name || CHR(31) || address_code || CHR(31) || phone, id FROM keyed
+  SELECT 'X1_CIF_FULL_NAME' AS rule, cif || CHR(31) || full_name AS key, id
+    FROM keyed, UNNEST(customer_ids) AS cif
+  UNION ALL SELECT 'X2_CIF_COMPANY_NAME', cif || CHR(31) || company_name, id
+    FROM keyed, UNNEST(customer_ids) AS cif
+  UNION ALL SELECT 'X3_CIF_PHONE', cif || CHR(31) || p, id
+    FROM keyed, UNNEST(customer_ids) AS cif, UNNEST(phones) AS p
+  UNION ALL SELECT 'X4_FULL_NAME_ADDRCD_PHONE', full_name || CHR(31) || code || CHR(31) || p, id
+    FROM keyed, UNNEST(address_codes) AS code, UNNEST(phones) AS p
+  UNION ALL SELECT 'X5_COMPANY_NAME_ADDRCD_PHONE', company_name || CHR(31) || code || CHR(31) || p, id
+    FROM keyed, UNNEST(address_codes) AS code, UNNEST(phones) AS p
+  UNION ALL SELECT 'F1_NAME~_ADDRCD_PHONE', code || CHR(31) || p, id
+    FROM keyed, UNNEST(address_codes) AS code, UNNEST(phones) AS p
+  UNION ALL SELECT 'F2_NAME~_ADDRESS~_PHONE', p || CHR(31) || start, id
+    FROM keyed, UNNEST(phones) AS p, UNNEST(addresses__address_first3) AS start
+  UNION ALL SELECT 'F3_NAME~_CIF', cif, id
+    FROM keyed, UNNEST(customer_ids) AS cif
+  UNION ALL SELECT 'F4_NAME_ADDRCD_PHONE~', person_name || CHR(31) || code, id
+    FROM keyed, UNNEST(address_codes) AS code
+  UNION ALL SELECT 'F5_COMPANY~_PHONE_POSTAL', p || CHR(31) || postal, id
+    FROM keyed, UNNEST(phones) AS p, UNNEST(postal_codes) AS postal
+  UNION ALL SELECT 'F6_COMPANY~_ADDRCD_PHONE', code || CHR(31) || p, id
+    FROM keyed, UNNEST(address_codes) AS code, UNNEST(phones) AS p
+  UNION ALL SELECT 'X6_GIVEN_ADDRCD_PHONE', given_name || CHR(31) || code || CHR(31) || p, id
+    FROM keyed, UNNEST(address_codes) AS code, UNNEST(phones) AS p
 ) JOIN rules USING (rule)
 WHERE key IS NOT NULL;
 
@@ -135,50 +148,70 @@ SELECT CAST(k.g AS INT64) AS g, k.name, k.shares, k.g IN (SELECT g FROM planned_
   STRUCT(25, 'birth_postal', ['birth+postal']),
   STRUCT(26, 'birth_address_code', ['birth+address_code']),
   STRUCT(27, 'birth_address', ['birth+address']),
-  STRUCT(28, 'phone_deletions', ['phone_del1']),
-  STRUCT(29, 'every_phone', ['any_phone'])
+  STRUCT(28, 'phone_deletions', ['phone_del1'])
 ]) AS k;
 
--- made_keys makes the keys of the batch's records (in a lookup, of every record). A deletion generator makes a key of
--- its value whole, and one with each character deleted in turn, so that two values one typo apart share a key. Its
--- other field, if it has one, comes first (start). In a run of equal characters any deletion gives the same value, so
--- only the first is made.
+-- made_keys makes the keys of the batch's records (in a lookup, of every record). As in made_rule_keys, a record has
+-- a key for each of its phones, addresses and customer IDs. So two records that share any of them share a key. A
+-- deletion generator makes a key of its value whole, and one with each character deleted in turn, so that two values
+-- one typo apart share a key. Its other field, if it has one, comes first (start). In a run of equal characters any
+-- deletion gives the same value, so only the first is made.
+-- shortcut: two values of one record that are one typo apart share a deletion key, so that record stands in their block
+-- twice, and n counts it twice; make the keys DISTINCT if many records hold such values.
 CREATE OR REPLACE TEMP TABLE made_keys AS
 WITH keyed AS (SELECT * FROM records WHERE @lookup OR id IN (SELECT id FROM batch_records)),
 typed AS (  -- the values (x) a deletion generator deletes from, and what comes before each (start)
   SELECT 'company_name_deletions' AS name, '' AS start, company_name__nfkc_strip_legal_form_kana_fold AS x, id FROM keyed
-  UNION ALL SELECT 'person_name_deletions_postal_area', postal_code__first3 || CHR(31), person_name__kana_fold, id FROM keyed
-  UNION ALL SELECT 'customer_id_deletions', '', customer_id, id FROM keyed
-  UNION ALL SELECT 'birth_date_deletions_prefecture', prefecture || CHR(31), birth_date, id FROM keyed
+  UNION ALL SELECT 'person_name_deletions_postal_area', area || CHR(31), person_name__kana_fold, id
+    FROM keyed, UNNEST(postal_codes__first3) AS area
+  UNION ALL SELECT 'customer_id_deletions', '', cif, id FROM keyed, UNNEST(customer_ids) AS cif
+  UNION ALL SELECT 'birth_date_deletions_prefecture', pref || CHR(31), birth_date, id
+    FROM keyed, UNNEST(prefectures) AS pref
   UNION ALL SELECT 'name_birth_date_deletions', '', person_name__kana_fold || CHR(31) || birth_date, id FROM keyed
-  UNION ALL SELECT 'phone_deletions', '', phone, id FROM keyed
+  UNION ALL SELECT 'phone_deletions', '', p, id FROM keyed, UNNEST(phones) AS p
 ),
 keys AS (
-  SELECT 'customer_id' AS name, customer_id AS key, id FROM keyed
-  UNION ALL SELECT 'phone_prefecture', phone || CHR(31) || prefecture, id FROM keyed
-  UNION ALL SELECT 'phone_postal_area', phone || CHR(31) || postal_code__first3, id FROM keyed
-  UNION ALL SELECT 'phone_name_initial', phone || CHR(31) || any_name__initial, id FROM keyed
+  SELECT 'customer_id' AS name, cif AS key, id
+    FROM keyed, UNNEST(customer_ids) AS cif
+  UNION ALL SELECT 'phone_prefecture', p || CHR(31) || pref, id
+    FROM keyed, UNNEST(phones) AS p, UNNEST(prefectures) AS pref
+  UNION ALL SELECT 'phone_postal_area', p || CHR(31) || area, id
+    FROM keyed, UNNEST(phones) AS p, UNNEST(postal_codes__first3) AS area
+  UNION ALL SELECT 'phone_name_initial', p || CHR(31) || any_name__initial, id
+    FROM keyed, UNNEST(phones) AS p
   UNION ALL SELECT 'person_name', person_name__kana_fold, id FROM keyed
   UNION ALL SELECT 'company_name', company_name__nfkc_strip_legal_form_kana_fold, id FROM keyed
-  UNION ALL SELECT 'given_name_postal', given_name__kana_fold || CHR(31) || postal_code, id FROM keyed
-  UNION ALL SELECT 'address_phone', address__address || CHR(31) || phone, id FROM keyed
-  UNION ALL SELECT 'address_code_phone', address_code || CHR(31) || phone, id FROM keyed
-  UNION ALL SELECT 'address_name_initial', address__address || CHR(31) || any_name__initial, id FROM keyed
-  UNION ALL SELECT 'address_code_name_initial', address_code || CHR(31) || any_name__initial, id FROM keyed
-  UNION ALL SELECT 'given_name_address_code', given_name__kana_fold || CHR(31) || address_code, id FROM keyed
+  UNION ALL SELECT 'given_name_postal', given_name__kana_fold || CHR(31) || postal, id
+    FROM keyed, UNNEST(postal_codes) AS postal
+  UNION ALL SELECT 'address_phone', addr || CHR(31) || p, id
+    FROM keyed, UNNEST(addresses__address) AS addr, UNNEST(phones) AS p
+  UNION ALL SELECT 'address_code_phone', code || CHR(31) || p, id
+    FROM keyed, UNNEST(address_codes) AS code, UNNEST(phones) AS p
+  UNION ALL SELECT 'address_name_initial', addr || CHR(31) || any_name__initial, id
+    FROM keyed, UNNEST(addresses__address) AS addr
+  UNION ALL SELECT 'address_code_name_initial', code || CHR(31) || any_name__initial, id
+    FROM keyed, UNNEST(address_codes) AS code
+  UNION ALL SELECT 'given_name_address_code', given_name__kana_fold || CHR(31) || code, id
+    FROM keyed, UNNEST(address_codes) AS code
   UNION ALL SELECT 'birth_date', birth_date, id FROM keyed
-  UNION ALL SELECT 'given_name_phone', given_name__kana_fold || CHR(31) || phone, id FROM keyed
+  UNION ALL SELECT 'given_name_phone', given_name__kana_fold || CHR(31) || p, id
+    FROM keyed, UNNEST(phones) AS p
   UNION ALL SELECT 'name_reading', person_name__kana_fold_long_vowel, id FROM keyed
-  UNION ALL SELECT 'phone_name_tail', phone || CHR(31) || person_name__kana_fold_long_vowel_last3, id FROM keyed
-  UNION ALL SELECT 'postal_name_tail', postal_code || CHR(31) || person_name__kana_fold_long_vowel_last3, id FROM keyed
-  UNION ALL SELECT 'postal_area_name_tail', postal_code__first3 || CHR(31) || person_name__kana_fold_long_vowel_last3, id FROM keyed
+  UNION ALL SELECT 'phone_name_tail', p || CHR(31) || person_name__kana_fold_long_vowel_last3, id
+    FROM keyed, UNNEST(phones) AS p
+  UNION ALL SELECT 'postal_name_tail', postal || CHR(31) || person_name__kana_fold_long_vowel_last3, id
+    FROM keyed, UNNEST(postal_codes) AS postal
+  UNION ALL SELECT 'postal_area_name_tail', area || CHR(31) || person_name__kana_fold_long_vowel_last3, id
+    FROM keyed, UNNEST(postal_codes__first3) AS area
   UNION ALL SELECT 'given_name_birth_date', given_name__kana_fold || CHR(31) || birth_date, id FROM keyed
-  UNION ALL SELECT 'phone', phone, id FROM keyed
-  UNION ALL SELECT 'birth_postal', birth_date || CHR(31) || postal_code, id FROM keyed
-  UNION ALL SELECT 'birth_address_code', birth_date || CHR(31) || address_code, id FROM keyed
-  UNION ALL SELECT 'birth_address', birth_date || CHR(31) || address__address, id FROM keyed
-  UNION ALL SELECT 'every_phone', phone, id FROM keyed  -- a phone list's every number: its first, its other
-  UNION ALL SELECT 'every_phone', other_phone, id FROM keyed
+  UNION ALL SELECT 'phone', p, id
+    FROM keyed, UNNEST(phones) AS p
+  UNION ALL SELECT 'birth_postal', birth_date || CHR(31) || postal, id
+    FROM keyed, UNNEST(postal_codes) AS postal
+  UNION ALL SELECT 'birth_address_code', birth_date || CHR(31) || code, id
+    FROM keyed, UNNEST(address_codes) AS code
+  UNION ALL SELECT 'birth_address', birth_date || CHR(31) || addr, id
+    FROM keyed, UNNEST(addresses__address) AS addr
   UNION ALL SELECT name, start || SUBSTR(x, 1, i - 1) || SUBSTR(x, i + 1), id
   FROM typed, UNNEST(GENERATE_ARRAY(1, LENGTH(x) + 1)) AS i
   WHERE i = 1 OR i > LENGTH(x) OR SUBSTR(x, i - 1, 1) <> SUBSTR(x, i, 1)
@@ -301,7 +334,6 @@ CREATE OR REPLACE TEMP FUNCTION probability_of(points FLOAT64) AS (
 --   name      equal names also read alike, and end alike. The initial is any_name's, so it is only likely. Names with
 --             a high Jaro–Winkler (level 3) are nearly always one deletion apart.
 --   address   the same address (level 3) is an equal code or an equal address: two variants.
---   phone     another number (level 2) is a number that both records' phone lists hold (any_phone).
 --   phone, cif, birth   one digit off (level 1) is one deletion apart.
 -- city, town_code and name_letters are read only by the report's trial keys (reporting.py's TRIALS).
 CREATE OR REPLACE TEMP TABLE level_atoms AS
@@ -318,8 +350,8 @@ SELECT * FROM UNNEST([
   STRUCT('address', 3, 1, ['address'], ['postal', 'postal_area', 'prefecture', 'city', 'town_code']),
   STRUCT('address', 2, 0, ARRAY<STRING>[], ['prefecture', 'city', 'town_code']),
   STRUCT('address', 1, 0, ['postal', 'postal_area'], ['prefecture', 'city', 'town_code']),
-  STRUCT('phone', 3, 0, ['phone', 'phone_del1', 'any_phone'], ARRAY<STRING>[]),
-  STRUCT('phone', 2, 0, ['any_phone'], ARRAY<STRING>[]), STRUCT('phone', 1, 0, ['phone_del1'], ARRAY<STRING>[]),
+  STRUCT('phone', 2, 0, ['phone', 'phone_del1'], ARRAY<STRING>[]),
+  STRUCT('phone', 1, 0, ['phone_del1'], ARRAY<STRING>[]),
   STRUCT('cif', 2, 0, ['cif', 'cif_del1'], ARRAY<STRING>[]), STRUCT('cif', 1, 0, ['cif_del1'], ARRAY<STRING>[]),
   STRUCT('birth', 2, 0, ['birth', 'birth_del1'], ARRAY<STRING>[]), STRUCT('birth', 1, 0, ['birth_del1'], ARRAY<STRING>[])
 ]);

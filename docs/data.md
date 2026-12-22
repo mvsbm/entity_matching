@@ -42,8 +42,11 @@ the run's fingerprint leaves this section out.
 `nayose/mapping.sql` turns the input's columns into the fields the method reads. The columns have the names that the
 source tables give them, on BigQuery and in a Parquet file. `nayose/config.toml` `[input]` says which of them are lists,
 because a record can have several addresses, phones or customer numbers. A field takes the first of its columns that is
-filled, and the first item of a list. In the generated data the columns are plain, and each value is read as a list of
-that one item.
+filled.
+
+**Every item of a list is read.** Item n of each address column is one address, so the address as typed stands in only
+for a standard address that the same item lacks. A plain value of a list column is read as a list of that one item. The
+last four digits of a phone stand in only for a record that has no whole number, because many customers share them.
 
 | Field | Columns, in order |
 |---|---|
@@ -58,7 +61,6 @@ that one item.
 | `prefecture`, `city` | ADDRESS_ONE, ADDRESS_TWO |
 | `town_code` | ADDR_CD |
 | `phone` | PHONE_NUM, the whole number, then PHONE_NUM_4, its last four digits |
-| `other_phone` | the last item of the column that gives `phone`, if it isn't the first |
 | `customer_id` | CIF_ID |
 | `birth_date` | BIRTH_DT, then BIRTH_DATE, the generated data's |
 
@@ -77,7 +79,8 @@ written legal form, else in the person fields.
 `deploy.sql` ([console guide](console.md#another-project-dataset-or-table)). On a PC, `NAYOSE_MAPPING` names its file. In
 the planned Jenkins setup, the secret `nayose-mapping` holds it.
 
-The mapping makes the temporary table `mapped`, with one row per record. nayose checks the mapping before anything runs
+The mapping makes the temporary table `mapped`, with one row per item of a record's lists. The column `item` counts the
+rows of a record from 0, and `items` says how many there are. A record without lists has one row. nayose checks the mapping before anything runs
 (`check_mapping` in `nayose/method.py`), and its message says what to fix. The check refuses a mapping that does any of
 these things:
 
@@ -87,8 +90,8 @@ these things:
 - It reads a list item by a bare number, such as `[1]`, because BigQuery counts from 0 there.
 
 The repository's mapping also keeps two forms that the check does not test. It reads each column through
-`read_value(column, numeric, @nulls)`, and it casts a column that isn't text first. It reads a list column through
-`first_item(column)`.
+`read_value(column, numeric, @nulls)`, and it casts a column that isn't text first. It takes an item of a list column
+with `column[SAFE_OFFSET(item)]`.
 
 ## How a value is read
 
@@ -125,7 +128,7 @@ A value held by too many records to be one entity's, such as a dummy phone, is r
 For `person_name`, `company_name`, `address_code`, `address`, `phone` and `birth_date`, a value is a placeholder when
 all three of these hold:
 
-- it is held by at least `placeholder_min` records (64), or by `spread` (10) times the field's records per value if that
+- it is held by at least `placeholder_min` records (64), wherever their lists hold it, or by `spread` (10) times the field's records per value if that
   is more;
 - it is held by at least `crowd` (64) customers, counted by customer ID, else by record ID;
 - its own pairs outnumber those of all the field's values that fail either test above, taken together.
@@ -221,16 +224,17 @@ comparisons read.
 |---|---|---|
 | `id` | STRING | the record's ID, read from `[input] id` |
 | `full_name`, `person_name`, `given_name`, `company_name`, `any_name` | STRING | the names, as the mapping fills them, standardized |
-| `address`, `address_code`, `postal_code`, `prefecture`, `city`, `town_code` | STRING | the address's fields, standardized |
-| `phone`, `other_phone` | STRING | the first phone, and a list's last where it differs |
-| `customer_id` | STRING | the customer ID (CIF), without its separators |
+| `address`, `address_code`, `postal_code`, `prefecture`, `city`, `town_code` | STRING | the fields of the first address, standardized |
+| `phone`, `customer_id` | STRING | the first phone and the first customer ID (CIF), without separators |
+| `phones`, `customer_ids`, `address_codes`, `addresses`, `postal_codes`, `prefectures` | ARRAY of STRING | every different value that the record holds of the field, in the order of its list |
 | `birth_date` | STRING | the birth date as YYYYMMDD |
 | `customer` | STRING | who the record counts as where placeholders count customers: `c` and its customer ID, else `r` and its ID |
 | `batch` | INT64 | the batch that brought it: 0 for the build |
 | `person_name__kana_fold`, `given_name__kana_fold` | STRING | the name with its kana folded (`config.toml`'s folding) |
 | `company_name__nfkc_strip_legal_form_kana_fold` | STRING | the company name in NFKC, its legal form cut off, its kana folded |
-| `address__address` | STRING | the address in NFKC, 丁目, 番地 and 号 as hyphens, cut after its number, without spaces or prefecture |
-| `address__address_first3`, `postal_code__first3`, `any_name__initial` | STRING | the address copy's and the postal code's first three characters; a name's first |
+| `addresses__address` | ARRAY of STRING | each address in NFKC, 丁目, 番地 and 号 as hyphens, cut after its number, without spaces or prefecture |
+| `addresses__address_first3`, `postal_codes__first3` | ARRAY of STRING | the first three characters of each address copy and of each postal code |
+| `any_name__initial` | STRING | the name's first character |
 | `person_name__kana_fold_long_vowel` | STRING | the folded name with its long vowels written one way (オオ as オウ, エエ as エイ) |
 | `person_name__kana_fold_long_vowel_last3` | STRING | that name's last three characters |
 | `person_name__kana_fold_one_byte` | STRING | where the folded name is katakana alone: one byte per character, what the edit distances count |
@@ -260,8 +264,9 @@ A view: the columns of `records` that the fit and the scores read, so that BigQu
 
 | Column | Type | Holds |
 |---|---|---|
-| `id`, `person_name`, `full_name`, `company_name`, `address_code`, `postal_code`, `phone`, `other_phone`, `customer_id`, `birth_date` | STRING | the fields |
-| `given_name__kana_fold`, `person_name__kana_fold`, `person_name__kana_fold_long_vowel`, `person_name__kana_fold_one_byte`, `company_name__nfkc_strip_legal_form_kana_fold`, `address__address` | STRING | the copies |
+| `id`, `person_name`, `full_name`, `company_name`, `birth_date` | STRING | the fields |
+| `address_codes`, `addresses__address`, `postal_codes`, `phones`, `customer_ids` | ARRAY of STRING | the lists |
+| `given_name__kana_fold`, `person_name__kana_fold`, `person_name__kana_fold_long_vowel`, `person_name__kana_fold_one_byte`, `company_name__nfkc_strip_legal_form_kana_fold` | STRING | the copies |
 | `person_name__kana_fold_letters_lo`, `person_name__kana_fold_letters_hi` | INT64 | the name's letters |
 
 ### `model`
@@ -383,7 +388,7 @@ The match table: a Parquet file on a PC, a table on BigQuery ([the match table](
 | `rule`, `generators` | STRING | as in `scored` |
 | `named` | BOOL | whether a name was compared |
 | `household` | BOOL | whether it may be two people of one household: a label only, which changes no score |
-| `person_name_l`, `person_name_r`, `given_name_l`, `given_name_r`, `company_name_l`, `company_name_r`, `address_code_l`, `address_code_r`, `address_l`, `address_r`, `postal_code_l`, `postal_code_r`, `phone_l`, `phone_r`, `customer_id_l`, `customer_id_r`, `birth_date_l`, `birth_date_r` | STRING | each record's fields, side by side |
+| `person_name_l`, `person_name_r`, `given_name_l`, `given_name_r`, `company_name_l`, `company_name_r`, `address_code_l`, `address_code_r`, `address_l`, `address_r`, `postal_code_l`, `postal_code_r`, `phone_l`, `phone_r`, `customer_id_l`, `customer_id_r`, `birth_date_l`, `birth_date_r` | STRING | each record's fields, side by side. Of a field that a record can hold several values of, every value, with ` \| ` between them |
 | `name`, `company`, `address`, `phone`, `cif`, `birth` | STRING | the pair's level of each comparison, by its label |
 | `name_bits`, `company_bits`, `address_bits`, `phone_bits`, `cif_bits`, `birth_bits` | FLOAT64 | the bits each level earned |
 

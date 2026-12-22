@@ -7,11 +7,13 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import pandas as pd
+import pyarrow.parquet as pq
 import pytest
 
 import nayose
 from nayose import method, plan_keys
 from nayose.engines import DuckDB
+from scripts import generate
 from scripts.generate import Generated
 from tests.helpers import check_recorded, short_hash
 
@@ -87,55 +89,93 @@ def test_a_field_no_record_fills_weighs_nothing(population: Generated, tmp_path:
     assert engine.value("SELECT COUNT(*) FROM gold") == len(population.df)
 
 
-def test_the_pairs_of_another_number_are_counted_as_they_compare(population: Generated, tmp_path: Path) -> None:
-    """fit.sql counts them from each number's records, by inclusion and exclusion; gamma_phone tests a pair at a time.
+@pytest.fixture(scope="module")
+def lists_file(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Return the file of about 500 customers that mostly hold several phones and addresses."""
+    path = tmp_path_factory.mktemp("lists") / "in.parquet"
+    several = {"phone": 2.0, "address": 1.5, "cif": 0.5}
+    generate.population(entities=400, households={}, more=several).df.to_parquet(path, index=False)
+    return path
 
-    The phone lists are a chain, where each record's other number is the next one's
-    first, and three records of the same two numbers, one in the other order: a pair that shares both is one pair.
-    """
-    lists = [[f"0311{i:06d}", f"0311{i + 1:06d}"] for i in range(60)]
-    lists += [["0322000001", "0322000002"], ["0322000001", "0322000002"], ["0322000002", "0322000001"]]
-    path = tmp_path / "in.parquet"
-    no_lists = [None] * (len(population.df) - len(lists))
-    population.df.assign(PHONE_NUM=[*lists, *no_lists]).to_parquet(path, index=False)
+
+def test_the_pairs_that_share_a_value_are_counted_as_they_compare(lists_file: Path) -> None:
+    """fit.sql counts them from each value's records, so a pair that shares several values must not count twice. The
+    comparisons test a pair at a time."""
     engine = DuckDB()
-    nayose.records(engine, [path])
+    nayose.records(engine, [lists_file])
 
     nayose.fit(engine)
 
-    counted = engine.value(
-        "SELECT pairs FROM u_counted WHERE scope = 'file' AND comparison = 'phone' AND label = 'another number'"
+    counted: dict[str, int] = dict(
+        engine.rows(
+            "SELECT comparison, pairs FROM u_counted WHERE scope = 'file' "
+            "AND (comparison, label) IN (('phone', 'exact'), ('cif', 'exact'), ('address', 'same address'))"
+        )
     )
-    compared = engine.value(
-        "SELECT COUNT(*) FROM compared AS x JOIN compared AS y ON x.id < y.id WHERE gamma_phone(x, y) = 2"
+    compared = engine.rows(
+        "SELECT COUNT(CASE WHEN gamma_phone(x, y) = 2 THEN 1 END), COUNT(CASE WHEN gamma_cif(x, y) = 2 THEN 1 END), "
+        "COUNT(CASE WHEN gamma_address(x, y) = 3 THEN 1 END) FROM compared AS x JOIN compared AS y ON x.id < y.id"
     )
-    assert counted == compared
-    assert counted > 0
+    twice = engine.value(
+        "SELECT COUNT(*) FROM (SELECT x.id FROM compared AS x JOIN compared AS y ON x.id < y.id, "
+        "UNNEST(x.phones) AS p WHERE p IN UNNEST(y.phones) GROUP BY x.id, y.id HAVING COUNT(*) > 1)"
+    )
+    assert (counted["phone"], counted["cif"], counted["address"]) == compared[0]
+    assert twice > 0
 
 
 @pytest.mark.parametrize(
     ("one", "other", "level"),
     [
-        (("1", None), ("1", "2"), 3),  # the same first number
-        (("1", "2"), ("3", "2"), 2),  # another number in common
-        (("1", "2"), ("2", None), 2),
-        (("12", None), ("13", "1"), 1),  # one digit off
-        (("1234", "5"), ("5678", None), 0),
-        ((None, "1"), ("1", None), -1),  # a first number is missing
+        (["1"], ["1", "2"], 2),  # the first of both
+        (["1", "2", "3"], ["4", "2", "5"], 2),  # in the middle of both
+        (["12", "9999"], ["777", "13"], 1),  # one digit off
+        (["1234", "5"], ["5678"], 0),
+        ([], ["1"], -1),
     ],
 )
 def test_two_records_phones_compare_at_the_level_of_their_closest_numbers(
-    one: tuple[str | None, str | None], other: tuple[str | None, str | None], level: int
+    one: list[str], other: list[str], level: int
 ) -> None:
     engine = DuckDB()
     nayose.stage(engine, "functions")
 
-    said = engine.value(
-        "SELECT gamma_phone(STRUCT(@a AS phone, @b AS other_phone), STRUCT(@c AS phone, @d AS other_phone))",
-        dict(zip("abcd", (*one, *other), strict=True)),
-    )
+    said = engine.con.execute("SELECT gamma_phone({'phones': ?::VARCHAR[]}, {'phones': ?::VARCHAR[]})", [one, other])
 
-    assert said == level
+    assert said.fetchall() == [(level,)]
+
+
+def test_the_order_of_a_record_s_lists_changes_no_score(lists_file: Path, tmp_path: Path) -> None:
+    given = pq.read_table(lists_file).to_pandas()
+    lists = [c for c in method.config()["input"]["lists"] if c in given]
+    turned = given.assign(**{c: [None if x is None else list(x)[::-1] for x in given[c]] for c in lists})
+    turned.to_parquet(tmp_path / "turned.parquet", index=False)
+
+    scores = [
+        built(path).rows("SELECT id_l, id_r, ROUND(points, 6), rule FROM scored ORDER BY id_l, id_r")
+        for path in (lists_file, tmp_path / "turned.parquet")
+    ]
+
+    assert scores[0] == scores[1]
+
+
+def test_a_pair_is_found_by_any_value_that_both_records_hold(lists_file: Path, tmp_path: Path) -> None:
+    """Two customers of one name share the second of their phones, and the last of their addresses."""
+    given = pq.read_table(lists_file).to_pandas()
+    two = given.iloc[:2].copy().assign(CONT_ID=["one", "two"], FULL_NAME_KANA="コバヤカワ ヒデアキ")
+    for column in method.config()["input"]["lists"]:
+        if column in two:
+            two[column] = pd.Series([None, None], index=two.index, dtype=object)
+    two["PHONE_NUM_4"] = pd.Series([["1111", "2222"], ["3333", "2222", "4444"]], index=two.index)
+    two["STD_ADDRESS"] = pd.Series(
+        [["東京都港区芝1-1", "北海道札幌市中央区1-9"], ["北海道札幌市中央区1-9"]], index=two.index
+    )
+    pd.concat([given, two]).to_parquet(tmp_path / "in.parquet", index=False)
+
+    engine = built(tmp_path / "in.parquet")
+
+    found = engine.rows("SELECT gamma_phone, gamma_address FROM scored WHERE id_l = 'one' AND id_r = 'two'")
+    assert found == [(2, 3)]
 
 
 # ---------- the points of a name ----------

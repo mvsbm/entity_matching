@@ -652,6 +652,7 @@ flowchart LR
   n11 --> n15["nfkc"]:::again
   n11 --> n16["pairs_of"]:::sql
   n11 --> n17["trimmed"]:::sql
+  n11 --> n49["first_item"]:::again
   n0 --> n18[/"fit.sql<br/>learn"/]:::file
   n18 --> n19["er_hash"]:::sql
   n18 --> n20["pairs_of"]:::again
@@ -678,6 +679,7 @@ flowchart LR
   n44(["match"]):::job
   n44 --> n45[/"match.sql<br/>list the pairs"/]:::file
   n45 --> n46["household: diagram 2"]:::link
+  n45 --> n50["shown_list"]:::sql
   n47(["decide"]):::job
   n47 --> n48[/"decide.sql"/]:::again
   classDef job fill:#1f2937,stroke:#1f2937,color:#ffffff
@@ -719,17 +721,25 @@ flowchart LR
   n15["gamma_company"]:::sql
   n15 --> n16["cl_jaro_winkler_cut"]:::again
   n17["gamma_address"]:::sql
+  n17 --> n49["both_hold"]:::sql
+  n17 --> n50["shares"]:::sql
   n17 --> n18["address_close"]:::sql
   n18 --> n19["cl_levenshtein_cut"]:::sql
   n19 --> n20["EDIT_DISTANCE"]:::bq
   n21["gamma_phone"]:::sql
-  n21 --> n22["may_be_one_edit"]:::sql
-  n21 --> n23["cl_hamming_cut"]:::sql
+  n21 --> n51["both_hold"]:::again
+  n21 --> n52["shares"]:::again
+  n21 --> n53["phone_one_off"]:::sql
+  n53 --> n22["may_be_one_edit"]:::sql
+  n53 --> n23["cl_hamming_cut"]:::sql
   n23 --> n24{{"hamming"}}:::js
   n24 --> n25{{"chars"}}:::again
   n26["gamma_cif"]:::sql
-  n26 --> n27["may_be_one_edit"]:::again
-  n26 --> n28["cl_damerau_levenshtein_cut"]:::sql
+  n26 --> n54["both_hold"]:::again
+  n26 --> n55["shares"]:::again
+  n26 --> n56["cif_one_off"]:::sql
+  n56 --> n27["may_be_one_edit"]:::again
+  n56 --> n28["cl_damerau_levenshtein_cut"]:::sql
   n28 --> n48["cl_damerau_levenshtein_js"]:::sql
   n48 --> n29{{"damerau_levenshtein"}}:::js
   n29 --> n30{{"chars"}}:::again
@@ -741,11 +751,13 @@ flowchart LR
   n36["near_company"]:::sql
   n36 --> n37["cl_levenshtein_cut"]:::again
   n38["near_address"]:::sql
+  n38 --> n57["shares"]:::again
   n38 --> n39["cl_jaro_winkler_cut"]:::again
   n40["near_phone"]:::sql
-  n40 --> n41["may_be_one_edit"]:::again
-  n40 --> n42["cl_hamming_cut"]:::again
+  n40 --> n58["shares"]:::again
+  n40 --> n41["phone_one_off"]:::again
   n43["household"]:::sql
+  n43 --> n59["shares"]:::again
   n43 --> n44["two_edits_apart"]:::sql
   n44 --> n45["may_be_one_edit"]:::again
   n44 --> n46["cl_damerau_levenshtein_cut"]:::again
@@ -1284,7 +1296,7 @@ The first step also sets aside the rows that nayose cannot use. The table `set_a
 reason. A row is set aside when it has no ID, or when its ID is already in the run. Rows that share an ID but differ in
 content are set aside too.
 
-The second step chooses the candidate pairs. nayose knows 30 ways to build a blocking key, the **key types**. Examples
+The second step chooses the candidate pairs. nayose knows 29 ways to build a blocking key, the **key types**. Examples
 are the phone number, or the given name together with the postal code. A build chooses the key types that it needs in
 a **key plan**, and a later job plans again among them.
 
@@ -1811,6 +1823,14 @@ each job as a command in a process of its own. As a consequence, the lock, the c
 one place, and a job that crashes leaves the page and the run as they were. The page's server listens on this PC only
 and asks for the token of the link that it prints. Status: in effect. Source: `nayose/gui.py`.
 <!-- /only -->
+
+### Decision 15: every value of a record is compared
+
+A record can hold several phones, addresses and customer numbers, and their order says nothing about which one is
+right. So nayose keeps them as lists, makes a key for each of them, and gives a pair the best level that any two values
+reach. A field counts once, however many values the two records share. As a consequence, a record with long lists has
+more keys and more candidate pairs. A record is still one row, because a row per value would pair a record with itself
+and distort the learned weights. Status: in effect. Source: `functions.sql`, section 2.
 
 ## 10. Quality requirements
 

@@ -127,6 +127,8 @@ def as_bigquery(node: exp.Expr) -> exp.Expr | None:
     - array[OFFSET(i)] where i isn't a number: DuckDB's array[i + 1] (sqlglot moves a number's base only);
     - UNNEST ... WITH OFFSET: counted from 0, as BigQuery counts (sqlglot writes DuckDB's WITH ORDINALITY, from 1);
     - DIV(a, b): DuckDB's a // b, each side and the whole in brackets (sqlglot writes DIV(x - y, 2) as x - y // 2);
+    - EXISTS (SELECT 1 FROM UNNEST(a) AS p, ... WHERE test), a test of the items of lists: DuckDB's list functions
+      (exists_in_lists). The answer is the same, but DuckDB would join every row to its items for a subquery;
     - REGEXP_EXTRACT: the group's match where the regex has one, and NULL where it doesn't match
       (regexp_as_bigquery)."""
     if isinstance(node, exp.ClusterProperty):
@@ -139,6 +141,8 @@ def as_bigquery(node: exp.Expr) -> exp.Expr | None:
         node.set("expressions", [exp.Add(this=exp.Paren(this=node.expressions[0]), expression=exp.Literal.number(1))])
         node.set("offset", 1)  # counted from 1 now, as DuckDB counts
         return node
+    if isinstance(node, exp.Exists):
+        return exists_in_lists(node)
     if isinstance(node, exp.Select):
         offsets_from_zero(node)
         return node
@@ -150,6 +154,36 @@ def as_bigquery(node: exp.Expr) -> exp.Expr | None:
     if isinstance(node, (exp.RegexpExtract, exp.RegexpExtractAll)):
         return regexp_as_bigquery(node)
     return node
+
+
+def exists_in_lists(node: exp.Exists) -> exp.Expr:
+    """Return an EXISTS that tests the items of lists alone as DuckDB's list functions, and any other as it is.
+
+    EXISTS (SELECT 1 FROM UNNEST(a) AS p WHERE p IN UNNEST(b)) is list_has_any(a, b), or FALSE for a NULL list. Any
+    other test becomes a lambda for each list, one inside another, and is TRUE if some items make it TRUE.
+    """
+    select = node.this
+    source = select.args.get("from_") if isinstance(select, exp.Select) else None
+    lists = [source.this, *(join.this for join in select.args.get("joins") or [])] if source else []
+    if not lists or not all(isinstance(x, exp.Unnest) for x in lists):
+        return node
+    items = [(x.args["alias"].columns or [x.args["alias"].this])[0].name for x in lists]
+    test = select.args["where"].this
+    inside = test.args.get("unnest") if isinstance(test, exp.In) else None
+    if len(lists) == 1 and inside is not None and test.this.name == items[0]:
+        shared = exp.func("list_has_any", lists[0].expressions[0], inside.expressions[0], dialect="duckdb")
+        return exp.Coalesce(this=shared, expressions=[exp.false()])
+    tested = exp.Coalesce(this=test.transform(as_bigquery), expressions=[exp.false()])
+    for x, item in reversed(list(zip(lists, items, strict=True))):
+        each = exp.Lambda(this=tested, expressions=[exp.to_identifier(item)])
+        any_of = exp.Anonymous(
+            this="list_bool_or",
+            expressions=[
+                exp.Anonymous(this="list_transform", expressions=[x.expressions[0].transform(as_bigquery), each])
+            ],
+        )
+        tested = exp.Coalesce(this=any_of, expressions=[exp.false()])
+    return tested
 
 
 def translate_arguments(node: exp.Expr) -> None:
