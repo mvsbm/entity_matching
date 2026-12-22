@@ -318,6 +318,7 @@ CREATE OR REPLACE TEMP FUNCTION points_of(gamma_name INT64, name_held INT64, gam
   w.prior_bits + name_bits(gamma_name, name_held, w) + bits_at(w.company, gamma_company)
   + bits_at(w.address, gamma_address)
   + bits_at(w.phone, gamma_phone) + bits_at(w.cif, gamma_cif) + bits_at(w.birth, gamma_birth)
+  - home_bits(gamma_name, gamma_company, bits_at(w.address, gamma_address), bits_at(w.phone, gamma_phone))
 );
 
 -- probability_of turns points into a probability, 1 / (1 + 2^-points), in two forms so that POWER never overflows.

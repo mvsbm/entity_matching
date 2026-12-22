@@ -178,6 +178,31 @@ def test_a_pair_is_found_by_any_value_that_both_records_hold(lists_file: Path, t
     assert found == [(2, 3)]
 
 
+# ---------- the points of a shared home ----------
+
+
+@pytest.mark.parametrize(
+    ("name", "company", "address", "phone", "twice"),
+    [
+        (0, -1, 12.0, 15.0, 12.0),  # two people of one home
+        (1, -1, 12.0, 9.0, 9.0),  # two relatives, whose names are similar
+        (-1, 0, 12.0, 15.0, 12.0),  # two companies of one building
+        (6, -1, 12.0, 15.0, 0.0),  # one name: the phone and the address each say something
+        (0, -1, -4.0, 15.0, 0.0),  # another address is no shared home
+        (0, -1, 0.0, 15.0, 0.0),  # nor is a missing one
+    ],
+)
+def test_a_phone_and_an_address_count_once_where_the_names_differ(
+    name: int, company: int, address: float, phone: float, twice: float
+) -> None:
+    engine = DuckDB()
+    nayose.stage(engine, "functions")
+
+    said = engine.con.execute("SELECT home_bits(?, ?, ?::DOUBLE, ?::DOUBLE)", [name, company, address, phone])
+
+    assert said.fetchall() == [(twice,)]
+
+
 # ---------- the points of a name ----------
 
 

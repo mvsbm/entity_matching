@@ -14,11 +14,11 @@ are the model's links between two true entities, and `expected_false` the false 
 
 | scenario | rules_recall | recall | interval | false_merges | fp_rate_at_most | household_merges | model_links | expected_false | false_links |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| as reported (seed 0) | 0.096 | 0.4979 | 0.478–0.518 | 1 | 0.48% | 48 | 1150 | 1.88 | 1 |
-| seed 1 | 0.1095 | 0.4996 | 0.479–0.520 | 0 | 0.33% | 52 | 1147 | 1.82 | 0 |
-| seed 2 | 0.1035 | 0.5092 | 0.489–0.529 | 3 | 0.74% | 57 | 1183 | 1.41 | 2 |
-| typos doubled | 0.0921 | 0.4624 | 0.442–0.483 | 1 | 0.52% | 36 | 1076 | 1.66 | 1 |
-| fields emptier (last column 45% filled) | 0.0786 | 0.4545 | 0.435–0.475 | 0 | 0.36% | 39 | 1049 | 1.5 | 0 |
+| as reported (seed 0) | 0.096 | 0.4749 | 0.455–0.495 | 1 | 0.50% | 19 | 1069 | 0.99 | 1 |
+| seed 1 | 0.1095 | 0.4814 | 0.461–0.502 | 0 | 0.34% | 17 | 1069 | 0.95 | 0 |
+| seed 2 | 0.1035 | 0.484 | 0.464–0.504 | 0 | 0.34% | 12 | 1076 | 1.71 | 0 |
+| typos doubled | 0.0921 | 0.4277 | 0.408–0.448 | 0 | 0.38% | 9 | 961 | 1.49 | 0 |
+| fields emptier (last column 45% filled) | 0.0786 | 0.4384 | 0.418–0.459 | 0 | 0.37% | 14 | 993 | 0.95 | 0 |
 
 ## Quality: by threshold
 
@@ -31,13 +31,13 @@ true pairs no key or rule finds.
 
 | listed | pairs | true | household | false | recall |
 | --- | --- | --- | --- | --- | --- |
-| 0 points | 1560 | 1330 | 129 | 101 | 0.5909 |
-| 2 points | 1434 | 1289 | 124 | 21 | 0.5705 |
-| 4 points | 1314 | 1204 | 99 | 11 | 0.5344 |
-| 6 points | 1168 | 1131 | 33 | 4 | 0.5038 |
-| 8 points | 990 | 967 | 19 | 4 | 0.4333 |
-| 10 points | 762 | 746 | 16 | 0 | 0.3326 |
-| 12 points | 492 | 483 | 9 | 0 | 0.2086 |
+| 0 points | 1514 | 1316 | 106 | 92 | 0.5858 |
+| 2 points | 1325 | 1237 | 78 | 10 | 0.548 |
+| 4 points | 1147 | 1125 | 18 | 4 | 0.4983 |
+| 6 points | 1087 | 1074 | 9 | 4 | 0.4749 |
+| 8 points | 1064 | 1051 | 9 | 4 | 0.4635 |
+| 10 points | 841 | 832 | 9 | 0 | 0.37 |
+| 12 points | 498 | 497 | 1 | 0 | 0.215 |
 | every pair the keys or rules found | 709007 | 1962 | 222 | 706823 | 0.853 |
 
 ## Quality: files of growing size
@@ -47,7 +47,7 @@ limit: nayose's default (a quarter of the machine's memory). Above 60,000 entiti
 
 | records | recall | false_merges | fp_rate_at_most | false_links | model_links | expected_false |
 | --- | --- | --- | --- | --- | --- | --- |
-| 13019 | 0.4893 | 2 | 0.50% | 1 | 1425 | 1.84 |
-| 25947 | 0.4944 | 0 | 0.13% | 0 | 2798 | 3.93 |
-| 52115 | 0.4886 | 14 | 0.40% | 11 | 5746 | 9.07 |
-| 77926 | 0.4774 | 20 | 0.37% | 15 | 8219 | 11.87 |
+| 13019 | 0.4829 | 2 | 0.51% | 1 | 1373 | 1.49 |
+| 25947 | 0.484 | 0 | 0.14% | 0 | 2664 | 4.82 |
+| 52115 | 0.4781 | 7 | 0.25% | 6 | 5429 | 6.76 |
+| 77926 | 0.4702 | 21 | 0.39% | 16 | 7882 | 8.79 |

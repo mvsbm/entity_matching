@@ -389,21 +389,27 @@ fit_prior AS (
              WHERE a.several AND b.several GROUP BY a.id, b.id)) AS phone_pairs
 ),
 -- EM learns in sessions, one for each field it pairs records by ([fit] em_sessions): the sample's pairs that share
--- a phone, an address, a birth date or a name. Each pattern of levels is stored once, with its count of pairs. A
--- session can't learn the comparison its field chose the pairs by, as every pair agrees on it, so that comparison is
--- NULL in its session. em_values leaves out a value that @oversized sampled records or more hold, as a key's block of
--- that size is no one entity's: so a session learns from fewer than @fit_records · @oversized / 2 pairs, however
--- common a name or a birth date is.
+-- a phone, an address, a birth date or a name, and those that share two of the name, the phone and the birth date.
+-- People of one home share a phone and an address too, so EM takes some of them for matches, and learns that matches
+-- often differ in their names. Hardly two people share two of those three, so these pairs are sure.
+-- Each pattern of levels is stored once, with its count of pairs. A session can't learn the comparisons that its field
+-- chose the pairs by, as every pair agrees on them, so those are NULL in its session. em_values leaves out a value that
+-- @oversized sampled records or more hold, as a key's block of that size is no one entity's. So a session learns from
+-- fewer than @fit_records · @oversized / 2 pairs, however common a name or a birth date is.
 em_values AS (
   SELECT f.session, value, x.id
   FROM fit_sample AS x,
     UNNEST([STRUCT('phone' AS session, x.phones AS items), STRUCT('address', x.addresses__address),
-            STRUCT('birth', [x.birth_date]), STRUCT('name', [x.person_name])]) AS f, UNNEST(f.items) AS value
+            STRUCT('birth', [x.birth_date]), STRUCT('name', [x.person_name]),
+            STRUCT('name_birth', [x.person_name || CHR(31) || x.birth_date]),
+            STRUCT('name_phone', ARRAY(SELECT x.person_name || CHR(31) || p FROM UNNEST(x.phones) AS p)),
+            STRUCT('phone_birth', ARRAY(SELECT p || CHR(31) || x.birth_date FROM UNNEST(x.phones) AS p))
+           ]) AS f, UNNEST(f.items) AS value
   WHERE value IS NOT NULL
   QUALIFY COUNT(*) OVER (PARTITION BY f.session, value) < @oversized
 ),
 em_pairs AS (  -- a pair keeps its two records whole; name_score runs once a pair, and not where the name chose it
-  SELECT p.session, x, y, IF(p.session = 'name', NULL, name_score(x, y)) AS s_name
+  SELECT p.session, x, y, IF(p.session LIKE '%name%', NULL, name_score(x, y)) AS s_name
   FROM (SELECT DISTINCT a.session, a.id AS l, b.id AS r  -- a pair that shares several values is in a session once
         FROM em_values AS a JOIN em_values AS b ON a.session = b.session AND a.value = b.value AND a.id < b.id) AS p
   JOIN fit_sample AS x ON x.id = p.l JOIN fit_sample AS y ON y.id = p.r
@@ -411,11 +417,11 @@ em_pairs AS (  -- a pair keeps its two records whole; name_score runs once a pai
 em_patterns AS (
   SELECT session, name, company, address, phone, cif, birth, COUNT(*) AS pairs
   FROM (
-    SELECT session, IF(session = 'name', CAST(NULL AS INT64), name_level(x, y, s_name)) AS name,
+    SELECT session, IF(session LIKE '%name%', CAST(NULL AS INT64), name_level(x, y, s_name)) AS name,
            gamma_company(x, y) AS company,
            IF(session = 'address', CAST(NULL AS INT64), gamma_address(x, y)) AS address,
-           IF(session = 'phone', CAST(NULL AS INT64), gamma_phone(x, y)) AS phone, gamma_cif(x, y) AS cif,
-           IF(session = 'birth', CAST(NULL AS INT64), gamma_birth(x, y)) AS birth
+           IF(session LIKE '%phone%', CAST(NULL AS INT64), gamma_phone(x, y)) AS phone, gamma_cif(x, y) AS cif,
+           IF(session LIKE '%birth%', CAST(NULL AS INT64), gamma_birth(x, y)) AS birth
     FROM em_pairs
   )
   GROUP BY session, name, company, address, phone, cif, birth

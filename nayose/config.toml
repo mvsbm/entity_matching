@@ -55,8 +55,12 @@ u_max_pairs = 10000000        # u sampled on the file to be scored: about this m
 rebuild_after = 0.1           # report.txt says to build again once the run has grown this much since its build
 seed = 0                      # the sample's hash seed
 # the EM sessions, in order: each learns from the sample's pairs that share its field (fit.sql em_patterns); `start`:
-# the exact levels the field guarantees, whose evidence λ among its pairs starts from
-em_sessions = [{ field = "phone", start = [["phone", "exact"]] }, { field = "address", start = [] },
+# the exact levels the field guarantees, whose evidence λ among its pairs starts from. A session whose pairs share two
+# exact levels is sure: a level that one reached takes its m from the sure sessions alone (fit_model.py's learn_m)
+em_sessions = [{ field = "name_birth", start = [["name", "exact"], ["birth", "exact"]] },
+               { field = "name_phone", start = [["name", "exact"], ["phone", "exact"]] },
+               { field = "phone_birth", start = [["phone", "exact"], ["birth", "exact"]] },
+               { field = "phone", start = [["phone", "exact"]] }, { field = "address", start = [] },
                { field = "birth", start = [["birth", "exact"]] }, { field = "name", start = [["name", "exact"]] }]
 
 [score]  # sql/score.sql

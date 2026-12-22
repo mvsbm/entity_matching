@@ -250,7 +250,8 @@ The model has three sorts of number:
     u   how often two different entities fall into a level by chance: counted exactly where fit.sql counts it, else
         measured on sampled pairs, else, when no sampled pair reached the level, an upper bound.
     m   how often one entity's two records fall into a level: learned by EM sessions on the sample's pairs that
-        share a field, each session starting from what the sessions before it learned. A level's m is the median.
+        share a field, each session starting from what the sessions before it learned. A level's m is the median of
+        what the sure sessions learned, those whose pairs share two exact levels, else of what the others did.
 
 After learning, u is measured again on the file to be scored: in a bigger file, a field whose values grow with it
 agrees by chance less often. An update scores with the model as the build left it, as a saved model is reused;
@@ -590,16 +591,24 @@ def prior_rate(anchors: Row, m: list[float]) -> float:
 def learn_m(
     model: Model, with_pairs: list[Row], patterns_of: dict[str, list[Pattern]], names: list[str], lam: float
 ) -> tuple[dict[str, dict[ByLabel, float]], list[list[str]]]:
-    """Learn each level's m by the EM sessions `with_pairs`, in order: the median of what they learned, else its u.
+    """Learn each level's m by the EM sessions `with_pairs`, in order: the median of what the sure ones learned, else of
+    what the others did, else its u.
+
+    A session is sure if its pairs share two exact levels (its `start`). The pairs of the others hold people who share
+    a home, and EM can't tell them from matches where little else is filled.
 
     Returns what each session learned, and the levels whose m is their u.
     """
     trained: dict[ByLabel, list[float]] = {}  # each level's m, as each session so far learned it
+    sure: dict[ByLabel, list[float]] = {}  # the same, by the sure sessions alone
     learned = {}
     for s in with_pairs:
         learned[s["field"]] = session(model, patterns_of[s["field"]], names, s, lam, trained)
         for key, value in learned[s["field"]].items():
             trained.setdefault(key, []).append(value)
+            if len(s["start"]) > 1:
+                sure.setdefault(key, []).append(value)
+    trained |= sure
     filled_m = []
     for lv in model["levels"]:
         if (lv["comparison"], lv["label"]) in trained:
@@ -691,7 +700,11 @@ def expect(
 def maximise(
     expected: dict[ByGamma, float], m: dict[ByGamma, float | None], order: list[str]
 ) -> dict[ByGamma, float | None]:
-    """M: count each level's m from E's guesses (share); None where no pair reached it."""
+    """M: count each level's m from E's guesses (share); None where no pair reached it.
+
+    The else level is the exception. Where matches agree exactly and none differs, that is evidence too: they differ
+    less often than once in all of them, which is what add-one smoothing gives the level.
+    """
     new: dict[ByGamma, float | None] = {}
     for name in order:
         filled = 0.0
@@ -700,17 +713,22 @@ def maximise(
         its = [k for k in m if k[0] == name]
         for key in its:
             new[key] = share(expected, key, filled, len(its))
+        exact, other = (name, max(gamma for _, gamma in its)), (name, 0)
+        if new[other] is None and new[exact] is not None:
+            new[other] = share({**expected, other: 0.0}, other, filled, len(its), least=0.0)
     return new
 
 
-def share(expected: dict[ByGamma, float], key: ByGamma, filled: float, levels: int) -> float | None:
+def share(
+    expected: dict[ByGamma, float], key: ByGamma, filled: float, levels: int, least: float = 1e-300
+) -> float | None:
     """Return a level's m: its expected matches over its comparison's `filled`; None where no pair reached it.
 
     One match more is shared out among the comparison's `levels` (add-one smoothing). Among thousands of matches it
     moves no m by much, but a level that a few matches never reached can't weigh -50 bits: m is at least
     1/(levels · (filled + 1)).
     """
-    if key not in expected or not filled or expected[key] / filled < 1e-300:
+    if key not in expected or not filled or expected[key] / filled < least:
         return None  # no pair reached it, or only pairs whose chance of a match is nothing
     return (expected[key] + 1 / levels) / (filled + 1)
 
@@ -929,7 +947,8 @@ def plan(given: str) -> str:
 -- 3. The rules' fuzzy tests, which score.sql calls. Each says whether two names, companies, addresses or phones are
 --    close enough.
 --
--- 4. The steps that the stages share: pairs_of, which counts the pairs a block's records make, and the steps of the
+-- 4. The steps that the stages share: pairs_of, which counts the pairs a block's records make, home_bits, which says
+--    what a pair's phone and address count twice, and the steps of the
 --    birth date (padded) and of the address copy (records.sql).
 --
 -- Writes: no table. The table of the levels that section 2 numbers is fit.sql's (levels), its one reader.
@@ -1290,6 +1309,14 @@ CREATE OR REPLACE FUNCTION `aig-sonpo-data-x.cif_dm_masked_data`.pairs_of(n INT6
 CREATE OR REPLACE FUNCTION `aig-sonpo-data-x.cif_dm_masked_data`.shown_list(a ANY TYPE) AS (NULLIF(ARRAY_TO_STRING(a, ' | '), ''));
 
 
+-- home_bits gives the bits that a pair's phone and address count twice. Two people who share a home share both. So
+-- where the names differ or are only similar (levels 0 and 1, as relatives' are), the phone and the address are one
+-- piece of evidence: the stronger counts, and score.sql takes the weaker off again.
+CREATE OR REPLACE FUNCTION `aig-sonpo-data-x.cif_dm_masked_data`.home_bits(gamma_name INT64, gamma_company INT64, address FLOAT64, phone FLOAT64) AS (
+  IF(gamma_name IN (0, 1) OR gamma_company IN (0, 1), GREATEST(LEAST(address, phone), 0), 0)
+);
+
+
 -- 2d. The other levels' u is sampled as Splink samples it. A scope's records are drawn if the hash of their ID and
 --     @seed falls under the scope's cut. Every pair of a scope's drawn records that both fill a comparison gets its
 --     level in it, and the levels are counted. A comparison isn't sampled if all its levels are counted exactly. That
@@ -1416,6 +1443,7 @@ CREATE OR REPLACE FUNCTION `aig-sonpo-data-x.cif_dm_masked_data`.points_of(gamma
   w.prior_bits + `aig-sonpo-data-x.cif_dm_masked_data`.name_bits(gamma_name, name_held, w) + `aig-sonpo-data-x.cif_dm_masked_data`.bits_at(w.company, gamma_company)
   + `aig-sonpo-data-x.cif_dm_masked_data`.bits_at(w.address, gamma_address)
   + `aig-sonpo-data-x.cif_dm_masked_data`.bits_at(w.phone, gamma_phone) + `aig-sonpo-data-x.cif_dm_masked_data`.bits_at(w.cif, gamma_cif) + `aig-sonpo-data-x.cif_dm_masked_data`.bits_at(w.birth, gamma_birth)
+  - `aig-sonpo-data-x.cif_dm_masked_data`.home_bits(gamma_name, gamma_company, `aig-sonpo-data-x.cif_dm_masked_data`.bits_at(w.address, gamma_address), `aig-sonpo-data-x.cif_dm_masked_data`.bits_at(w.phone, gamma_phone))
 );
 
 
@@ -1548,7 +1576,7 @@ DECLARE v_fit_records INT64 DEFAULT 125000;
 DECLARE v_seed STRING DEFAULT '0';
 DECLARE v_fit_u_max_pairs FLOAT64 DEFAULT CAST(1000000.0 AS FLOAT64);
 DECLARE v_u_max_pairs FLOAT64 DEFAULT CAST(10000000.0 AS FLOAT64);
-DECLARE v_settings STRING DEFAULT '{"fit_records": 125000, "fit_u_max_pairs": 1000000, "u_max_pairs": 10000000, "rebuild_after": 0.1, "seed": 0, "em_sessions": [{"field": "phone", "start": [["phone", "exact"]]}, {"field": "address", "start": []}, {"field": "birth", "start": [["birth", "exact"]]}, {"field": "name", "start": [["name", "exact"]]}]}';
+DECLARE v_settings STRING DEFAULT '{"fit_records": 125000, "fit_u_max_pairs": 1000000, "u_max_pairs": 10000000, "rebuild_after": 0.1, "seed": 0, "em_sessions": [{"field": "name_birth", "start": [["name", "exact"], ["birth", "exact"]]}, {"field": "name_phone", "start": [["name", "exact"], ["phone", "exact"]]}, {"field": "phone_birth", "start": [["phone", "exact"], ["birth", "exact"]]}, {"field": "phone", "start": [["phone", "exact"]]}, {"field": "address", "start": []}, {"field": "birth", "start": [["birth", "exact"]]}, {"field": "name", "start": [["name", "exact"]]}]}';
 DECLARE v_refit BOOL DEFAULT TRUE;
 DECLARE v_given_fit STRING DEFAULT '';
 IF v_new_run THEN
@@ -2412,21 +2440,27 @@ fit_prior AS (
              WHERE a.several AND b.several GROUP BY a.id, b.id)) AS phone_pairs
 ),
 -- EM learns in sessions, one for each field it pairs records by ([fit] em_sessions): the sample's pairs that share
--- a phone, an address, a birth date or a name. Each pattern of levels is stored once, with its count of pairs. A
--- session can't learn the comparison its field chose the pairs by, as every pair agrees on it, so that comparison is
--- NULL in its session. em_values leaves out a value that v_oversized sampled records or more hold, as a key's block of
--- that size is no one entity's: so a session learns from fewer than v_fit_records · v_oversized / 2 pairs, however
--- common a name or a birth date is.
+-- a phone, an address, a birth date or a name, and those that share two of the name, the phone and the birth date.
+-- People of one home share a phone and an address too, so EM takes some of them for matches, and learns that matches
+-- often differ in their names. Hardly two people share two of those three, so these pairs are sure.
+-- Each pattern of levels is stored once, with its count of pairs. A session can't learn the comparisons that its field
+-- chose the pairs by, as every pair agrees on them, so those are NULL in its session. em_values leaves out a value that
+-- v_oversized sampled records or more hold, as a key's block of that size is no one entity's. So a session learns from
+-- fewer than v_fit_records · v_oversized / 2 pairs, however common a name or a birth date is.
 em_values AS (
   SELECT f.session, value, x.id
   FROM fit_sample AS x,
     UNNEST([STRUCT('phone' AS session, x.phones AS items), STRUCT('address', x.addresses__address),
-            STRUCT('birth', [x.birth_date]), STRUCT('name', [x.person_name])]) AS f, UNNEST(f.items) AS value
+            STRUCT('birth', [x.birth_date]), STRUCT('name', [x.person_name]),
+            STRUCT('name_birth', [x.person_name || CHR(31) || x.birth_date]),
+            STRUCT('name_phone', ARRAY(SELECT x.person_name || CHR(31) || p FROM UNNEST(x.phones) AS p)),
+            STRUCT('phone_birth', ARRAY(SELECT p || CHR(31) || x.birth_date FROM UNNEST(x.phones) AS p))
+           ]) AS f, UNNEST(f.items) AS value
   WHERE value IS NOT NULL
   QUALIFY COUNT(*) OVER (PARTITION BY f.session, value) < v_oversized
 ),
 em_pairs AS (  -- a pair keeps its two records whole; name_score runs once a pair, and not where the name chose it
-  SELECT p.session, x, y, IF(p.session = 'name', NULL, `aig-sonpo-data-x.cif_dm_masked_data`.name_score(x, y)) AS s_name
+  SELECT p.session, x, y, IF(p.session LIKE '%name%', NULL, `aig-sonpo-data-x.cif_dm_masked_data`.name_score(x, y)) AS s_name
   FROM (SELECT DISTINCT a.session, a.id AS l, b.id AS r  -- a pair that shares several values is in a session once
         FROM em_values AS a JOIN em_values AS b ON a.session = b.session AND a.value = b.value AND a.id < b.id) AS p
   JOIN fit_sample AS x ON x.id = p.l JOIN fit_sample AS y ON y.id = p.r
@@ -2434,11 +2468,11 @@ em_pairs AS (  -- a pair keeps its two records whole; name_score runs once a pai
 em_patterns AS (
   SELECT session, name, company, address, phone, cif, birth, COUNT(*) AS pairs
   FROM (
-    SELECT session, IF(session = 'name', CAST(NULL AS INT64), `aig-sonpo-data-x.cif_dm_masked_data`.name_level(x, y, s_name)) AS name,
+    SELECT session, IF(session LIKE '%name%', CAST(NULL AS INT64), `aig-sonpo-data-x.cif_dm_masked_data`.name_level(x, y, s_name)) AS name,
            `aig-sonpo-data-x.cif_dm_masked_data`.gamma_company(x, y) AS company,
            IF(session = 'address', CAST(NULL AS INT64), `aig-sonpo-data-x.cif_dm_masked_data`.gamma_address(x, y)) AS address,
-           IF(session = 'phone', CAST(NULL AS INT64), `aig-sonpo-data-x.cif_dm_masked_data`.gamma_phone(x, y)) AS phone, `aig-sonpo-data-x.cif_dm_masked_data`.gamma_cif(x, y) AS cif,
-           IF(session = 'birth', CAST(NULL AS INT64), `aig-sonpo-data-x.cif_dm_masked_data`.gamma_birth(x, y)) AS birth
+           IF(session LIKE '%phone%', CAST(NULL AS INT64), `aig-sonpo-data-x.cif_dm_masked_data`.gamma_phone(x, y)) AS phone, `aig-sonpo-data-x.cif_dm_masked_data`.gamma_cif(x, y) AS cif,
+           IF(session LIKE '%birth%', CAST(NULL AS INT64), `aig-sonpo-data-x.cif_dm_masked_data`.gamma_birth(x, y)) AS birth
     FROM em_pairs
   )
   GROUP BY session, name, company, address, phone, cif, birth
@@ -3052,9 +3086,9 @@ SELECT
   (SELECT t FROM counts AS t) AS counts, (SELECT ARRAY_AGG(t) FROM fields AS t) AS fields,
   (SELECT ARRAY_AGG(t) FROM scores AS t) AS scores, (SELECT ARRAY_AGG(t) FROM patterns AS t) AS patterns,
   (SELECT ARRAY_AGG(t) FROM generators AS t) AS generators, (SELECT ARRAY_AGG(t) FROM entities AS t) AS entities;
-CREATE OR REPLACE TABLE `aig-sonpo-data-x.cif_dm_masked_data`.method AS SELECT 'c8a43a4b6d149993672b8d893ef2272bb2a88c59af3053568254bbf55b2bf781' AS fingerprint;
+CREATE OR REPLACE TABLE `aig-sonpo-data-x.cif_dm_masked_data`.method AS SELECT '459e00e88c11d6a79d300ba82f2933ba8fa7a195783fd1fd94115e3fe0b1064f' AS fingerprint;
 ELSE
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM 'c8a43a4b6d149993672b8d893ef2272bb2a88c59af3053568254bbf55b2bf781', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '459e00e88c11d6a79d300ba82f2933ba8fa7a195783fd1fd94115e3fe0b1064f', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- This file maps the input's columns to the fields that records.sql reads. Its columns have the names that the source
 -- tables give them, and a column that a file lacks is read as missing. It reads two inputs alike:
 -- - a wide file, whose related tables' columns are lists (config.toml's [input] lists). A person's name columns may
@@ -4174,7 +4208,7 @@ END;
 CREATE OR REPLACE PROCEDURE `aig-sonpo-data-x.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM 'c8a43a4b6d149993672b8d893ef2272bb2a88c59af3053568254bbf55b2bf781', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '459e00e88c11d6a79d300ba82f2933ba8fa7a195783fd1fd94115e3fe0b1064f', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -4288,7 +4322,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `aig-sonpo-data-x.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM 'c8a43a4b6d149993672b8d893ef2272bb2a88c59af3053568254bbf55b2bf781', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '459e00e88c11d6a79d300ba82f2933ba8fa7a195783fd1fd94115e3fe0b1064f', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.
@@ -4318,7 +4352,11 @@ SELECT
   `aig-sonpo-data-x.cif_dm_masked_data`.shown_list(x.customer_ids) AS customer_id_l, `aig-sonpo-data-x.cif_dm_masked_data`.shown_list(y.customer_ids) AS customer_id_r,
   x.birth_date AS birth_date_l, y.birth_date AS birth_date_r,
   nm.label AS name, nm.bits AS name_bits, c.label AS company, c.bits AS company_bits,
-  a.label AS address, a.bits AS address_bits, p.label AS phone, p.bits AS phone_bits,
+  -- the weaker of a phone and an address that count once (functions.sql's home_bits) is shown with 0 bits
+  a.label AS address,
+  a.bits - IF(a.bits < p.bits, `aig-sonpo-data-x.cif_dm_masked_data`.home_bits(s.gamma_name, s.gamma_company, a.bits, p.bits), 0) AS address_bits,
+  p.label AS phone,
+  p.bits - IF(a.bits < p.bits, 0, `aig-sonpo-data-x.cif_dm_masked_data`.home_bits(s.gamma_name, s.gamma_company, a.bits, p.bits)) AS phone_bits,
   i.label AS cif, i.bits AS cif_bits, b.label AS birth, b.bits AS birth_bits
 FROM `aig-sonpo-data-x.cif_dm_masked_data`.scored AS s
 JOIN pair_records AS x ON x.id = s.id_l JOIN pair_records AS y ON y.id = s.id_r
