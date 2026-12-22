@@ -109,7 +109,7 @@ with `column[SAFE_OFFSET(item)]`.
   are gone) is missing.
 
 Then `records.sql` (step 2) standardizes each field by the steps that suit it. These are NFKC, hiragana written as
-katakana, the one-digit parts of a birth date padded (1990/1/2 reads 19900102), and spaces and separators dropped. The
+katakana, a time of day after a birth date removed, its one-digit parts padded (1990/1/2 reads 19900102), and spaces and separators dropped. The
 copies that keys and comparisons read also have legal forms cut off and kana folded. A value left empty is missing.
 
 ## What is set aside

@@ -1763,6 +1763,7 @@ END IF;
 --    strip_spaces removes every space, of any width.
 --    strip_separators removes what people write between digits, as in 03-1234-5678 or (03) 1234-5678. These are
 --    spaces, hyphens, dashes, minus signs, the long-vowel mark ー, slashes, dots, parentheses and 〒.
+--    dated removes a time of day after a date, so 1990-01-02 00:00:00 reads as 1990-01-02 (birth_date).
 --    padded writes a one-digit part between separators with a leading zero, so 1990/1/2 reads as 1990/01/02, and
 --    1990/1/12 and 1990/11/2 stay apart once the separators go (birth_date).
 --    strip_legal_form removes a legal form (v_legal_regex).
@@ -1792,8 +1793,9 @@ SELECT
   NULLIF(city, '') AS city,
   NULLIF(REGEXP_REPLACE(`aig-sonpo-data-x.cif_dm_masked_data`.nfkc(phone), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS phone,
   NULLIF(REGEXP_REPLACE(`aig-sonpo-data-x.cif_dm_masked_data`.nfkc(customer_id), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS customer_id,
-  -- padded: twice, as one pass leaves a part whose separator before it the last match took
-  NULLIF(REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(`aig-sonpo-data-x.cif_dm_masked_data`.nfkc(birth_date), r'([^0-9])([0-9])([^0-9]|$)', r'\10\2\3'),
+  -- dated, then padded: twice, as one pass leaves a part whose separator before it the last match took
+  NULLIF(REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(`aig-sonpo-data-x.cif_dm_masked_data`.nfkc(birth_date), r'[ T][0-9]{1,2}:[0-9]{2}.*$', ''),
+                                                      r'([^0-9])([0-9])([^0-9]|$)', r'\10\2\3'),
                                        r'([^0-9])([0-9])([^0-9]|$)', r'\10\2\3'),
                         r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS birth_date
 FROM admitted;
@@ -3048,9 +3050,9 @@ SELECT
   (SELECT t FROM counts AS t) AS counts, (SELECT ARRAY_AGG(t) FROM fields AS t) AS fields,
   (SELECT ARRAY_AGG(t) FROM scores AS t) AS scores, (SELECT ARRAY_AGG(t) FROM patterns AS t) AS patterns,
   (SELECT ARRAY_AGG(t) FROM generators AS t) AS generators, (SELECT ARRAY_AGG(t) FROM entities AS t) AS entities;
-CREATE OR REPLACE TABLE `aig-sonpo-data-x.cif_dm_masked_data`.method AS SELECT '588f70235e0d73c52e33ab395c5b5998cb04bec4cdb41c750570b4f4456e2bb9' AS fingerprint;
+CREATE OR REPLACE TABLE `aig-sonpo-data-x.cif_dm_masked_data`.method AS SELECT '07ecc42afbccfd14707836271560beddf573c88668fce1be08aa9554c07a6f9d' AS fingerprint;
 ELSE
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '588f70235e0d73c52e33ab395c5b5998cb04bec4cdb41c750570b4f4456e2bb9', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '07ecc42afbccfd14707836271560beddf573c88668fce1be08aa9554c07a6f9d', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- This file maps the input's columns to the fields that records.sql reads. Its columns have the names that the source
 -- tables give them, and a column that a file lacks is read as missing. It reads two inputs alike:
 -- - a wide file, whose related tables' columns are lists (config.toml's [input] lists). A person's name columns may
@@ -3261,6 +3263,7 @@ END IF;
 --    strip_spaces removes every space, of any width.
 --    strip_separators removes what people write between digits, as in 03-1234-5678 or (03) 1234-5678. These are
 --    spaces, hyphens, dashes, minus signs, the long-vowel mark ー, slashes, dots, parentheses and 〒.
+--    dated removes a time of day after a date, so 1990-01-02 00:00:00 reads as 1990-01-02 (birth_date).
 --    padded writes a one-digit part between separators with a leading zero, so 1990/1/2 reads as 1990/01/02, and
 --    1990/1/12 and 1990/11/2 stay apart once the separators go (birth_date).
 --    strip_legal_form removes a legal form (v_legal_regex).
@@ -3290,8 +3293,9 @@ SELECT
   NULLIF(city, '') AS city,
   NULLIF(REGEXP_REPLACE(`aig-sonpo-data-x.cif_dm_masked_data`.nfkc(phone), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS phone,
   NULLIF(REGEXP_REPLACE(`aig-sonpo-data-x.cif_dm_masked_data`.nfkc(customer_id), r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS customer_id,
-  -- padded: twice, as one pass leaves a part whose separator before it the last match took
-  NULLIF(REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(`aig-sonpo-data-x.cif_dm_masked_data`.nfkc(birth_date), r'([^0-9])([0-9])([^0-9]|$)', r'\10\2\3'),
+  -- dated, then padded: twice, as one pass leaves a part whose separator before it the last match took
+  NULLIF(REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(`aig-sonpo-data-x.cif_dm_masked_data`.nfkc(birth_date), r'[ T][0-9]{1,2}:[0-9]{2}.*$', ''),
+                                                      r'([^0-9])([0-9])([^0-9]|$)', r'\10\2\3'),
                                        r'([^0-9])([0-9])([^0-9]|$)', r'\10\2\3'),
                         r'[\s\x{3000}\-\x{2010}-\x{2015}\x{2212}\x{30fc}/.()〒]', ''), '') AS birth_date
 FROM admitted;
@@ -4166,7 +4170,7 @@ END;
 CREATE OR REPLACE PROCEDURE `aig-sonpo-data-x.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '588f70235e0d73c52e33ab395c5b5998cb04bec4cdb41c750570b4f4456e2bb9', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '07ecc42afbccfd14707836271560beddf573c88668fce1be08aa9554c07a6f9d', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job stores people's decisions on pairs and makes the entities again from them. The decisions come in
 -- given, a match table that people filled in. They are stored with the run's earlier decisions, and each pair's latest
 -- decision is its standing. The entities are the connected components of the pairs whose latest decision is match
@@ -4280,7 +4284,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `aig-sonpo-data-x.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '588f70235e0d73c52e33ab395c5b5998cb04bec4cdb41c750570b4f4456e2bb9', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '07ecc42afbccfd14707836271560beddf573c88668fce1be08aa9554c07a6f9d', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 -- shown gives each comparison's levels as people read them, each with its label and its bits rounded to two places.
 -- A missing side is level -1, labelled missing, with 0 bits. lookup.sql's shown uses the same labels.
