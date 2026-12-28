@@ -278,35 +278,85 @@ def test_a_threshold_a_run_cannot_give_is_refused(page: Page, threshold: str, sa
 
 @pytest.fixture
 def policies(tmp_path: Path) -> Path:
-    """Return a file of three records: one has seven policies, one a policy and no product, and one neither."""
+    """Return a file of three records: one from a policy, one from a claim on the same policy, and one of neither."""
     held = {
         "CONT_ID": ["1", "2", "3"],
-        "POLICY_NO": [["AB1", "AB1", None, *(f"AB{n}" for n in range(2, 8))], ["AB1"], None],
-        "PROD_TP_CD": [["100001", None, "100002"], [], None],
-        "STRUCTURE_NM_2LNG": [["自動車", "-", None], [], None],
+        "POLICY_NO": [["AB1", "AB1", "AB1", None], ["AB1", "AB2"], None],
+        "INCEPTION_DATE": [
+            [f"{y}-04-01 00:00:00" for y in (2023, 2024, 2024, 2025)],
+            ["2024-04-01 00:00:00", None],
+            None,
+        ],
+        "EXPIRATION_DATE": [["2024-04-01 00:00:00", None, None, None], [None, None], None],
+        "PROD_TP_CD": [["100001", "100002"], None, None],
+        "STRUCTURE_NM_2LNG": [["自動車", "-"], None, None],
+        "CONTRACT_ST_TP_CD": [["AC", "XX"], None, None],
+        "NEW_RENEW": [["N", "C"], None, None],
+        "LOSS_DT": [None, ["2024-07-02 00:00:00"], None],
     }
     pq.write_table(pa.table(held), tmp_path / "policies.parquet")
     return tmp_path / "policies.parquet"
 
 
-def test_a_record_shows_each_policy_once_and_counts_the_rest(page: Page, policies: Path) -> None:
+def shown(rows: list[Json]) -> dict[str, list[tuple[str, list[str]]]]:
+    """Return what a record's rows of policies show: by title, each value with what stands under it."""
+    return {row["title"]: [(x["text"], x["under"]) for x in row["values"]] for row in rows if row["values"]}
+
+
+def test_a_policy_shows_once_with_its_periods_the_newest_first(page: Page, policies: Path) -> None:
     page.ask("source", path=f'"{policies}"')
 
-    numbers, products = page.ask("policies", records=["1"])["records"]["1"]
+    rows = shown(page.ask("policies", records=["1"])["records"]["1"])
 
-    assert numbers == dict(title="Policy number", values=["AB1", "AB2", "AB3", "AB4", "AB5"], more=2)
-    assert products == dict(title="Product", values=["100001 自動車", "100002"], more=0)
+    assert rows["Policy"] == [("", ["2025-04-01 –"]), ("AB1", ["2024-04-01 –", "2023-04-01 – 2024-04-01"])]
+
+
+def test_a_product_shows_its_name_and_its_codes_in_words(page: Page, policies: Path) -> None:
+    page.ask("source", path=str(policies))
+
+    rows = shown(page.ask("policies", records=["1"])["records"]["1"])
+
+    assert rows["Product"] == [("100001 自動車", ["active"]), ("100002", ["cancelled"])]
+    assert rows["New or renewal"] == [("new", []), ("C", [])]  # a code without words, as it is
+
+
+def test_a_claim_without_a_number_still_shows_its_date(page: Page, policies: Path) -> None:
+    page.ask("source", path=str(policies))
+
+    rows = shown(page.ask("policies", records=["2"])["records"]["2"])
+
+    assert rows["Claim"] == [("", ["2024-07-02"])]
+    assert "Product" not in rows
 
 
 def test_a_record_without_policies_shows_none_and_an_unknown_one_is_left_out(page: Page, policies: Path) -> None:
     page.ask("source", path=str(policies))
 
-    records = page.ask("policies", records=["2", "3", "nobody"])["records"]
+    records = page.ask("policies", records=["3", "nobody"])["records"]
 
-    assert {record: [row["values"] for row in rows] for record, rows in records.items()} == {
-        "2": [["AB1"], []],
-        "3": [[], []],
-    }
+    assert {record: shown(rows) for record, rows in records.items()} == {"3": {}}
+
+
+def test_a_code_that_both_records_hold_is_not_marked(page: Page, tmp_path: Path) -> None:
+    """Two customers often have one product code by chance, so blue would say too much."""
+    pq.write_table(pa.table(dict(CONT_ID=["1", "2"], PRODUCT_1_CD=[["4"], ["4"]])), tmp_path / "codes.parquet")
+    page.ask("source", path=str(tmp_path / "codes.parquet"))
+
+    rows = page.ask("policies", records=["1", "2"])["records"]["1"]
+
+    assert [x["shared"] for row in rows for x in row["values"]] == [False]
+
+
+def test_a_policy_that_both_records_hold_comes_first_however_many_they_hold(page: Page, tmp_path: Path) -> None:
+    """A shared policy number among the ones that are only counted would hide what a person looks for."""
+    many = dict(CONT_ID=["1", "2"], POLICY_NO=[[f"AB{n}" for n in range(8)], ["AB7"]])
+    pq.write_table(pa.table(many), tmp_path / "many.parquet")
+    page.ask("source", path=str(tmp_path / "many.parquet"))
+
+    first = page.ask("policies", records=["1", "2"])["records"]["1"][0]
+
+    assert first["values"][0] == dict(text="AB7", under=[], shared=True)
+    assert (len(first["values"]), first["more"], first["values"][1]["shared"]) == (5, 3, False)
 
 
 def test_a_record_is_read_from_the_first_file_that_holds_it(page: Page, policies: Path, tmp_path: Path) -> None:
@@ -317,7 +367,8 @@ def test_a_record_is_read_from_the_first_file_that_holds_it(page: Page, policies
 
     records = page.ask("policies", records=["2", "4"])["records"]
 
-    assert (records["2"][0]["values"], records["4"][0]["values"]) == (["AB1"], ["new"])
+    assert [text for text, _ in shown(records["2"])["Policy"]] == ["AB1", "AB2"]
+    assert shown(records["4"]) == {"Policy": [("new", [])]}
 
 
 def test_a_build_says_which_file_its_records_came_from(built: tuple[Path, Json], population_file: Path) -> None:

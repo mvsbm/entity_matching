@@ -97,11 +97,46 @@ phone = '^(0[0-9]{9,10}|[0-9]{4})$'   # the whole number, or its last four digit
 customer_id = '^[0-9]{8,}$'
 birth_date = '^((19|20)?[0-9]{2})[-/.]?[01][0-9][-/.]?[0-3][0-9]$'   # 1993-05-25, 19930525, 93-05-25, 1993/05/25
 
-[gui]  # gui.py: what Review shows of a record's policies. It reads them from the file that the record came from, and no
-# key, score or rule reads them. The columns of one row are lists in the same order, so their n-th values belong together
-policies = [{ title = "Policy number", columns = ["POLICY_NO"] },
-            { title = "Product", columns = ["PROD_TP_CD", "STRUCTURE_NM_2LNG"] }]
+[gui]  # gui.py: what the page shows of a record's policies. It reads them from the file that the record came from, and no
+# key, score or rule reads them. Each [[gui.policies]] is a row: its `columns` side by side, those of `under` below
+# them, and the value with the latest `newest` first. The columns of a row are lists in the same order, so their n-th
+# values belong together
 policies_shown = 5  # the different values that a row shows of a record; it counts the others
+
+[[gui.policies]]
+title = "Policy"
+note = "number, start – end"
+columns = ["POLICY_NO"]
+under = ["INCEPTION_DATE", "EXPIRATION_DATE"]
+newest = "INCEPTION_DATE"
+mark_shared = true  # a value that several of the records shown hold comes first, in blue
+
+[[gui.policies]]
+title = "Product"
+note = "code, name, status"
+columns = ["PROD_TP_CD", "STRUCTURE_NM_2LNG"]
+under = ["CONTRACT_ST_TP_CD"]
+
+[[gui.policies]]
+title = "New or renewal"
+columns = ["NEW_RENEW"]
+
+[[gui.policies]]
+title = "Claim"
+note = "number, date of loss"
+columns = ["CLAIM_NO"]
+under = ["LOSS_DT"]
+newest = "LOSS_DT"
+mark_shared = true
+
+[[gui.policies]]
+title = "Claim product"
+note = "code"
+columns = ["PRODUCT_1_CD"]
+
+[gui.words]  # what a code of a policy means, by its column: a code that isn't here is shown as it is
+CONTRACT_ST_TP_CD = { AC = "active", XX = "cancelled" }
+NEW_RENEW = { N = "new", R = "renewal", T = "travel" }
 
 [bigquery]  # deploy/deploy.py --write: data/console's SQL, workflow_settings.yaml and deploy/terraform/config.auto.tfvars.json
 # Where the run is on BigQuery, and the source tables it reads there. This section isn't the method: a change here needs

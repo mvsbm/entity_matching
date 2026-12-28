@@ -136,6 +136,7 @@ tr[aria-selected="true"] { background: var(--sel); color: var(--sel-ink); }
 .pairrows tfoot b { color: var(--ink); }
 .diff { background: var(--mark); color: var(--mark-ink); border-radius: 3px; }
 .diff.gap { display: inline-block; width: 2px; height: 1em; margin: 0 1px; vertical-align: -.1em; background: var(--mark-ink); }
+.both { color: var(--primary); font-weight: 500; }
 .more { display: block; margin-top: 3px; font-size: 13px; color: var(--muted); }
 .count { display: block; font-size: 12px; font-weight: 400; color: var(--faint); }
 .points { color: var(--points); }
@@ -186,7 +187,11 @@ tr[aria-selected="true"] { background: var(--sel); color: var(--sel-ink); }
 .from input { width: 72px; padding: 6px 8px; border: 1px solid var(--outline); border-radius: 6px; background: var(--surface); }
 .find { display: flex; align-items: center; gap: 6px; border: 1px solid var(--outline); border-radius: 8px; padding: 6px 10px; margin-top: 10px; color: var(--muted); }
 .find input { flex: 1; min-width: 80px; border: 0; outline: none; background: transparent; color: var(--ink); }
-.policies td { background: var(--hover); }
+.pairrows .policies td { background: var(--hover); }
+.policies td { vertical-align: top; }
+.policies .policy + .policy { margin-top: 6px; }
+.policies .policy small { white-space: nowrap; }
+.policies .section { font-weight: 600; font-size: 13px; }
 .queue th, .queue td { padding: 8px 10px; }
 .queue .tablewrap { overflow: auto; max-height: 62vh; }
 .lu-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0 16px; margin-top: 16px; }
@@ -340,9 +345,10 @@ let S = null; // the server's state, as last read
 const view = {
   // what the person sees and typed, kept while the page is drawn again
   load: null,
-  review: { start: 0, i: 0, record: "", rows: null, total: 0, policies: {} },
+  review: { start: 0, i: 0, record: "", rows: null, total: 0 },
   look: { values: {}, record: "", at_least: null, found: null, entity: null, entities: null, start: 0 },
   said: null,
+  policies: {}, // of the records shown last
 };
 
 // ---------- building the page: every value is written as text, never as HTML ----------
@@ -450,7 +456,8 @@ async function follow() {
     else draw();
   }
   following = false;
-  Object.assign(view.review, { rows: null, policies: {} });
+  view.review.rows = null;
+  view.policies = {};
   Object.assign(view.look, { entities: null, entity: null, found: null });
   if (S.job && !S.job.result.error && ["build", "update"].includes(S.job.name)) view.load = null;
   draw();
@@ -863,26 +870,40 @@ function value(text, parts) {
   const gap = h("span", { class: "diff gap", title: "the other holds more here" });
   return [parts[0], parts[1] ? h("span", { class: "diff" }, parts[1]) : gap, parts[2]];
 }
-// both records' policies, under their fields: read apart, so that a pair never waits for them
-function policy_rows(p) {
-  const body = h("tbody", { class: "policies" });
-  const known = view.review.policies;
-  const all = (...kids) => body.replaceChildren(h("tr", {}, h("td", { colspan: 4 }, kids)));
-  const values = (x) => [
-    x?.values.length ? x.values.map((v) => h("div", {}, v)) : empty(),
+// ---------- the policies of some records: read apart, so that the rest of the page never waits for them ----------
+
+// a record's values of one kind of policies
+const policy_cell = (x) =>
+  h(
+    "td",
+    { class: "v" },
+    x?.values.length ? x.values.map(policy_value) : h("span", { class: "faint" }, "–"),
     x?.more > 0 && h("small", {}, `and ${fmt(x.more)} more`),
-  ];
+  );
+function policy_value(v) {
+  const text = v.text || h("span", { class: "faint" }, "no number");
+  const main = v.shared ? h("span", { class: "both", title: "on more than one of these records" }, text) : text;
+  return h("div", { class: "policy" }, main, v.under.map((x) => h("small", {}, x)));
+}
+// the kinds that any of the records has: [title, note, each record's values]
+const policy_kinds = (ids) => {
+  const held = ids.map((id) => view.policies[id]);
+  const kinds = held.find(Boolean) ?? [];
+  return kinds.map((x, k) => [x.title, x.note, held.map((rows) => rows?.[k])]).filter(([, , xs]) => xs.some((x) => x?.values.length));
+};
+// a table's body with the records' policies, as `rows` lays them out, `span` columns wide
+function policies(ids, span, rows) {
+  const body = h("tbody", { class: "policies" });
+  const all = (...kids) => body.replaceChildren(h("tr", {}, h("td", { colspan: span }, kids)));
   const show = () => {
-    const [a, b] = [known[p.id_l], known[p.id_r]];
-    const row = (x, k) =>
-      h("tr", {}, h("td", { class: "f" }, x.title), h("td", {}, values(a?.[k])), h("td", {}, values(b?.[k])), h("td", { class: "how" }, "not compared"));
-    if (a || b) body.replaceChildren(...(a ?? b).map(row));
-    else all("The file of the records holds neither record, so it shows no policies.");
+    const kinds = policy_kinds(ids);
+    if (kinds.length) body.replaceChildren(...rows(kinds));
+    else all("The file of the records shows no policy for them.");
   };
   const give = async (path) => {
     const x = path ? await call("source", { path }) : { error: "" };
     if (x.error) return wanted(x);
-    view.review.policies = {};
+    view.policies = {};
     draw();
   };
   const choose = async () => {
@@ -900,15 +921,33 @@ function policy_rows(p) {
   };
   const read = async () => {
     all("Reading the policies…");
-    const x = await call("policies", { records: [p.id_l, p.id_r] });
+    const x = await call("policies", { records: ids });
     if (x.error || !x.records) return wanted(x);
-    Object.assign(known, { [p.id_l]: null, [p.id_r]: null }, x.records);
+    view.policies = Object.fromEntries(ids.map((id) => [id, x.records[id] ?? null]));
     show();
   };
-  if (p.id_l in known && p.id_r in known) show();
+  if (ids.every((id) => id in view.policies)) show();
   else read();
   return body;
 }
+// Review: a row per kind, under the fields of the pair
+const policy_rows = (p) =>
+  policies([p.id_l, p.id_r], 4, (kinds) => [
+    h("tr", {}, h("td", { class: "section", colspan: 4 }, "Policies and claims, which the score never uses")),
+    ...kinds.map(([title, note, xs]) =>
+      h("tr", {}, h("td", { class: "f" }, title, note && h("span", { class: "count" }, note)), xs.map(policy_cell), h("td", {})),
+    ),
+  ]);
+// Look up: a row per record
+const policy_table = (ids) =>
+  h(
+    "table",
+    {},
+    policies(ids, 1, (kinds) => [
+      h("tr", {}, h("th", {}, "Record"), kinds.map(([title, note]) => h("th", {}, title, note && h("span", { class: "count" }, note)))),
+      ...ids.map((id, i) => h("tr", {}, h("td", {}, id), kinds.map(([, , xs]) => policy_cell(xs[i])))),
+    ]),
+  );
 function pair_rows(p) {
   const none = [];
   const rows = ROWS.map(([field, title, k]) => {
@@ -1211,6 +1250,8 @@ function entity_card(e) {
       n > 1 ? `Entity ${e.entity}, joined by the decisions below.` : "No decision joins it to another record.",
     ),
     h("div", { class: "tablecard", style: "margin-top: 14px" }, table(heads, e.records.map(record))),
+    h("h2", { class: "head2" }, "Policies and claims"),
+    h("div", { class: "tablecard" }, policy_table(e.records.map((r) => r.id))),
     e.decisions.length > 0 && [
       h(
         "div",

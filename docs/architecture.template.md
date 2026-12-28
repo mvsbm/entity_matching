@@ -394,7 +394,7 @@ flowchart LR
 On a PC, nayose consists of the command line, the GUI and the folder that contains the run. A user starts a job in the
 GUI, which starts the command line, or in a terminal. The command reads a Parquet file and writes the tables of the run
 and `report.txt` to the run folder. The GUI reads the run to show its pairs and its entities. It reads the Parquet file
-to show the policy numbers and the products of a record, because the run doesn't hold them.
+to show the policies and claims of a record, because the run doesn't hold them.
 
 ```mermaid
 ---
