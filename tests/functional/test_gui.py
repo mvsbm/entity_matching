@@ -337,6 +337,40 @@ def test_a_record_without_policies_shows_none_and_an_unknown_one_is_left_out(pag
     assert {record: shown(rows) for record, rows in records.items()} == {"3": {}}
 
 
+def test_a_policy_with_many_periods_counts_those_it_leaves_out(page: Page, tmp_path: Path) -> None:
+    starts = [f"20{year}-04-01 00:00:00" for year in range(10, 18)]
+    held = dict(CONT_ID=["1"], POLICY_NO=[["AB1"] * 8], INCEPTION_DATE=[starts])
+    pq.write_table(pa.table(held), tmp_path / "periods.parquet")
+    page.ask("source", path=str(tmp_path / "periods.parquet"))
+
+    ((_, under),) = shown(page.ask("policies", records=["1"])["records"]["1"])["Policy"]
+
+    assert (under[0], len(under), under[-1]) == ("2017-04-01 –", 6, "and 3 more")
+
+
+def test_a_record_with_thousands_of_claims_is_shown_at_once(page: Page, tmp_path: Path) -> None:
+    claims = dict(CONT_ID=["1"], CLAIM_NO=[["C1"] * 3000], LOSS_DT=[["2024-07-02 00:00:00"] * 3000])
+    pq.write_table(pa.table(claims), tmp_path / "claims.parquet")
+    page.ask("source", path=str(tmp_path / "claims.parquet"))
+    began = time.monotonic()
+
+    rows = shown(page.ask("policies", records=["1"])["records"]["1"])
+
+    assert rows["Claim"] == [("C1", ["2024-07-02"])]
+    assert time.monotonic() - began < 5  # it took 20 seconds while each value read config.toml anew
+
+
+def test_a_file_that_is_no_parquet_gives_no_policies(page: Page, tmp_path: Path) -> None:
+    (tmp_path / "text.parquet").write_text("no Parquet", encoding="utf-8")
+    before = commands.sources(page.server.out)
+
+    status, refused = page.call("source", dict(path=str(tmp_path / "text.parquet")))
+
+    assert status == 400
+    assert "can't be read" in refused["error"]
+    assert commands.sources(page.server.out) == before
+
+
 def test_a_code_that_both_records_hold_is_not_marked(page: Page, tmp_path: Path) -> None:
     """Two customers often have one product code by chance, so blue would say too much."""
     pq.write_table(pa.table(dict(CONT_ID=["1", "2"], PRODUCT_1_CD=[["4"], ["4"]])), tmp_path / "codes.parquet")

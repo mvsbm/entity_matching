@@ -280,8 +280,12 @@ class Gui(ThreadingHTTPServer):
 
     def source(self, asked: Json) -> Json:
         """Take the file that a person gives as the one that the run's records came from."""
-        given = commands.files(str(asked.get("path") or "").strip().strip('"'))  # as Explorer copies a path
-        policies_of([str(file) for file in given], [])  # refuses a file without policies
+        path = str(asked.get("path") or "").strip().strip('"')  # as Explorer copies a path
+        given = commands.files(path)
+        try:
+            policies_of([str(file) for file in given], [])  # refuses a file without policies
+        except (pa.ArrowException, OSError) as e:
+            raise InputError(f"{path} can't be read: {str(e).splitlines()[0]}", fix="give a Parquet file") from e
         commands.keep_sources(self.out, given, [])
         return dict(files=len(given))
 
@@ -566,8 +570,11 @@ def policies_of(given: list[str], records: list[str]) -> Json:
             if id_column not in held or not columns:
                 raise InputError(f"{file} holds no policies", fix=f"give a file with {', '.join(policy_columns())}")
             wanted = [record for record in records if record not in found]
-            page = f"SELECT {id_column}, {', '.join(columns)} FROM read_parquet($file) WHERE {id_column}::VARCHAR IN "
-            for row in dicts(con, f"{page}(SELECT UNNEST($wanted))", dict(file=file, wanted=wanted)) if wanted else []:
+            rows = "FROM read_parquet($file, file_row_number = true) WHERE"
+            # the rows' places first, from the IDs alone: DuckDB then skips the long lists of every other record
+            places = f"SELECT file_row_number {rows} {id_column}::VARCHAR IN (SELECT UNNEST($wanted))"
+            page = f"SELECT {id_column}, {', '.join(columns)} {rows} file_row_number IN ({places})"
+            for row in dicts(con, page, dict(file=file, wanted=wanted)) if wanted else []:
                 found[str(row[id_column])] = row
     return policy_view(found)
 
@@ -578,21 +585,27 @@ def policy_view(found: Json) -> Json:
     With mark_shared, a value that several of the records hold comes first and says so: it must never hide among the
     others.
     """
+    config = method.config()  # read once: a record can hold thousands of policies
     view: Json = {record: [] for record in found}
-    shown = int(method.config()["gui"]["policies_shown"])
-    for kind in method.config()["gui"]["policies"]:
-        values = {record: policy_values(kind, row) for record, row in found.items()}
+    shown = int(config["gui"]["policies_shown"])
+    for kind in config["gui"]["policies"]:
+        values = {record: policy_values(kind, row, config) for record, row in found.items()}
         holders = Counter(text for held in values.values() for text in held if text and kind.get("mark_shared"))
         for record, held in values.items():
             first = sorted(held, key=lambda text: holders[text] < 2)
-            rows = [dict(text=text, under=held[text][:shown], shared=holders[text] > 1) for text in first[:shown]]
+            rows = [dict(text=text, under=cut(held[text], shown), shared=holders[text] > 1) for text in first[:shown]]
             view[record].append(
                 dict(title=kind["title"], note=kind.get("note", ""), values=rows, more=max(len(held) - shown, 0))
             )
     return view
 
 
-def policy_values(kind: Json, record: Json) -> dict[str, list[str]]:
+def cut(texts: list[str], most: int) -> list[str]:
+    """Return the first texts of a list, and how many more it has."""
+    return texts if len(texts) <= most else [*texts[:most], f"and {len(texts) - most} more"]
+
+
+def policy_values(kind: Json, record: Json, config: Json) -> dict[str, list[str]]:
     """Return a record's different values of one kind of [gui] policies, each with what stands under it."""
     below, newest = kind.get("under", []), kind.get("newest")
     lists = [value if isinstance(value, list) else [value] for value in map(record.get, [*kind["columns"], *below])]
@@ -601,16 +614,17 @@ def policy_values(kind: Json, record: Json) -> dict[str, list[str]]:
         items.sort(key=lambda item: str(item[newest] or ""), reverse=True)
     values: dict[str, dict[str, None]] = {}  # each value once, in order, and what stands under it alike
     for item in items:
-        values.setdefault(policy_text(item, kind["columns"], " "), {})[policy_text(item, below, " – ")] = None
+        text, under = policy_text(item, kind["columns"], " ", config), policy_text(item, below, " – ", config)
+        values.setdefault(text, {})[under] = None
     held = {text: [under for under in unders if under] for text, unders in values.items()}
     return {text: unders for text, unders in held.items() if text or unders}
 
 
-def policy_text(item: Json, columns: list[str], between: str) -> str:
+def policy_text(item: Json, columns: list[str], between: str, config: Json) -> str:
     """Return an item's values side by side: a code in words where [gui.words] knows it, a date without its midnight,
     and a gap where a value is missing, so that a policy without an end reads as a start and a dash."""
-    nulls, words = method.config()["input"]["nulls"], method.config()["gui"]["words"]
-    given = [str(item[column] or "").strip().removesuffix(" 00:00:00") for column in columns]
+    nulls, words = config["input"]["nulls"], config["gui"]["words"]
+    given = [str("" if item[column] is None else item[column]).strip().removesuffix(" 00:00:00") for column in columns]
     texts = ["" if x in nulls else words.get(column, {}).get(x, x) for column, x in zip(columns, given, strict=True)]
     return between.join(texts).strip() if any(texts) else ""
 

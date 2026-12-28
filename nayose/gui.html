@@ -348,7 +348,7 @@ const view = {
   review: { start: 0, i: 0, record: "", rows: null, total: 0 },
   look: { values: {}, record: "", at_least: null, found: null, entity: null, entities: null, start: 0 },
   said: null,
-  policies: {}, // of the records shown last
+  policies: { of: "", records: {} }, // the records whose policies were read last, together
 };
 
 // ---------- building the page: every value is written as text, never as HTML ----------
@@ -457,7 +457,7 @@ async function follow() {
   }
   following = false;
   view.review.rows = null;
-  view.policies = {};
+  view.policies = { of: "", records: {} };
   Object.assign(view.look, { entities: null, entity: null, found: null });
   if (S.job && !S.job.result.error && ["build", "update"].includes(S.job.name)) view.load = null;
   draw();
@@ -887,7 +887,7 @@ function policy_value(v) {
 }
 // the kinds that any of the records has: [title, note, each record's values]
 const policy_kinds = (ids) => {
-  const held = ids.map((id) => view.policies[id]);
+  const held = ids.map((id) => view.policies.records[id]);
   const kinds = held.find(Boolean) ?? [];
   return kinds.map((x, k) => [x.title, x.note, held.map((rows) => rows?.[k])]).filter(([, , xs]) => xs.some((x) => x?.values.length));
 };
@@ -903,7 +903,6 @@ function policies(ids, span, rows) {
   const give = async (path) => {
     const x = path ? await call("source", { path }) : { error: "" };
     if (x.error) return wanted(x);
-    view.policies = {};
     draw();
   };
   const choose = async () => {
@@ -923,10 +922,10 @@ function policies(ids, span, rows) {
     all("Reading the policies…");
     const x = await call("policies", { records: ids });
     if (x.error || !x.records) return wanted(x);
-    view.policies = Object.fromEntries(ids.map((id) => [id, x.records[id] ?? null]));
+    view.policies = { of: ids.join(), records: x.records };
     show();
   };
-  if (ids.every((id) => id in view.policies)) show();
+  if (view.policies.of === ids.join()) show();
   else read();
   return body;
 }
