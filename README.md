@@ -152,9 +152,10 @@ nayose identifies each record by `CONT_ID`. It compares the other fields and bui
 `PERSON_ORG_CODE` says whether a name is a person's or a company's. The customer number is evidence only, and never a
 record's ID.
 
-On a PC, the GUI also shows the policy numbers and the products of the two records of a pair, from the columns
-`POLICY_NO`, `PROD_TP_CD` and `STRUCTURE_NM_2LNG`. nayose doesn't compare them, and it reads them from the Parquet file
-each time it shows a pair. The file `sources.json` of the run folder holds the path of that Parquet file.
+On a PC, the GUI also shows the policies and claims of a record: `POLICY_NO`, `INCEPTION_DATE`, `EXPIRATION_DATE`,
+`PROD_TP_CD`, `STRUCTURE_NM_2LNG`, `CONTRACT_ST_TP_CD`, `NEW_RENEW`, `CLAIM_NO`, `LOSS_DT` and `PRODUCT_1_CD`. nayose
+doesn't compare them. It reads them from the Parquet file each time it shows a record. The file `sources.json` of the run
+folder holds the path of that Parquet file.
 
 nayose never writes to the source tables or to the Parquet file, and none of its tables has the name of a source table.
 The tables below hold values of these fields. The tables `every_key`, `planned_keys`, `cands`, `scored`, `model`, `fit`

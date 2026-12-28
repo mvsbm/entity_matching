@@ -27,7 +27,7 @@ import threading
 import time
 import typing
 import webbrowser
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -549,16 +549,13 @@ def file_checked(given: list[Path]) -> Json:
 
 def policy_columns() -> list[str]:
     """Return the columns that hold a record's policies ([gui] policies)."""
-    return [column for row in method.config()["gui"]["policies"] for column in row["columns"]]
+    return [c for row in method.config()["gui"]["policies"] for c in [*row["columns"], *row.get("under", [])]]
 
 
 def policies_of(given: list[str], records: list[str]) -> Json:
-    """Return each record's rows of policies: its different values, at most [gui] policies_shown, and how many more.
-
-    A record is read from the first file that holds it, as an update leaves out a record that the run holds already.
-    O(F) for F files, each of which is searched for the records alone.
-    """
-    id_column, shown = method.config()["input"]["id"], int(method.config()["gui"]["policies_shown"])
+    """Return each record's rows of policies (policy_view), from the first file that holds the record: an update leaves
+    out a record that the run holds already. O(F) for F files, each of which is searched for the records alone."""
+    id_column = method.config()["input"]["id"]
     found: Json = {}
     with duckdb.connect() as con:
         for file in given:
@@ -571,20 +568,51 @@ def policies_of(given: list[str], records: list[str]) -> Json:
             wanted = [record for record in records if record not in found]
             page = f"SELECT {id_column}, {', '.join(columns)} FROM read_parquet($file) WHERE {id_column}::VARCHAR IN "
             for row in dicts(con, f"{page}(SELECT UNNEST($wanted))", dict(file=file, wanted=wanted)) if wanted else []:
-                found[str(row[id_column])] = [
-                    policy_row(kind, row, shown) for kind in method.config()["gui"]["policies"]
-                ]
-    return found
+                found[str(row[id_column])] = row
+    return policy_view(found)
 
 
-def policy_row(kind: Json, record: Json, shown: int) -> Json:
-    """Return one row of a record's policies: the values of its columns side by side, each different one once."""
-    nulls = method.config()["input"]["nulls"]
-    lists = [value if isinstance(value, list) else [value] for value in map(record.get, kind["columns"])]
-    sides = itertools.zip_longest(*lists)
-    texts = (" ".join(str(x).strip() for x in side if x is not None and str(x).strip() not in nulls) for side in sides)
-    values = list(dict.fromkeys(filter(None, texts)))
-    return dict(title=kind["title"], values=values[:shown], more=max(len(values) - shown, 0))
+def policy_view(found: Json) -> Json:
+    """Return, for each record, a row per kind of [gui] policies: its values, at most policies_shown, and how many more.
+
+    With mark_shared, a value that several of the records hold comes first and says so: it must never hide among the
+    others.
+    """
+    view: Json = {record: [] for record in found}
+    shown = int(method.config()["gui"]["policies_shown"])
+    for kind in method.config()["gui"]["policies"]:
+        values = {record: policy_values(kind, row) for record, row in found.items()}
+        holders = Counter(text for held in values.values() for text in held if text and kind.get("mark_shared"))
+        for record, held in values.items():
+            first = sorted(held, key=lambda text: holders[text] < 2)
+            rows = [dict(text=text, under=held[text][:shown], shared=holders[text] > 1) for text in first[:shown]]
+            view[record].append(
+                dict(title=kind["title"], note=kind.get("note", ""), values=rows, more=max(len(held) - shown, 0))
+            )
+    return view
+
+
+def policy_values(kind: Json, record: Json) -> dict[str, list[str]]:
+    """Return a record's different values of one kind of [gui] policies, each with what stands under it."""
+    below, newest = kind.get("under", []), kind.get("newest")
+    lists = [value if isinstance(value, list) else [value] for value in map(record.get, [*kind["columns"], *below])]
+    items = [dict(zip([*kind["columns"], *below], side, strict=True)) for side in itertools.zip_longest(*lists)]
+    if newest:
+        items.sort(key=lambda item: str(item[newest] or ""), reverse=True)
+    values: dict[str, dict[str, None]] = {}  # each value once, in order, and what stands under it alike
+    for item in items:
+        values.setdefault(policy_text(item, kind["columns"], " "), {})[policy_text(item, below, " – ")] = None
+    held = {text: [under for under in unders if under] for text, unders in values.items()}
+    return {text: unders for text, unders in held.items() if text or unders}
+
+
+def policy_text(item: Json, columns: list[str], between: str) -> str:
+    """Return an item's values side by side: a code in words where [gui.words] knows it, a date without its midnight,
+    and a gap where a value is missing, so that a policy without an end reads as a start and a dash."""
+    nulls, words = method.config()["input"]["nulls"], method.config()["gui"]["words"]
+    given = [str(item[column] or "").strip().removesuffix(" 00:00:00") for column in columns]
+    texts = ["" if x in nulls else words.get(column, {}).get(x, x) for column, x in zip(columns, given, strict=True)]
+    return between.join(texts).strip() if any(texts) else ""
 
 
 def dicts(con: duckdb.DuckDBPyConnection, sql: str, values: Json | None = None) -> list[Json]:
