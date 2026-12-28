@@ -273,6 +273,89 @@ def test_a_threshold_a_run_cannot_give_is_refused(page: Page, threshold: str, sa
     assert said in refused["error"]
 
 
+# ---------- the policies ----------
+
+
+@pytest.fixture
+def policies(tmp_path: Path) -> Path:
+    """Return a file of three records: one has seven policies, one a policy and no product, and one neither."""
+    held = {
+        "CONT_ID": ["1", "2", "3"],
+        "POLICY_NO": [["AB1", "AB1", None, *(f"AB{n}" for n in range(2, 8))], ["AB1"], None],
+        "PROD_TP_CD": [["100001", None, "100002"], [], None],
+        "STRUCTURE_NM_2LNG": [["自動車", "-", None], [], None],
+    }
+    pq.write_table(pa.table(held), tmp_path / "policies.parquet")
+    return tmp_path / "policies.parquet"
+
+
+def test_a_record_shows_each_policy_once_and_counts_the_rest(page: Page, policies: Path) -> None:
+    page.ask("source", path=f'"{policies}"')
+
+    numbers, products = page.ask("policies", records=["1"])["records"]["1"]
+
+    assert numbers == dict(title="Policy number", values=["AB1", "AB2", "AB3", "AB4", "AB5"], more=2)
+    assert products == dict(title="Product", values=["100001 自動車", "100002"], more=0)
+
+
+def test_a_record_without_policies_shows_none_and_an_unknown_one_is_left_out(page: Page, policies: Path) -> None:
+    page.ask("source", path=str(policies))
+
+    records = page.ask("policies", records=["2", "3", "nobody"])["records"]
+
+    assert {record: [row["values"] for row in rows] for record, rows in records.items()} == {
+        "2": [["AB1"], []],
+        "3": [[], []],
+    }
+
+
+def test_a_record_is_read_from_the_first_file_that_holds_it(page: Page, policies: Path, tmp_path: Path) -> None:
+    """An update leaves out a record that the run holds already, so its later copy isn't the run's."""
+    later = tmp_path / "later.parquet"
+    pq.write_table(pa.table({"CONT_ID": ["2", "4"], "POLICY_NO": [["new"], ["new"]]}), later)
+    commands.keep_sources(page.server.out, [policies, later], [])
+
+    records = page.ask("policies", records=["2", "4"])["records"]
+
+    assert (records["2"][0]["values"], records["4"][0]["values"]) == (["AB1"], ["new"])
+
+
+def test_a_build_says_which_file_its_records_came_from(built: tuple[Path, Json], population_file: Path) -> None:
+    assert commands.sources(built[0]) == [str(population_file.resolve())]
+
+
+def test_an_update_adds_its_file_only_where_the_run_s_others_are_known(page: Page, tmp_path: Path) -> None:
+    """A run of an earlier version doesn't say its files: the batch's alone would leave its other records without."""
+    for batch in ("first", "second"):
+        pq.write_table(
+            pa.table({"CONT_ID": [batch], "FULL_NAME_KANA": ["ヤマダ タロウ"]}), tmp_path / f"{batch}.parquet"
+        )
+    page.ask("build", job="update", path=str(tmp_path / "first.parquet"))
+    page.ended()
+    known = commands.sources(page.server.out)
+    (page.server.out / commands.SOURCES).unlink()
+
+    page.ask("build", job="update", path=str(tmp_path / "second.parquet"))
+
+    page.ended()
+    assert known[1:] == [str((tmp_path / "first.parquet").resolve())]
+    assert page.ask("policies", records=["second"])["records"] is None
+
+
+@pytest.mark.parametrize("lost", [True, False])
+def test_a_file_that_is_gone_or_holds_no_policies_is_refused(page: Page, tmp_path: Path, lost: bool) -> None:
+    file = tmp_path / "people.parquet"
+    pq.write_table(pa.table({"CONT_ID": ["1"]}), file)
+    commands.keep_sources(page.server.out, [file], [])
+    if lost:
+        file.unlink()
+
+    status, refused = page.call("policies", dict(records=["1"]))
+
+    assert status == 400
+    assert ("isn't there any more" if lost else "holds no policies") in refused["error"]
+
+
 # ---------- look up, and save ----------
 
 

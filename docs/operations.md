@@ -169,6 +169,10 @@ A record can hold several phones, addresses and customer numbers. The score comp
 value of the other, and counts the best match of each field once. Review shows them all. A value that both records hold
 is on top, and any other that both hold is blue.
 
+Under these fields, Review shows the policy numbers and the products of both records. No key, score or rule reads them.
+Review reads them from the Parquet file that the run was built from, so keep that file where it is. If the run doesn't
+say which file that was, the page asks for it once. `[gui]` in `nayose/config.toml` lists the columns.
+
 **Look up** finds a record by its ID or by typed values, and it shows the entity of a record with the decisions behind
 it. Change a wrong decision there. **Add new records** and **Build again** are on **Results**, and **Save the entities**
 writes the ID and the entity of each record to `entities.parquet` in the run folder.

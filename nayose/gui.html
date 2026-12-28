@@ -131,7 +131,8 @@ tr[aria-selected="true"] { background: var(--sel); color: var(--sel-ink); }
 .pairrows td.v { width: 29%; font-size: 15px; }
 .pairrows td.how { width: 24%; color: var(--muted); font-size: 13px; }
 .pairrows tr.differs td { background: color-mix(in srgb, var(--bad-bg) 45%, transparent); }
-.pairrows tfoot td { border: 0; color: var(--muted); font-size: 13px; white-space: normal !important; }
+.pairrows tfoot td { border: 0; color: var(--muted); font-size: 13px; }
+.pairrows td[colspan] { white-space: normal !important; }
 .pairrows tfoot b { color: var(--ink); }
 .diff { background: var(--mark); color: var(--mark-ink); border-radius: 3px; }
 .diff.gap { display: inline-block; width: 2px; height: 1em; margin: 0 1px; vertical-align: -.1em; background: var(--mark-ink); }
@@ -185,6 +186,7 @@ tr[aria-selected="true"] { background: var(--sel); color: var(--sel-ink); }
 .from input { width: 72px; padding: 6px 8px; border: 1px solid var(--outline); border-radius: 6px; background: var(--surface); }
 .find { display: flex; align-items: center; gap: 6px; border: 1px solid var(--outline); border-radius: 8px; padding: 6px 10px; margin-top: 10px; color: var(--muted); }
 .find input { flex: 1; min-width: 80px; border: 0; outline: none; background: transparent; color: var(--ink); }
+.policies td { background: var(--hover); }
 .queue th, .queue td { padding: 8px 10px; }
 .queue .tablewrap { overflow: auto; max-height: 62vh; }
 .lu-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0 16px; margin-top: 16px; }
@@ -338,7 +340,7 @@ let S = null; // the server's state, as last read
 const view = {
   // what the person sees and typed, kept while the page is drawn again
   load: null,
-  review: { start: 0, i: 0, record: "", rows: null, total: 0 },
+  review: { start: 0, i: 0, record: "", rows: null, total: 0, policies: {} },
   look: { values: {}, record: "", at_least: null, found: null, entity: null, entities: null, start: 0 },
   said: null,
 };
@@ -448,7 +450,7 @@ async function follow() {
     else draw();
   }
   following = false;
-  view.review.rows = null;
+  Object.assign(view.review, { rows: null, policies: {} });
   Object.assign(view.look, { entities: null, entity: null, found: null });
   if (S.job && !S.job.result.error && ["build", "update"].includes(S.job.name)) view.load = null;
   draw();
@@ -861,6 +863,52 @@ function value(text, parts) {
   const gap = h("span", { class: "diff gap", title: "the other holds more here" });
   return [parts[0], parts[1] ? h("span", { class: "diff" }, parts[1]) : gap, parts[2]];
 }
+// both records' policies, under their fields: read apart, so that a pair never waits for them
+function policy_rows(p) {
+  const body = h("tbody", { class: "policies" });
+  const known = view.review.policies;
+  const all = (...kids) => body.replaceChildren(h("tr", {}, h("td", { colspan: 4 }, kids)));
+  const values = (x) => [
+    x?.values.length ? x.values.map((v) => h("div", {}, v)) : empty(),
+    x?.more > 0 && h("small", {}, `and ${fmt(x.more)} more`),
+  ];
+  const show = () => {
+    const [a, b] = [known[p.id_l], known[p.id_r]];
+    const row = (x, k) =>
+      h("tr", {}, h("td", { class: "f" }, x.title), h("td", {}, values(a?.[k])), h("td", {}, values(b?.[k])), h("td", { class: "how" }, "not compared"));
+    if (a || b) body.replaceChildren(...(a ?? b).map(row));
+    else all("The file of the records holds neither record, so it shows no policies.");
+  };
+  const give = async (path) => {
+    const x = path ? await call("source", { path }) : { error: "" };
+    if (x.error) return wanted(x);
+    view.review.policies = {};
+    draw();
+  };
+  const choose = async () => {
+    const x = await call("choose");
+    if (x.error) wanted(x);
+    else if (x.path) give(x.path);
+  };
+  const wanted = (x) => {
+    const typed = { class: "path", placeholder: "or type its path, and press Enter", "aria-label": "The path of the records' file" };
+    const input = h("input", { ...typed, onkeydown: enter(() => give(input.value)) });
+    all(
+      x?.error ? [h("b", {}, x.error), h("br"), x.fix] : "To see the policies, choose the file that this run was built from.",
+      h("div", { class: "pickfile" }, btn("folder", "Choose the file", choose, "outlined"), input),
+    );
+  };
+  const read = async () => {
+    all("Reading the policies…");
+    const x = await call("policies", { records: [p.id_l, p.id_r] });
+    if (x.error || !x.records) return wanted(x);
+    Object.assign(known, { [p.id_l]: null, [p.id_r]: null }, x.records);
+    show();
+  };
+  if (p.id_l in known && p.id_r in known) show();
+  else read();
+  return body;
+}
 function pair_rows(p) {
   const none = [];
   const rows = ROWS.map(([field, title, k]) => {
@@ -901,7 +949,7 @@ function pair_rows(p) {
     ".",
     lists && " The score compares every value of A with every value of B, and counts the best match of each field once.",
   );
-  t.append(h("tfoot", {}, h("tr", {}, adds)));
+  t.append(policy_rows(p), h("tfoot", {}, h("tr", {}, adds)));
   return h("div", { class: "tablecard pairrows" }, t);
 }
 function pair_card(p) {

@@ -46,6 +46,7 @@ from nayose.engines import DuckDB, sql_text
 from nayose.method import InputError
 
 RUN = "run.duckdb"
+SOURCES = "sources.json"  # the files that the run's records came from, the first one first
 RENAME_WAIT = 60.0  # shortcut: seconds a finished job waits to replace the run; more if a reader holds it open longer
 Result = dict[str, typing.Any]  # what a job prints, as JSON
 
@@ -366,7 +367,21 @@ def build(a: argparse.Namespace) -> Result:
         nayose.build(engine, given, timed=functools.partial(timed, steps))
         n = engine.value("SELECT COUNT(*) FROM records")
         report(engine, out, steps, "build")
+        keep_sources(out, given, [])
     return dict(records=n, seconds=round(sum(steps.values()), 1), steps=steps)
+
+
+def sources(out: Path) -> list[str]:
+    """Return the files that the run's records came from, or none where the run doesn't say, as an earlier version's."""
+    with contextlib.suppress(OSError, ValueError):
+        return [str(file) for file in json.loads((out / SOURCES).read_text(encoding="utf-8"))]
+    return []
+
+
+def keep_sources(out: Path, given: list[Path], before: list[str]) -> None:
+    """Write down the files that the run's records came from: those `before`, then the ones `given`."""
+    kept = list(dict.fromkeys([*before, *(str(file.resolve()) for file in given)]))
+    (out / SOURCES).write_text(json.dumps(kept, ensure_ascii=False), encoding="utf-8")
 
 
 def saved_decisions(out: Path) -> str | None:
@@ -415,6 +430,8 @@ def update(a: argparse.Namespace) -> Result:
         timed(steps, "score", nayose.score, engine)
         timed(steps, "decide", nayose.decide, engine, [])
         report(engine, out, steps, "update")
+        if known := sources(out):  # else the page asks for the files, as the batch's alone would hide the others
+            keep_sources(out, given, known)
     return dict(records=before + added, added=added, seconds=round(sum(steps.values()), 1), steps=steps)
 
 

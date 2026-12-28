@@ -10,12 +10,14 @@ The page is gui.html. This file serves it and answers its calls (CALLS): each ta
 - A read opens the run for its own statements and closes it again, so that a job can replace the file on Windows.
 - People's answers wait in answers.parquet, in the form the decide job reads, until they apply them. It is written at
   each answer, so a restart loses none, and applying it twice changes nothing (decide.sql).
+- A record's policies are read from the file that the record came from, when the page shows them (policies_of).
 - The list of pairs is matched/review.parquet, which the match job writes. The files that people fill in by hand,
   matched/points-<threshold>.parquet, stay as they are.
 """
 
 import argparse
 import contextlib
+import itertools
 import json
 import math
 import secrets
@@ -271,6 +273,18 @@ class Gui(ThreadingHTTPServer):
             page = f"SELECT * EXCLUDE (file_row_number) FROM {listed} ORDER BY place LIMIT {SHOWN} OFFSET $start"
             return dict(total=total, shown=SHOWN, pairs=dicts(con, page, values | dict(start=start_of(asked))))
 
+    def policies(self, asked: Json) -> Json:
+        """Return some records' policies, or None where the run doesn't say which files its records came from."""
+        given = commands.sources(self.out)
+        return dict(records=policies_of(given, [str(record) for record in asked["records"]]) if given else None)
+
+    def source(self, asked: Json) -> Json:
+        """Take the file that a person gives as the one that the run's records came from."""
+        given = commands.files(str(asked.get("path") or "").strip().strip('"'))  # as Explorer copies a path
+        policies_of([str(file) for file in given], [])  # refuses a file without policies
+        commands.keep_sources(self.out, given, [])
+        return dict(files=len(given))
+
     def answer(self, asked: Json) -> Json:
         """Keep a person's answer on a pair, or drop it where the decision is empty."""
         if self.runs("decide"):
@@ -373,13 +387,15 @@ CALLS: dict[str, Callable[[Gui, Json], Json]] = {
     "list": Gui.list_pairs,
     "apply": Gui.apply,
     "pairs": Gui.pairs,
+    "policies": Gui.policies,
+    "source": Gui.source,
     "answer": Gui.answer,
     "lookup": Gui.look_up,
     "entity": Gui.entity,
     "entities": Gui.entities,
     "save": Gui.save,
 }
-FREE = ("choose", "check")  # calls that read no run and may take long: the others don't wait for them
+FREE = ("choose", "check", "policies")  # calls that read no run and may take long: the others don't wait for them
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -524,11 +540,51 @@ def file_checked(given: list[Path]) -> Json:
     return dict(
         records=sum(pq.read_metadata(f).num_rows for f in given),
         columns=held,
-        unread=[c for c in held if c not in inputs["columns"]],
+        unread=[c for c in held if c not in {*inputs["columns"], *policy_columns()}],
         rows=rows,
         repeated=ids - fields[0],  # the first field is the ID
         fields={f: dict(filled=n, example=x) for f, n, x in zip(FIELDS, fields[::2], fields[1::2], strict=True)},
     )
+
+
+def policy_columns() -> list[str]:
+    """Return the columns that hold a record's policies ([gui] policies)."""
+    return [column for row in method.config()["gui"]["policies"] for column in row["columns"]]
+
+
+def policies_of(given: list[str], records: list[str]) -> Json:
+    """Return each record's rows of policies: its different values, at most [gui] policies_shown, and how many more.
+
+    A record is read from the first file that holds it, as an update leaves out a record that the run holds already.
+    O(F) for F files, each of which is searched for the records alone.
+    """
+    id_column, shown = method.config()["input"]["id"], int(method.config()["gui"]["policies_shown"])
+    found: Json = {}
+    with duckdb.connect() as con:
+        for file in given:
+            if not Path(file).is_file():
+                raise InputError(f"{file} isn't there any more", fix="choose the file of the records again")
+            held = pq.read_schema(file).names
+            columns = [column for column in policy_columns() if column in held]
+            if id_column not in held or not columns:
+                raise InputError(f"{file} holds no policies", fix=f"give a file with {', '.join(policy_columns())}")
+            wanted = [record for record in records if record not in found]
+            page = f"SELECT {id_column}, {', '.join(columns)} FROM read_parquet($file) WHERE {id_column}::VARCHAR IN "
+            for row in dicts(con, f"{page}(SELECT UNNEST($wanted))", dict(file=file, wanted=wanted)) if wanted else []:
+                found[str(row[id_column])] = [
+                    policy_row(kind, row, shown) for kind in method.config()["gui"]["policies"]
+                ]
+    return found
+
+
+def policy_row(kind: Json, record: Json, shown: int) -> Json:
+    """Return one row of a record's policies: the values of its columns side by side, each different one once."""
+    nulls = method.config()["input"]["nulls"]
+    lists = [value if isinstance(value, list) else [value] for value in map(record.get, kind["columns"])]
+    sides = itertools.zip_longest(*lists)
+    texts = (" ".join(str(x).strip() for x in side if x is not None and str(x).strip() not in nulls) for side in sides)
+    values = list(dict.fromkeys(filter(None, texts)))
+    return dict(title=kind["title"], values=values[:shown], more=max(len(values) - shown, 0))
 
 
 def dicts(con: duckdb.DuckDBPyConnection, sql: str, values: Json | None = None) -> list[Json]:
