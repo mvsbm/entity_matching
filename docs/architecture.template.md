@@ -394,7 +394,7 @@ flowchart LR
 On a PC, nayose consists of the command line, the GUI and the folder that contains the run. A user starts a job in the
 GUI, which starts the command line, or in a terminal. The command reads a Parquet file and writes the tables of the run
 and `report.txt` to the run folder. The GUI reads the run to show its pairs and its entities. It reads the Parquet file
-to show every phone, address and customer number of a record, because the run holds only the values that it compares.
+to show the policy numbers and the products of a record, because the run doesn't hold them.
 
 ```mermaid
 ---
@@ -412,7 +412,7 @@ flowchart LR
   user -->|"Starts a job [terminal]"| cli
   gui -->|"Starts a job [process]"| cli
   files -->|"Provides the customer records [Parquet]"| cli
-  files -->|"Provides every value of a record [Parquet]"| gui
+  files -->|"Provides the policies of a record [Parquet]"| gui
   cli -->|"Writes the run and report.txt [DuckDB]"| folder
   folder -->|"Provides the pairs and the entities [DuckDB]"| gui
 ```

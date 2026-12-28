@@ -167,19 +167,20 @@ def fingerprint(mapping_file: Path | None = None) -> str:
     """Return the hash of what every job after a build needs unchanged since it.
 
     It covers the code of every stage file and of the input's mapping (code_of: a comment may change), config.toml's
-    values but those of [bigquery], which says where the run is, not how it matches. It also covers every function the
-    deploy makes outside the SQL files (functions: the comparisons, the hash, nfkc and the Python UDFs, each its module
-    whole, comments too), and every value the stages read as the Python makes it from config.toml (values_of: the
-    regexes, the kana maps). DuckDB's twins of the comparisons are held to them by
-    tests/unit/test_functions.py. A build stores the hash in the table method; every other job (update, decide, match,
-    lookup) refuses a run whose hash differs. `mapping_file` is the deployment's mapping, where the deploy has one.
+    values but those of [bigquery] and [gui], which say where the run is and what the page shows, not how records
+    match. It also covers every function the deploy makes outside the SQL files (functions: the comparisons, the hash,
+    nfkc and the Python UDFs, each its module whole, comments too), and every value the stages read as the Python
+    makes it from config.toml (values_of: the regexes, the kana maps). DuckDB's twins of the comparisons are held to
+    them by tests/unit/test_functions.py. A build stores the hash in the table method; every other job (update,
+    decide, match, lookup) refuses a run whose hash differs. `mapping_file` is the deployment's mapping, where the
+    deploy has one.
     """
     digest = hashlib.sha256()
     for path in [*sorted(method.SQL.glob("*.sql")), mapping_file or method.mapping()]:
         digest.update(f"{path.name}\0{method.code_of(path.read_text(encoding='utf-8'))}\0".encode())
     digest.update("\0".join(functions("dataset.d")).encode() + b"\0")  # as the deploy makes them, any dataset alike
     stages = [stage for job in JOBS.values() for stage, _ in job]
-    method_values = {name: part for name, part in method.config().items() if name != "bigquery"}
+    method_values = {name: part for name, part in method.config().items() if name not in ("bigquery", "gui")}
     values = {"config": method_values} | {stage: method.values_of(stage) for stage in stages}
     digest.update(json.dumps(values, sort_keys=True, ensure_ascii=False, default=str).encode())  # the Python's part
     return digest.hexdigest()
