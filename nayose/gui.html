@@ -726,6 +726,10 @@ const from_points = () => `${String(S.keep_from).replace("-", "−")} points up`
 function draw_results() {
   if (running("build", "update")) return [head("Results", h("span", { class: "chip info" }, `running · ${S.job.name}`)), working()];
   const r = S.run;
+  const report = h("pre", { class: "report" });
+  call("report").then((x) => (report.textContent = x.text || x.error || "This run has no report."));
+  const printed = card(h("h2", {}, "report.txt ", h("span", { class: "chip" }, "its counts are of the last build or update")), report);
+  if (r.changed) return [head("Results"), view.said, changed(), ended("build", "update"), printed];
   const entities = (low, high) => r.sizes.filter(([n]) => n >= low && n <= high).reduce((sum, [, k]) => sum + k, 0);
   const sizes = [
     ["1 record", entities(1, 1), true],
@@ -734,8 +738,6 @@ function draw_results() {
     ["4 to 9", entities(4, 9)],
     ["10 or more", entities(10, Infinity)],
   ].filter(([, n], i) => n || i < 2);
-  const report = h("pre", { class: "report" });
-  call("report").then((x) => (report.textContent = x.text || x.error || "This run has no report."));
   const review = btn(
     "pairs",
     S.listed ? `Review ${many(S.listed.pairs, "pair")}` : "Review the pairs",
@@ -747,11 +749,10 @@ function draw_results() {
     head(
       "Results",
       btn("again", "Build again", () => load_page("again")),
-      btn("add", "Add new records", () => load_page("add"), "", { disabled: Boolean(r.changed) }),
+      btn("add", "Add new records", () => load_page("add")),
       btn("save", "Save the entities", save_entities),
     ),
     view.said,
-    changed(),
     ended("build", "update"),
     card(
       ask(
@@ -773,7 +774,7 @@ function draw_results() {
         h("p", { class: "then" }, "All of them by people's decisions."),
       ),
     ),
-    card(h("h2", {}, "report.txt ", h("span", { class: "chip" }, "its counts are of the last build or update")), report),
+    printed,
   ];
 }
 
@@ -1024,7 +1025,7 @@ function list_form() {
     const more = `${L.sample ? ", a sample" : ""}${S.answers.length ? ` · ${fmt(S.answers.length)} answered, to apply` : ""}`;
     return h("p", { class: "answer", style: "margin-top: 10px" }, h("b", {}, many(L.pairs, "pair")), ` from ${L.threshold} points${more}`);
   };
-  const off = { disabled: running() || Boolean(S.run.changed) };
+  const off = { disabled: running() };
   return card(
     h(
       "div",
@@ -1090,8 +1091,9 @@ const nothing = (name, title, text) => h("div", { class: "card empty" }, icon(na
 function draw_review() {
   const R = view.review;
   if (running("match", "decide")) return [head("Review"), review_tabs(), working()];
+  if (S.run.changed) return [head("Review"), review_tabs(), view.said, changed()];
   const stale = S.listed?.stale && banner("warn", "The run has changed since these pairs were listed", "List them again to see today's pairs.");
-  const top = [head("Review"), review_tabs(), view.said, changed(), ended("match", "decide"), conflicts(), stale];
+  const top = [head("Review"), review_tabs(), view.said, ended("match", "decide"), conflicts(), stale];
   if (!S.listed) {
     const none = nothing("pairs", "No pairs are listed yet", "Say on the right from how many points you want to review.");
     return [...top, h("div", { class: "split" }, none, list_form())];
@@ -1302,12 +1304,13 @@ function look_form(K) {
         h("span", {}, "From points"),
         h("input", { ...from, oninput: (e) => (K.at_least = e.target.value) }),
       ),
-      btn("search", "Look up", look_up, "filled", { disabled: K.busy || Boolean(S.run.changed) }),
+      btn("search", "Look up", look_up, "filled", { disabled: K.busy }),
     ),
   );
 }
 function draw_lookup() {
   const K = view.look;
+  if (S.run.changed) return [head("Look up"), changed()];
   if (K.go) {
     look_up();
     return [];
@@ -1321,7 +1324,6 @@ function draw_lookup() {
   return [
     head("Look up", asked && all),
     view.said,
-    changed(),
     look_form(K),
     K.error && failed(K.error),
     K.busy && card(h("h2", { class: "question" }, spinner(), "Looking it up…")),

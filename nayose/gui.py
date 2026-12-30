@@ -171,7 +171,7 @@ class Gui(ThreadingHTTPServer):
         if stamp is None:
             return None
         if self.known is None or self.known[0] != stamp:
-            with self.opened() as engine:
+            with self.opened(job=None) as engine:  # of any version: the summary says whether it must be built again
                 self.known = stamp, summary_of(engine)
         return self.known[1]
 
@@ -383,12 +383,17 @@ class Gui(ThreadingHTTPServer):
     # ---------- the run ----------
 
     @contextlib.contextmanager
-    def opened(self) -> Iterator[DuckDB]:
-        """Give the run to read, open for these statements alone, so that a job can replace it on Windows."""
+    def opened(self, job: str | None = "lookup") -> Iterator[DuckDB]:
+        """Give the run to read, open for these statements alone, so that a job can replace it on Windows.
+
+        A run that refuses the `job` is refused here too (Run.allow): the tables of another version's run may have
+        other names."""
         if self.stamp() is None:
             raise InputError("there is no run yet", fix="load your data and build one")
         engine = DuckDB(self.folder.run, read_only=True)
         try:
+            if job:
+                Run(engine).allow(job)
             yield engine
         finally:
             engine.close()
@@ -488,7 +493,14 @@ def called(gui: Gui, name: str, body: bytes) -> tuple[int, Json]:
 
 def summary_of(engine: DuckDB) -> Json:
     """Return a run in short: its counts, the kept pairs by points, the entities by size, and whether another method
-    built it. `conflicts` holds pairs that people called no_match and that matches with other records still join."""
+    built it. `conflicts` holds pairs that people called no_match and that matches with other records still join.
+
+    Of a run that another method built, only its records are counted: its other tables may have other names."""
+    if Run(engine).state != "ready":
+        records = 0
+        with contextlib.suppress(*engine.MISSING):
+            records = engine.value("SELECT COUNT(*) FROM records")
+        return dict(records=records, changed=method.CHANGED)
     edges = method.values_of("report")["edges"]
     bands = dict(
         engine.con.execute(
@@ -510,7 +522,7 @@ def summary_of(engine: DuckDB) -> Json:
         sizes=sizes,
         scores=[[reporting.band_label(edges, band), bands[band]] for band in sorted(bands, reverse=True)],
         conflicts=conflicts,
-        changed="" if Run(engine).state == "ready" else method.CHANGED,
+        changed="",
     )
 
 
