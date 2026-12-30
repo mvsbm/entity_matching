@@ -5,7 +5,7 @@
     when, table_made, ...      what one statement says of itself: its condition, the table it writes
     check_mapping              a mapping refused unless all it does is turn the input's columns into fields
 
-The jobs (__init__.py) run the statements on an engine (engines.py), and the deploy (procedures.py) makes them
+A run (run.py) runs the statements on an engine (engines.py), and the deploy (procedures.py) makes them
 BigQuery procedures: both import this module, which imports none of them.
 """
 
@@ -23,7 +23,6 @@ from sqlglot import exp
 
 HERE = Path(__file__).parent
 SQL = HERE / "sql"
-COMPARISONS = ("name", "company", "address", "phone", "cif", "birth")  # the model's, in its order
 MAPPED = "mapped"  # the table a mapping makes, for records.sql
 Config = dict[str, Any]  # config.toml, or one section of it
 Values = dict[str, Any]  # what a statement reads as @name, by name
@@ -77,11 +76,10 @@ def dataset(given: str | None = None) -> str:
 def values_of(stage: str, refit: bool = True, lookup: bool = False, given: bool = True) -> Values:
     """Return the values the stage reads as @name, from config.toml.
 
-    A run here passes them as query parameters; a BigQuery procedure declares them (procedures.py). `refit` is
-    True for a build, False for a build given a model, which keeps it. With `lookup`, the batch is a record asked about.
-    `given` is False for the decide stage of a build or an update, which is given no decisions. match's @threshold and
-    lookup.sql's values come from their jobs.
-    """
+    A run here passes them as query parameters; a BigQuery procedure declares them (procedures.py). `refit` is True for
+    a build, False for a build given a model, which keeps it. With `lookup`, the batch is a record asked about. `given`
+    is False for the entities stage of a build or an update, which is given no decisions. review.sql's @threshold and
+    lookup.sql's values come from their jobs."""
     c = config()
     if stage == "mapping":
         return dict(nulls=null_regex(c["input"]["nulls"]))
@@ -96,14 +94,14 @@ def values_of(stage: str, refit: bool = True, lookup: bool = False, given: bool 
             kana_fold_to=r["kana_fold_to"],
             legal_regex=legal_regex(r),
             prefecture_regex=f"^(?:{'|'.join(map(re.escape, r['prefectures']))})",
-            placeholder_min=int(r["placeholder_min"]),
+            dummy_min=int(r["dummy_min"]),
             spread=int(r["spread"]),
             crowd=int(r["crowd"]),
             lookup=lookup,
             nulls=null_regex(c["input"]["nulls"]),
         )
-    if stage == "fit":
-        f = c["fit"]
+    if stage == "model":
+        f = c["model"]
         return dict(
             fit_records=int(f["fit_records"]),
             seed=str(f["seed"]),
@@ -112,10 +110,10 @@ def values_of(stage: str, refit: bool = True, lookup: bool = False, given: bool 
             settings=json.dumps(f),
             refit=refit,
             given_fit="",
-            oversized=int(c["score"]["oversized"]),
+            oversized=int(c["pairs"]["oversized"]),
         )
-    if stage == "score":
-        s = c["score"]
+    if stage == "pairs":
+        s = c["pairs"]
         return dict(
             keep_from=-math.inf if lookup else float(s["keep_from"]),
             search_floor=float(s["search_floor"]),
@@ -125,18 +123,19 @@ def values_of(stage: str, refit: bool = True, lookup: bool = False, given: bool 
             outside=0,
         )
     if stage == "report":
-        keep_from = float(c["score"]["keep_from"])
+        keep_from = float(c["pairs"]["keep_from"])
         floor, likely = float(c["lookup"]["at_least"]), float(c["lookup"]["likely_from"])
         return dict(
-            looks=json.dumps(c["report"]["looks"], ensure_ascii=False),
+            look_fields=list(c["report"]["looks"]),
+            looks=list(c["report"]["looks"].values()),
             edges=sorted({-20.0, -10.0, keep_from, 0.0, floor, *(likely + x for x in (0, 2, 4, 8, 12))}),
             floor=floor,
             keep_from=keep_from,
-            oversized=int(c["score"]["oversized"]),
+            oversized=int(c["pairs"]["oversized"]),
             sample_records=int(c["report"]["sample_records"]),
             patterns_shown=int(c["report"]["patterns_shown"]),
         )
-    if stage == "decide":
+    if stage == "entities":
         return dict(given=given)
     return {}
 
@@ -352,7 +351,7 @@ def mapping_fault(trees: list[exp.Expr]) -> tuple[str, str] | None:
     """Return what keeps a statement, as parsed, from a mapping's form (check_mapping) and its fix, or None."""
     tree = trees[0] if len(trees) == 1 else exp.Null()  # none, or two on a line: no mapping's statement
     if tree.args.get("kind") == "FUNCTION":
-        return "a mapping makes no function of its own", "write it in place, or call one of functions.sql's"
+        return "a mapping makes no function of its own", "write it in place, or call one of definitions.sql's"
     made = tree.find(exp.Table) if tree.find(exp.TemporaryProperty) else None
     if made is None and not isinstance(tree, exp.Query):
         wrong = "a mapping reads, and makes temporary tables alone, one statement to a line ending in ';'"

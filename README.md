@@ -38,9 +38,9 @@ flowchart LR
     source[("Customer data<br/>the source tables ext_tbl_…")]
     copy["Copy<br/>input_records: the source columns"]
     clean["1 Standardize<br/>records: the standardized fields"]
-    pairs["2 and 3 Find and score pairs<br/>scored: record IDs and scores"]
-    review["4 Review<br/>matched: both records of each open pair"]
-    join["5 Link<br/>gold: each record's entity"]
+    pairs["2 and 3 Find and score pairs<br/>scored_pairs: record IDs and scores"]
+    review["4 Review<br/>open_pairs: both records of each open pair"]
+    join["5 Link<br/>entities: each record's entity"]
   end
   user(["User [Person]<br/>decides each pair"])
   source -->|"Provides the source columns"| copy
@@ -48,7 +48,7 @@ flowchart LR
   clean -->|"Passes the standardized records"| pairs
   pairs -->|"Passes the scored pairs"| review
   review -->|"Shows the open pairs in the BigQuery console"| user
-  user -->|"Loads the decisions into given"| join
+  user -->|"Loads the decisions into new_decisions"| join
 ```
 
 In the PC setup, a user starts each job on a PC, in a page of the browser or with a command. The records come from a
@@ -91,10 +91,10 @@ reads the file where it is. Then five steps follow, and they need no examples of
        list each pair of the block as a candidate pair, once
    ```
 
-3. **Score.** The **score** of a candidate pair adds up how much the agreement of each field counts. nayose learns
-   these weights from the records, and the table `model` holds only the weights. A **strict rule**, such as the same
-   customer number and full name, keeps a pair whatever its score. The table `scored` holds the two record IDs and
-   the score of each pair that nayose keeps. The comparisons measure how similar two texts are with the Jaro–Winkler
+3. **Score.** The **score** of a candidate pair adds up how much the agreement of each field counts. nayose learns these
+   weights from the records, and the table `model` holds only the weights. A **strict rule**, such as the same customer
+   number and a close name, keeps a pair whatever its score. The table `scored_pairs` holds the two record IDs and the
+   score of each pair that nayose keeps. The comparisons measure how similar two texts are with the Jaro–Winkler
    similarity and the Levenshtein, Damerau–Levenshtein and Hamming distances. These text similarity algorithms are not
    final yet.
 
@@ -102,27 +102,28 @@ reads the file where it is. Then five steps follow, and they need no examples of
    for each candidate pair, and each pair that a strict rule finds:
        score = the prior, which reflects how rare a true pair is
        for each comparison: name, company name, address, phone number, customer number and birth date:
-           find how closely the two records agree, such as "exact" or "one digit off"
+           find how closely the two records agree, such as "the same" or "one digit apart"
            add the weight of that agreement to the score
            (a shared name weighs more when fewer records hold it)
        if score >= 4, or a strict rule finds the pair:
-           keep the pair in scored, with its score
+           keep the pair in scored_pairs, with its score
    ```
 
 4. **Review.** People choose a **review threshold**, and nayose lists the **open pairs** at or above it in the table
-   `matched`, with the values of both records. An open pair is a pair whose records are not one entity yet and that
+   `open_pairs`, with the values of both records. An open pair is a pair whose records are not one entity yet and that
    nobody has called `no_match`. People look at the pairs and decide each one, as `match` or `no_match`. In BigQuery,
-   they load their decisions from a CSV file into the table `given`.
+   they load their decisions from a CSV file into the table `new_decisions`.
 
    ```text
-   for each pair of scored whose score >= the review threshold:
+   for each pair of scored_pairs whose score >= the review threshold:
        skip the pair if its records are one entity already, or if its latest decision is no_match
-       write the pair to matched, with both records' fields side by side and how they agree
+       write the pair to open_pairs, with both records' fields side by side and how they agree
    people fill in match or no_match for each pair that they decide
    ```
 
 5. **Link.** nayose stores the decisions, and the records that `match` decisions connect form one entity. The table
-   `gold` holds each record's ID and the ID of its entity. In BigQuery, the user then drops the table `given`.
+   `entities` holds each record's ID and the ID of its entity. In BigQuery, the user then drops the table
+   `new_decisions`.
 
 nayose never joins two records by itself, because only a `match` decision links them. The numbers 64, 2,000 and 4
 are settings in `nayose/config.toml`.
@@ -143,7 +144,7 @@ one keeps the data where it processes them:
 |---|---|
 | Record ID | `CONT_ID` |
 | Name in katakana, of a person or a company | `FULL_NAME_KANA`, `LAST_NAME_KANA`, `GIVEN_NAME_KANA`, `O_PERSON_NAME_KANA`, `NYS_CNV_P_NAME_KANA`, `NYS_CNV_O_NAME_KANA`, `ORG_NAME_KANA`, `PERSON_ORG_CODE` |
-| Address | `STD_ADDRESS`, `ORIGINAL_ADDRESS`, `POST_CD`, `POST_CD_KANA`, `ADDRESS_ONE`, `ADDRESS_TWO`, `SOURCE_ADDR_CD`, `ADDR_CD` |
+| Address | `STD_ADDRESS`, `ORIGINAL_ADDRESS`, `POST_CD`, `POST_CD_KANA`, `SOURCE_ADDR_CD` |
 | Phone number | `PHONE_NUM` |
 | Customer number | `CIF_ID` |
 | Birth date | `BIRTH_DT`, as a date without a time |
@@ -154,28 +155,27 @@ record's ID.
 
 On a PC, the GUI also shows the policies and claims of a record: `POLICY_NO`, `INCEPTION_DATE`, `EXPIRATION_DATE`,
 `PROD_TP_CD`, `STRUCTURE_NM_2LNG`, `CONTRACT_ST_TP_CD`, `NEW_RENEW`, `CLAIM_NO`, `LOSS_DT` and `PRODUCT_1_CD`. nayose
-doesn't compare them. It reads them from the Parquet file each time it shows a record. The file `sources.json` of the run
-folder holds the path of that Parquet file.
+doesn't compare them. It reads them from the Parquet file each time it shows a record. The file `sources.json` of the
+run folder holds the path of that Parquet file.
 
 nayose never writes to the source tables or to the Parquet file, and none of its tables has the name of a source table.
-The tables below hold values of these fields. The tables `every_key`, `planned_keys`, `cands`, `scored`, `model`, `fit`
+The tables below hold values of these fields. The tables `blocking_keys`, `chosen_keys`, `scored_pairs`, `model`, `fit`
 and `method` hold at most record IDs, hashes, scores and counts. `report` is a temporary table, which disappears
 when the session that made it ends.
 
 | Table | What it holds |
 |---|---|
 | `input_records` | It holds one row per record, with the source columns above. A console script copies them into it. |
-| `records` and its view `compared` | They hold the standardized fields of each record. |
+| `records` and its views `compared` and `run_facts` | They hold the standardized fields of each record. |
 | `set_aside` | It holds the rows that nayose cannot use, as given. |
-| `placeholders` | It holds the dummy values of each field. |
-| `rule_keys` | It holds keys joined from several fields, for the rules that keep a pair whatever its score. |
+| `dummy_values` | It holds the dummy values of each field. |
 | `name_counts` | It holds each personal name, with the number of records that hold it. |
-| `matched` | It holds both records of each open pair, side by side. |
-| `given`, `decisions` | They hold record IDs, people's decisions and their reasons. |
-| `gold` | It holds each record's ID and the ID of its entity. |
+| `open_pairs` | It holds both records of each open pair, side by side. |
+| `new_decisions`, `decisions` | They hold record IDs, people's decisions and their reasons. |
+| `entities` | It holds each record's ID and the ID of its entity. |
 
-On a PC, the file `run.duckdb` of the run folder holds the same tables, apart from `input_records`, `given` and
-`matched`. There, `set_aside` holds every column of the Parquet file, even the columns that nayose does not read. The
+On a PC, the file `run.duckdb` of the run folder holds the same tables, apart from `input_records`, `new_decisions` and
+`open_pairs`. There, `set_aside` holds every column of the Parquet file, even the columns that nayose does not read. The
 open pairs are Parquet files in the folder `matched/` of the run folder. A match works on a copy of `run.duckdb` in the
 PC's temporary folder, and it deletes the copy when it ends. On Windows, the lookup command does so too. The page keeps
 the answers that a person has not applied yet in `answers.parquet`, and only that PC can open the page.
@@ -214,6 +214,7 @@ lists facts to look up, and an explanation says how something works and why.
 |---|---|---|
 | operate nayose in the BigQuery console, and review and decide pairs | [Console guide](docs/console.md) | How-to guide |
 | understand how nayose matches records, and why it works this way | [Guide](docs/guide.md) | Explanation |
+| know what a word means, how the objects belong together and which states they have | [Domain](docs/domain.md) | Reference |
 | look up the input's columns, the tables of a run or the format of the decisions | [Data](docs/data.md) | Reference |
 | look up how each job's work grows, and what more BigQuery slots shorten | [Performance](docs/performance.md) | Reference |
 | see the quality that nayose reaches on generated records | [Benchmark](reports/benchmark.md) | Reference |

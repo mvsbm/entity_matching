@@ -100,7 +100,7 @@ def test_every_call_of_a_function_names_its_dataset(procedures: dict[str, str], 
         assert bare == [], f"{name} calls them without the dataset"
 
     assert "`p.run`.fit_model(" in procedures["build"]
-    assert "`p.run`.cl_jaro_winkler_cut(" in sql_functions["name_score"]
+    assert "`p.run`.cl_jaro_winkler_cut(" in sql_functions["name_similarity"]
 
 
 # ---------- a procedure as a whole ----------
@@ -139,7 +139,7 @@ def test_a_limit_is_a_number(procedures: dict[str, str]) -> None:
     for sql in procedures.values():
         assert re.findall(r"\bLIMIT (?!\d)\S+", code_of(sql)) == []
 
-    assert f"LIMIT {method.config()['fit']['fit_records']})" in procedures["build"]
+    assert f"LIMIT {method.config()['model']['fit_records']})" in procedures["build"]
 
 
 def test_every_table_is_named_with_its_dataset_but_a_temporary_one() -> None:
@@ -171,11 +171,9 @@ def statements_of(job: str, stages: list[tuple[str, dict[str, bool]]]) -> list[t
 # ---------- a build, an update and what each keeps ----------
 
 
-RUN_TABLES = {"records", "placeholders", "set_aside", "fit", "model", "rule_keys", "every_key", "planned_keys"} | {
-    "name_counts",
-    "cands",
-    "scored",
-    "gold",
+RUN_TABLES = {"records", "dummy_values", "set_aside", "fit", "model", "name_counts", "blocking_keys", "chosen_keys"} | {
+    "scored_pairs",
+    "entities",
 }
 
 
@@ -221,15 +219,16 @@ def test_every_job_after_a_build_refuses_a_run_another_method_built(procedures: 
 
 
 def test_a_view_names_its_tables_with_their_dataset(procedures: dict[str, str]) -> None:
-    (view,) = re.findall(r"CREATE OR REPLACE VIEW [^;]*", procedures["build"])
+    views = re.findall(r"CREATE OR REPLACE VIEW [^;]*", procedures["build"])
 
-    assert re.findall(r"\bFROM (\S+)\.\w+", view) == ["`p.run`"]
+    assert views
+    assert {dataset for view in views for dataset in re.findall(r"\bFROM (\S+)\.\w+", view)} == {"`p.run`"}
 
 
 def test_only_a_decide_reads_the_decisions_given(procedures: dict[str, str]) -> None:
-    assert "given" not in re.findall(r"\bFROM\s+(?:`p\.run`\.)?(\w+)", code_of(procedures["build"]))
+    assert "new_decisions" not in re.findall(r"\bFROM\s+(?:`p\.run`\.)?(\w+)", code_of(procedures["build"]))
     assert "given_text" not in procedures["build"]
-    assert "FROM `p.run`.given)" in procedures["decide"]
+    assert "FROM `p.run`.new_decisions)" in procedures["decide"]
 
 
 # ---------- one statement of a procedure ----------
@@ -248,11 +247,11 @@ def test_a_value_becomes_a_variable_outside_strings_alone() -> None:
 
 
 def test_a_condition_names_its_tables_as_its_statement_does() -> None:
-    sql = "-- when: EXISTS (SELECT 1 FROM scored) AND EXISTS (SELECT 1 FROM t)\nSELECT 1"
+    sql = "-- when: EXISTS (SELECT 1 FROM scored_pairs) AND EXISTS (SELECT 1 FROM t)\nSELECT 1"
 
     said = in_procedure(sql, "p.run", {"t"}, {})
 
-    assert said == "IF EXISTS (SELECT 1 FROM `p.run`.scored) AND EXISTS (SELECT 1 FROM t) THEN\nSELECT 1;\nEND IF"
+    assert said == "IF EXISTS (SELECT 1 FROM `p.run`.scored_pairs) AND EXISTS (SELECT 1 FROM t) THEN\nSELECT 1;\nEND IF"
 
 
 # values the procedure declares, so the deploy knows them, and an answer that it knows

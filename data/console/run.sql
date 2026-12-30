@@ -15,7 +15,7 @@ WITH wanted AS (
                                   'GIVEN_NAME_KANA', 'NYS_CNV_P_NAME_KANA', 'NYS_CNV_O_NAME_KANA', 'ORG_NAME_KANA',
                                   'BIRTH_DT', 'PERSON_ORG_CODE']),
     STRUCT('ext_tbl_address', ['CONT_ID', 'ADDRESS_ID', 'STD_ADDRESS', 'ORIGINAL_ADDRESS', 'SOURCE_ADDR_CD',
-                               'POST_CD', 'POST_CD_KANA', 'ADDRESS_ONE', 'ADDR_CD', 'ADDRESS_TWO']),
+                               'POST_CD', 'POST_CD_KANA']),
     STRUCT('ext_tbl_contactmethod', ['CONT_ID', 'CONTACT_METHOD_ID']),
     STRUCT('ext_tbl_phone', ['CONTACT_METHOD_ID', 'PHONE_ID', 'PHONE_NUM', 'PHONE_NUM_4']),
     STRUCT('ext_tbl_identifier', ['CONT_ID', 'IDENTIFIER_ID', 'CIF_ID'])
@@ -56,10 +56,7 @@ ext_tbl_address_lists AS (
     ARRAY_AGG(COALESCE(CAST(x.ORIGINAL_ADDRESS AS STRING), '') ORDER BY x.ADDRESS_ID) AS ORIGINAL_ADDRESS,
     ARRAY_AGG(COALESCE(CAST(x.SOURCE_ADDR_CD AS STRING), '') ORDER BY x.ADDRESS_ID) AS SOURCE_ADDR_CD,
     ARRAY_AGG(COALESCE(CAST(x.POST_CD AS STRING), '') ORDER BY x.ADDRESS_ID) AS POST_CD,
-    ARRAY_AGG(COALESCE(CAST(x.POST_CD_KANA AS STRING), '') ORDER BY x.ADDRESS_ID) AS POST_CD_KANA,
-    ARRAY_AGG(COALESCE(CAST(x.ADDRESS_ONE AS STRING), '') ORDER BY x.ADDRESS_ID) AS ADDRESS_ONE,
-    ARRAY_AGG(COALESCE(CAST(x.ADDR_CD AS STRING), '') ORDER BY x.ADDRESS_ID) AS ADDR_CD,
-    ARRAY_AGG(COALESCE(CAST(x.ADDRESS_TWO AS STRING), '') ORDER BY x.ADDRESS_ID) AS ADDRESS_TWO
+    ARRAY_AGG(COALESCE(CAST(x.POST_CD_KANA AS STRING), '') ORDER BY x.ADDRESS_ID) AS POST_CD_KANA
   FROM `aig-sonpo-data-x.cif_dm_masked_data.ext_tbl_address` AS x JOIN ids USING (CONT_ID)
   GROUP BY x.CONT_ID
 ),
@@ -90,12 +87,9 @@ SELECT
   SUBSTR(CAST(s1.BIRTH_DT AS STRING), 1, 10) AS BIRTH_DT,
   CAST(s1.PERSON_ORG_CODE AS STRING) AS PERSON_ORG_CODE,
   ext_tbl_address_lists.STD_ADDRESS, ext_tbl_address_lists.ORIGINAL_ADDRESS, ext_tbl_address_lists.SOURCE_ADDR_CD,
-  ext_tbl_address_lists.POST_CD, ext_tbl_address_lists.POST_CD_KANA, ext_tbl_address_lists.ADDRESS_ONE,
-  ext_tbl_address_lists.ADDR_CD, ext_tbl_address_lists.ADDRESS_TWO,
+  ext_tbl_address_lists.POST_CD, ext_tbl_address_lists.POST_CD_KANA,
   ext_tbl_phone_lists.PHONE_NUM, ext_tbl_phone_lists.PHONE_NUM_4,
-  ext_tbl_identifier_lists.CIF_ID,
-  -- the columns that the mapping reads and no source table gives: empty here
-  CAST(NULL AS STRING) AS BIRTH_DATE
+  ext_tbl_identifier_lists.CIF_ID
 FROM `aig-sonpo-data-x.cif_dm_masked_data.ext_tbl_contact` AS c JOIN ids USING (CONT_ID)
 LEFT JOIN `aig-sonpo-data-x.cif_dm_masked_data.ext_tbl_contactstd` AS s1 USING (CONT_ID)
 LEFT JOIN ext_tbl_address_lists USING (CONT_ID)
@@ -112,8 +106,8 @@ SELECT counts.* FROM report;
 -- 5. How many records the build's model was learned on (fit_records), of how many.
 SELECT records, fit_records FROM `aig-sonpo-data-x.cif_dm_masked_data`.fit;
 
--- 6. Every pair the run kept, from 4 points up (config.toml's keep_from), in the table matched: both
---    records' values side by side, their customer IDs (customer_id_l, customer_id_r) among them. To list fewer, give
---    match a higher number: it lists the pairs from that many points up. To look at the pairs, open matched's Preview
---    tab, which bills nothing. A query of matched bills each column it reads, whatever its LIMIT.
+-- 6. Every pair the run kept, from 4 points up (config.toml's keep_from), in the table open_pairs: both
+--    records' values side by side, and the evidence for the pair in words. To list fewer, give match a higher number:
+--    it lists the pairs from that many points up. To look at the pairs, open open_pairs' Preview tab, which bills
+--    nothing. A query of open_pairs bills each column it reads, whatever its LIMIT.
 CALL `aig-sonpo-data-x.cif_dm_masked_data`.match(4.0);

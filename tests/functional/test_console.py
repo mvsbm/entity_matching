@@ -17,17 +17,17 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
-import nayose
 from deploy import deploy
 from nayose import method
 from nayose.engines import DuckDB, duckdb_sql
+from nayose.run import Run
 from scripts import generate
 
 ROOT = Path(__file__).resolve().parents[2]
 CONSOLE = ROOT / "data" / "console"
 CONSOLE_DATASET = method.dataset()  # what its files name: config.toml's [bigquery] project and dataset
 INPUT = method.config()["input"]
-KEEP_FROM = float(method.config()["score"]["keep_from"])
+KEEP_FROM = float(method.config()["pairs"]["keep_from"])
 
 
 def text_of(name: str) -> str:
@@ -130,7 +130,7 @@ def test_the_run_keeps_each_address_whole_where_a_column_of_it_is_empty(tmp_path
     engine.con.execute(duckdb_sql(made.replace(f"{CONSOLE_DATASET}.", "")))
 
     engine.con.execute(f"COPY input_records TO '{tmp_path / 'in.parquet'}' (FORMAT parquet)")
-    nayose.records(engine, [tmp_path / "in.parquet"])
+    Run(engine).read([tmp_path / "in.parquet"])
     (held,) = engine.rows("SELECT addresses, postal_codes FROM records")
     assert held == (["大阪府堺市北町4-5-6", "東京都港区芝1-2-3"], ["5900001", "1050014"])
 
@@ -145,12 +145,12 @@ def test_the_full_run_takes_every_record() -> None:
     assert made.find(exp.Limit) is None
 
 
-def test_the_run_shows_no_pair_by_a_query_that_bills_all_of_matched() -> None:
-    """A LIMIT doesn't cut the bytes that a query bills, and matched's Preview tab bills nothing."""
+def test_the_run_shows_no_pair_by_a_query_that_bills_all_of_open_pairs() -> None:
+    """A LIMIT doesn't cut the bytes that a query bills, and open_pairs' Preview tab bills nothing."""
     trees = [tree for tree in sqlglot.parse(text_of("run.sql"), read="bigquery") if tree]
 
     read = {table.name for tree in trees if isinstance(tree, exp.Select) for table in tree.find_all(exp.Table)}
-    assert "matched" not in read
+    assert "open_pairs" not in read
 
 
 # ---------- the Dataform project ----------
@@ -209,15 +209,15 @@ def test_dataform_sends_each_statement_of_data_console_once_as_it_is_and_in_orde
         "check_columns": set(),
         "input_records": {"check_columns"},
         "build": {"deploy", "input_records"},
-        "matched": {"build"},
-        **{check: {"matched"} for check in CHECKS},
+        "open_pairs": {"build"},
+        **{check: {"open_pairs"} for check in CHECKS},
     }
     for file, text, actions in (
         ("deploy.sql", text_of("deploy.sql"), ["deploy"]),
         (
             "run.sql",
             full_run() if run == "full" else text_of("run.sql"),
-            ["check_columns", "input_records", "build", "matched"],
+            ["check_columns", "input_records", "build", "open_pairs"],
         ),
         ("checks.sql", text_of("checks.sql"), list(CHECKS)),
     ):
@@ -242,12 +242,12 @@ def finished(tmp_path_factory: pytest.TempPathFactory) -> DuckDB:
     records = generate.population(entities=2000).df
     records.to_parquet(tmp / "records.parquet", index=False)
     engine = DuckDB()
-    nayose.build(engine, [tmp / "records.parquet"])
-    nayose.match(engine, KEEP_FROM)
-    decided = engine.frame("SELECT id_l, id_r FROM matched ORDER BY points DESC, id_l, id_r LIMIT 20")
+    Run(engine).build([tmp / "records.parquet"])
+    Run(engine).match(KEEP_FROM)
+    decided = engine.frame("SELECT id_l, id_r FROM open_pairs ORDER BY points DESC, id_l, id_r LIMIT 20")
     decided.assign(decision=["match", "no_match"] * 10).to_parquet(tmp / "decided.parquet", index=False)
-    nayose.decide(engine, [tmp / "decided.parquet"])
-    nayose.match(engine, KEEP_FROM)
+    Run(engine).decide([tmp / "decided.parquet"])
+    Run(engine).match(KEEP_FROM)
     engine.con.register("input_records", pd.DataFrame({"CONT_ID": records["CONT_ID"].astype(str)}))
     return engine
 
@@ -270,43 +270,44 @@ def test_a_good_run_passes_every_check(finished: DuckDB) -> None:
     assert finished.value("SELECT COUNT(DISTINCT decision) FROM decisions") == 2, "no decision for a check to read"
 
 
-SOME_PAIR = "id_l || id_r = (SELECT MIN(id_l || id_r) FROM scored)"
-SOME_RECORD = "id = (SELECT MIN(id) FROM gold)"
+SOME_PAIR = "id_l || id_r = (SELECT MIN(id_l || id_r) FROM scored_pairs)"
+SOME_RECORD = "id = (SELECT MIN(id) FROM entities)"
 FAULTS = {  # for each check, the ways a run goes wrong that it must find
-    "check_run_holds_pairs": ["DELETE FROM scored WHERE TRUE", "DELETE FROM records WHERE TRUE"],
+    "check_run_holds_pairs": ["DELETE FROM scored_pairs WHERE TRUE", "DELETE FROM records WHERE TRUE"],
     "check_no_record_is_lost": ["DELETE FROM records WHERE id = (SELECT MIN(id) FROM records)"],
     "check_every_field_is_filled": [
-        f"UPDATE records SET {field} = NULL WHERE TRUE"
-        for field in ("person_name", "company_name", "address", "phone", "customer_id", "birth_date")
+        *(f"UPDATE records SET {field} = NULL WHERE TRUE" for field in ("person_name", "company_name", "birth_date")),
+        *(f"UPDATE records SET {field} = [] WHERE TRUE" for field in ("addresses", "phones", "customer_numbers")),
     ],
     "check_equal_values_add_points": [
         "UPDATE model SET bits = -bits WHERE comparison = 'phone'",
-        "UPDATE model SET bits = NULL WHERE comparison = 'birth'",
+        "UPDATE model SET bits = NULL WHERE comparison = 'birth date'",
         "UPDATE model SET bits = 0 WHERE comparison = 'name'",
     ],
     "check_every_score_is_sound": [
-        f"UPDATE scored SET points = -8, rule = NULL WHERE {SOME_PAIR}",
-        f"UPDATE scored SET points = NULL, rule = NULL WHERE {SOME_PAIR}",
-        f"UPDATE scored SET match_probability = NULL WHERE {SOME_PAIR}",
-        f"UPDATE scored SET match_probability = 2 WHERE {SOME_PAIR}",
-        f"UPDATE scored SET match_probability = CAST('NaN' AS FLOAT64) WHERE {SOME_PAIR}",
+        f"UPDATE scored_pairs SET points = -8, rule = NULL WHERE {SOME_PAIR}",
+        f"UPDATE scored_pairs SET points = NULL, rule = NULL WHERE {SOME_PAIR}",
+        f"UPDATE scored_pairs SET points = CAST('NaN' AS FLOAT64) WHERE {SOME_PAIR}",
+        f"UPDATE scored_pairs SET points = CAST('inf' AS FLOAT64) WHERE {SOME_PAIR}",
     ],
     "check_every_pair_is_two_records_once": [
-        f"INSERT INTO scored SELECT * FROM scored WHERE {SOME_PAIR}",
-        f"UPDATE scored SET id_r = id_l WHERE {SOME_PAIR}",
-        f"UPDATE scored SET id_l = id_r, id_r = id_l WHERE {SOME_PAIR}",
-        f"UPDATE scored SET id_r = 'no record' WHERE {SOME_PAIR}",
-        f"UPDATE scored SET id_l = NULL WHERE {SOME_PAIR}",
+        f"INSERT INTO scored_pairs SELECT * FROM scored_pairs WHERE {SOME_PAIR}",
+        f"UPDATE scored_pairs SET id_r = id_l WHERE {SOME_PAIR}",
+        f"UPDATE scored_pairs SET id_l = id_r, id_r = id_l WHERE {SOME_PAIR}",
+        f"UPDATE scored_pairs SET id_r = 'no record' WHERE {SOME_PAIR}",
+        f"UPDATE scored_pairs SET id_l = NULL WHERE {SOME_PAIR}",
     ],
     "check_every_record_has_one_entity": [
-        f"DELETE FROM gold WHERE {SOME_RECORD}",
-        f"INSERT INTO gold SELECT * FROM gold WHERE {SOME_RECORD}",
-        f"UPDATE gold SET id = 'no record' WHERE {SOME_RECORD}",
-        f"UPDATE gold SET entity = 'no record' WHERE {SOME_RECORD}",
-        f"UPDATE gold SET entity = NULL WHERE {SOME_RECORD}",
+        f"DELETE FROM entities WHERE {SOME_RECORD}",
+        f"INSERT INTO entities SELECT * FROM entities WHERE {SOME_RECORD}",
+        f"UPDATE entities SET id = 'no record' WHERE {SOME_RECORD}",
+        f"UPDATE entities SET entity = 'no record' WHERE {SOME_RECORD}",
+        f"UPDATE entities SET entity = NULL WHERE {SOME_RECORD}",
     ],
-    "check_decided_matches_are_one_entity": ["UPDATE gold SET entity = id WHERE TRUE"],
-    "check_every_pair_is_listed": ["DELETE FROM matched WHERE id_l || id_r = (SELECT MIN(id_l || id_r) FROM matched)"],
+    "check_decided_matches_are_one_entity": ["UPDATE entities SET entity = id WHERE TRUE"],
+    "check_every_pair_is_listed": [
+        "DELETE FROM open_pairs WHERE id_l || id_r = (SELECT MIN(id_l || id_r) FROM open_pairs)"
+    ],
 }
 
 

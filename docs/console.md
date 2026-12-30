@@ -19,8 +19,9 @@ the **source tables**: the tables of the dataset that hold the records.
 nayose installs its functions and jobs in the same dataset, and it keeps its run there too. It reads the source tables
 and never writes them.
 
-The jobs need the right to run queries in the project, and the right to make tables and routines in the dataset. The role *BigQuery User* on the project and the role *BigQuery Data Editor* on the dataset give
-these rights. The external tables can also need the right to read the files behind them.
+The jobs need the right to run queries in the project, and the right to make tables and routines in the dataset. The
+role *BigQuery User* on the project and the role *BigQuery Data Editor* on the dataset give these rights. The external
+tables can also need the right to read the files behind them.
 
 ## 1. Install nayose
 
@@ -51,11 +52,11 @@ The file executes six statements in order:
 | 3 | It builds the run (`CALL build(TRUE)`). The build standardizes and compares the records, learns the model, scores the pairs and links the records into entities. |
 | 4 | It shows the counts of the run: records, pairs and entities. |
 | 5 | It shows how many records the model was learned on. |
-| 6 | It writes every pair from `keep_from` points up to the table `matched`. |
+| 6 | It writes every pair from `keep_from` points up to the table `open_pairs`. |
 
 Statement 6 takes its lowest points from `keep_from` in `nayose/config.toml`. To list fewer pairs, give `match` a
-higher number, because it lists the pairs from that many points up. To look at the pairs, open the table `matched` in
-the Explorer and use its *Preview* tab, which bills nothing. A query of `matched` bills every column that it reads,
+higher number, because it lists the pairs from that many points up. To look at the pairs, open the table `open_pairs` in
+the Explorer and use its *Preview* tab, which bills nothing. A query of `open_pairs` bills every column that it reads,
 even with a `LIMIT`. Statement 2 bills its read of the source tables, even in the smoke run.
 
 ## 3. Check the run
@@ -81,20 +82,20 @@ Once the smoke run has passed its checks, the full run takes every record.
 2. Paste the whole file into a query tab, and click **Run**.
 
 The full run replaces the tables of the smoke run, and people's decisions stay. It can keep many more pairs than the
-smoke run. To look at them, open the table `matched` in the Explorer and use its *Preview* tab, which bills nothing.
+smoke run. To look at them, open the table `open_pairs` in the Explorer and use its *Preview* tab, which bills nothing.
 
 ## 5. Give decisions on pairs
 
-The table `matched` lists the open pairs to decide. People give their decisions back in a table named `given`, and the
-decide job links the records again.
+The table `open_pairs` lists the open pairs to decide. People give their decisions back in a table named
+`new_decisions`, and the decide job links the records again.
 
 1. Prepare one row per decided pair, with the columns `decision`, `why`, `id_l` and `id_r`. `decision` is `match` or
    `no_match`, and `why` can hold a reason. A row without a decision is skipped.
-2. Load the rows into the table `given` of the dataset. The steps below load them from a CSV file whose first four
-   columns are these, in this order.
+2. Load the rows into the table `new_decisions` of the dataset. The steps below load them from a CSV file whose first
+   four columns are these, in this order.
    1. On the dataset, click ⋮, and then *Create table*.
    2. Under *Source*, choose *Upload*, select the CSV file, and choose the format *CSV*.
-   3. Name the table `given`.
+   3. Name the table `new_decisions`.
    4. Under *Schema*, click *Edit as text*, and paste `decision:STRING,why:STRING,id_l:STRING,id_r:STRING`.
    5. Under *Advanced options*, set *Write preference* to *Overwrite table*. Tick *Unknown values*, so that the file's
       other columns are left out. Set *Header rows to skip* to `1`.
@@ -103,11 +104,11 @@ decide job links the records again.
 
    ```sql
    CALL `PROJECT.DATASET`.decide();
-   DROP TABLE `PROJECT.DATASET`.given;
+   DROP TABLE `PROJECT.DATASET`.new_decisions;
    ```
 
-The table `gold` then holds the entities as people decided them. The decide job refuses a table with a mistake, and its
-message says what to fix. [When something goes wrong](#when-something-goes-wrong) lists the messages.
+The table `entities` then holds the entities as people decided them. The decide job refuses a table with a mistake, and
+its message says what to fix. [When something goes wrong](#when-something-goes-wrong) lists the messages.
 
 ## 6. Add new records
 
@@ -127,10 +128,10 @@ An update adds new records to the run and scores them with the run's model.
 
 ## Read each record's entity
 
-The table `gold` gives each record its entity:
+The table `entities` gives each record its entity:
 
 ```sql
-SELECT * FROM `PROJECT.DATASET`.gold;
+SELECT * FROM `PROJECT.DATASET`.entities;
 ```
 
 The column `entity` is the record's entity, named after its smallest record ID. Records with the same `entity` belong
@@ -168,8 +169,8 @@ Each message below comes from a job of nayose or from BigQuery. The table says w
 | `the method, its values or the mapping changed since the run was built` | A new `deploy.sql` was installed after the run was built. | Run `run.sql` again. |
 | `deploy: the last deploy did not finish; deploy again` | `deploy.sql` stopped partway. | Run `deploy.sql` again. |
 | `Query exceeded limit for bytes billed` | The job needed more bytes than the cap allows. | Raise the cap, and run the file again. |
-| `given: a decision is match or no_match, not …` | A row of `given` has another decision. | Correct those rows or leave them empty, and load `given` again. |
-| `given: … IDs name no record of the run …` | An ID in `given` names no record, for example because it lost its leading zeros. | Give each ID as the run wrote it, with its leading zeros, and load `given` again. |
+| `new_decisions: a decision is match or no_match, not …` | A row of `new_decisions` has another decision. | Correct those rows or leave them empty, and load `new_decisions` again. |
+| `new_decisions: … IDs name no record of the run …` | An ID in `new_decisions` names no record, for example because it lost its leading zeros. | Give each ID as the run wrote it, with its leading zeros, and load `new_decisions` again. |
 
 ## Another project, dataset or table
 

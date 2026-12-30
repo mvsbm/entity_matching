@@ -1,5 +1,5 @@
-"""Stage 1 on customers written by hand (mapping.sql, records.sql, and functions.sql's read_value): what each raw value
-is read as, which rows are set aside, and which values too many records hold to say anything."""
+"""Stage 1 on customers written by hand (mapping.sql, records.sql, and definitions.sql's read_value): what each raw
+value is read as, which rows are set aside, and which values too many records hold to say anything."""
 
 from collections.abc import Sequence
 from dataclasses import replace
@@ -12,12 +12,12 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-import nayose
 from nayose import method
 from nayose.engines import DuckDB
 from nayose.procedures import procedures
+from nayose.run import Run
 from scripts import generate
-from tests.helpers import check_recorded, customer, digest, fields_of, records_of, write
+from tests.helpers import TABLES, check_recorded, customer, digest, fields_of, records_of, write
 
 MAPPING = (method.HERE / "mapping.sql").read_text(encoding="utf-8")
 
@@ -81,7 +81,7 @@ VALUES = [*TEXT, *BLANK_OR_BROKEN, *NUMBERS, *LISTS]  # every kind of value the 
 
 def test_each_value_is_read_as_recorded() -> None:
     engine = DuckDB()
-    nayose.stage(engine, "functions")
+    Run(engine).stage("definitions")
     given = {"nulls": method.null_regex(method.config()["input"]["nulls"]), "values": VALUES}
     sql = "SELECT read_value(v, @numeric, @nulls) FROM UNNEST(@values) AS v WITH OFFSET AS i ORDER BY i"
 
@@ -95,27 +95,24 @@ def test_each_value_is_read_as_recorded() -> None:
 
 @pytest.mark.parametrize("written", ["19900102", "1990-01-02", "１９９０／０１／０２", "1990/1/2"])
 def test_a_birth_date_is_one_day_however_it_is_written(tmp_path: Path, written: str) -> None:
-    engine = records_of(tmp_path, [customer(1, BIRTH_DATE=written)])
+    engine = records_of(tmp_path, [customer(1, BIRTH_DT=written)])
 
     assert fields_of(engine, "birth_date") == {"00001": ("19900102",)}
 
 
 @pytest.mark.parametrize(("written", "day"), [("1990/1/12", "19900112"), ("1990/11/2", "19901102")])
 def test_a_month_or_day_of_one_digit_is_padded(tmp_path: Path, written: str, day: str) -> None:
-    engine = records_of(tmp_path, [customer(1, BIRTH_DATE=written)])
+    engine = records_of(tmp_path, [customer(1, BIRTH_DT=written)])
 
     assert fields_of(engine, "birth_date") == {"00001": (day,)}
 
 
-def test_a_space_that_unicode_s_normal_form_makes_is_stripped_from_a_name(tmp_path: Path) -> None:
+@pytest.mark.parametrize("space", ["\N{NO-BREAK SPACE}", "\N{EM SPACE}"])
+def test_a_space_that_unicode_s_normal_form_makes_is_stripped_from_a_name(tmp_path: Path, space: str) -> None:
     """U+00A0 and U+2000 to U+200A are spaces only once they are normalized."""
-    name, converted = "ヤマダ\N{NO-BREAK SPACE}タロウ", "ヤマダ\N{EM SPACE}タロウ"
+    engine = records_of(tmp_path, [customer(1, FULL_NAME_KANA=f"ヤマダ{space}タロウ")])
 
-    engine = records_of(tmp_path, [customer(1, FULL_NAME_KANA=name, NYS_CNV_O_NAME_KANA=converted)])
-
-    ((person, anyone),) = fields_of(engine, "person_name", "any_name").values()
-    assert person == "ヤマダタロウ"
-    assert " " not in anyone
+    assert fields_of(engine, "person_name") == {"00001": ("ヤマダタロウ",)}
 
 
 # ---------- the names of a person, and of an organization ----------
@@ -150,36 +147,36 @@ def test_a_name_in_both_columns_counts_once(
 
 
 @pytest.mark.parametrize(
-    ("columns", "names"),  # full, person's, given, company's
+    ("columns", "names"),  # a person's, a given name, a company's
     [
         pytest.param(
             dict(PERSON_ORG_CODE="1", FULL_NAME_KANA="ヤマダ タロウ", NYS_CNV_O_NAME_KANA="ヤマダ・タロウ"),
-            ("ヤマダタロウ", "ヤマダタロウ", None, None),
+            ("ヤマダタロウ", None, None),
             id="a person, their name again as a company's",
         ),
         pytest.param(
             dict(PERSON_ORG_CODE="1", FULL_NAME_KANA="ヤマダ タロウ", ORG_NAME_KANA="ヤマダ ハナコ"),
-            ("ヤマダタロウ", "ヤマダタロウ", None, None),
+            ("ヤマダタロウ", None, None),
             id="a person, someone else's name as a company's",
         ),
         pytest.param(
             dict(PERSON_ORG_CODE="1", NYS_CNV_O_NAME_KANA="ヤマダ タロウ"),
-            (None, "ヤマダタロウ", None, None),
+            ("ヤマダタロウ", None, None),
             id="a person, named in a company's column alone",
         ),
         pytest.param(
             dict(PERSON_ORG_CODE="2", FULL_NAME_KANA="ｶﾌﾞｼｷｶﾞｲｼｬﾔﾏﾀﾞｼｮｳｼﾞ", GIVEN_NAME_KANA="ﾀﾛｳ"),
-            (None, None, None, "カブシキガイシャヤマダショウジ"),
+            (None, None, "カブシキガイシャヤマダショウジ"),
             id="an organization, named in a person's column",
         ),
         pytest.param(
             dict(PERSON_ORG_CODE="2", FULL_NAME_KANA="ｶﾌﾞｼｷｶﾞｲｼｬﾔﾏﾀﾞｼｮｳｼﾞ", NYS_CNV_O_NAME_KANA="ﾔﾏﾀﾞｼｮｳｼﾞ"),
-            (None, None, None, "ヤマダショウジ"),
+            (None, None, "ヤマダショウジ"),
             id="an organization, named in both",
         ),
         pytest.param(
             dict(FULL_NAME_KANA="ヤマダ タロウ", NYS_CNV_O_NAME_KANA="ヤマダ・タロウ"),
-            ("ヤマダタロウ", "ヤマダタロウ", None, "ヤマダ・タロウ"),
+            ("ヤマダタロウ", None, "ヤマダ・タロウ"),
             id="no code: read by its columns",
         ),
     ],
@@ -190,7 +187,7 @@ def test_person_org_code_says_whose_name_it_is(
     """A person's record holds no company's name, and an organization's no person's."""
     engine = records_of(tmp_path, [customer(1, **columns)])
 
-    assert fields_of(engine, "full_name", "person_name", "given_name", "company_name") == {"00001": names}
+    assert fields_of(engine, "person_name", "given_name", "company_name") == {"00001": names}
 
 
 # ---------- a batch with a bit of everything ----------
@@ -227,8 +224,8 @@ def mixed(tmp_path_factory: pytest.TempPathFactory) -> DuckDB:
         ),
         customer(303, FULL_NAME_KANA="ヤマダタロウ", NYS_CNV_O_NAME_KANA="ヤマダタロウ", PERSON_ORG_CODE="１ "),
         customer(304, NYS_CNV_O_NAME_KANA="カ)サトウショウテン"),
-        customer(305, FULL_NAME_KANA="イトウジロウ", BIRTH_DATE="19900101"),
-        customer(305, FULL_NAME_KANA="イトウジロウ", BIRTH_DATE="19900102"),
+        customer(305, FULL_NAME_KANA="イトウジロウ", BIRTH_DT="19900101"),
+        customer(305, FULL_NAME_KANA="イトウジロウ", BIRTH_DT="19900102"),
         customer(306, FULL_NAME_KANA="カトウケン"),
         customer(306, FULL_NAME_KANA="カトウケン"),
         customer(0, FULL_NAME_KANA="ナナシ") | {"CONT_ID": "  "},
@@ -238,10 +235,7 @@ def mixed(tmp_path_factory: pytest.TempPathFactory) -> DuckDB:
 
 def test_every_field_of_the_mixed_batch_is_as_recorded(mixed: DuckDB) -> None:
     """Field by field, with the copies of a name that the keys and the comparisons read."""
-    records = mixed.frame(
-        "SELECT * EXCEPT (batch, person_name__kana_fold_letters_lo, person_name__kana_fold_letters_hi) "
-        "FROM records ORDER BY id"
-    )
+    records = mixed.frame(TABLES["records"])
 
     check_recorded("handmade_records", digest(records))
 
@@ -249,12 +243,12 @@ def test_every_field_of_the_mixed_batch_is_as_recorded(mixed: DuckDB) -> None:
 @pytest.mark.parametrize(
     ("record", "field", "value"),
     [
-        pytest.param("00000", "addresses__address", ["千代田区丸の内1-1-1"], id="an address's numbers joined"),
+        pytest.param("00000", "streets", ["千代田区丸の内1-1-1"], id="an address's numbers joined"),
         pytest.param("00300", "person_name", "スズキハナコ", id="the next column where one is blank, in katakana"),
         pytest.param("00301", "person_name", "タナカイチロウ", id="a name's halves joined, in full width"),
         pytest.param("00302", "company_name", "株式会社ヤマダショウジ", id="an organization's name"),
-        pytest.param("00302", "full_name", None, id="an organization's name is no person's"),
-        pytest.param("00303", "full_name", "ヤマダタロウ", id="a person's name, the code in full width"),
+        pytest.param("00302", "person_name", None, id="an organization's name is no person's"),
+        pytest.param("00303", "person_name", "ヤマダタロウ", id="a person's name, the code in full width"),
         pytest.param("00303", "company_name", None, id="a person's name is no company's"),
     ],
 )
@@ -262,11 +256,11 @@ def test_a_field_of_the_mixed_batch(mixed: DuckDB, record: str, field: str, valu
     assert fields_of(mixed, field)[record] == (value,)
 
 
-def test_a_value_too_many_records_share_is_a_placeholder_read_as_missing(mixed: DuckDB) -> None:
-    phones = fields_of(mixed, "phone")
+def test_a_value_too_many_records_share_is_a_dummy_value_read_as_missing(mixed: DuckDB) -> None:
+    phones = fields_of(mixed, "phones")
 
-    assert mixed.rows("SELECT field, value FROM placeholders") == [("phone", "0000")]
-    assert {phones[f"{i:05d}"] for i in range(70)} == {(None,)}
+    assert mixed.rows("SELECT field, value FROM dummy_values") == [("phone", "0000")]
+    assert [phones[f"{i:05d}"] for i in range(70)] == [([],)] * 70
 
 
 def test_rows_without_an_id_or_with_one_id_and_two_contents_are_set_aside(mixed: DuckDB) -> None:
@@ -298,7 +292,7 @@ def test_rows_of_an_id_that_differ_in_a_column_no_field_reads_are_one_record(tmp
     rows.astype("string").to_parquet(tmp_path / "in.parquet", index=False)
     engine = DuckDB()
 
-    nayose.records(engine, [tmp_path / "in.parquet"])
+    Run(engine).read([tmp_path / "in.parquet"])
 
     assert list(fields_of(engine, "id")) == ["00001"]
     assert engine.rows("SELECT * FROM set_aside") == []
@@ -315,7 +309,7 @@ def test_the_id_is_read_from_the_column_config_toml_names(monkeypatch: pytest.Mo
     assert "given_row.CONT_ID" not in sql
 
 
-# ---------- placeholders, from batch to batch ----------
+# ---------- dummy values, from batch to batch ----------
 
 
 def phones(numbers: range, phone: str | None = None) -> list[dict[str, object]]:
@@ -323,9 +317,9 @@ def phones(numbers: range, phone: str | None = None) -> list[dict[str, object]]:
     return [customer(i, FULL_NAME_KANA=f"サトウ{i}", PHONE_NUM_4=phone or f"{i + 1:04d}") for i in numbers]
 
 
-def placeholders(engine: DuckDB) -> list[tuple[str, str, int]]:
-    """Return each placeholder of a run: its field, its value and how many records hold it."""
-    found: list[tuple[str, str, int]] = engine.rows("SELECT field, value, n FROM placeholders ORDER BY field, value")
+def dummy_values(engine: DuckDB) -> list[tuple[str, str, int]]:
+    """Return each dummy value of a run: its field, its value and how many records hold it."""
+    found: list[tuple[str, str, int]] = engine.rows("SELECT field, value, n FROM dummy_values ORDER BY field, value")
     return found
 
 
@@ -333,46 +327,46 @@ FIRST = [*phones(range(300)), *phones(range(300, 3000), "0000")]  # 2,700 record
 BATCH = phones(range(3000, 3100), "1111")  # 100 share 1111: under the bar, which 0000's records raise
 
 
-def test_an_update_finds_the_placeholders_a_build_of_every_record_finds(tmp_path: Path) -> None:
+def test_an_update_finds_the_dummy_values_a_build_of_every_record_finds(tmp_path: Path) -> None:
     updated, whole = records_of(tmp_path, FIRST, BATCH), records_of(tmp_path, FIRST + BATCH)
 
-    assert placeholders(updated) == [("phone", "0000", 2700)]
-    assert placeholders(whole) == [("phone", "0000", 2700)]
+    assert dummy_values(updated) == [("phone", "0000", 2700)]
+    assert dummy_values(whole) == [("phone", "0000", 2700)]
 
 
 def test_a_batch_given_twice_changes_nothing(tmp_path: Path) -> None:
     engine = records_of(tmp_path, FIRST + BATCH)
     every_field = "SELECT * EXCEPT (batch) FROM records ORDER BY id"
-    records, held = engine.rows(every_field), placeholders(engine)
+    records, held = engine.rows(every_field), dummy_values(engine)
 
-    nayose.records(engine, [tmp_path / "batch.parquet"])
+    Run(engine).read([tmp_path / "batch.parquet"])
 
     assert engine.rows(every_field) == records
-    assert placeholders(engine) == held
+    assert dummy_values(engine) == held
 
 
 def test_a_phone_s_records_are_counted_by_customer_id_also_once_the_id_is_blanked(tmp_path: Path) -> None:
-    """100 records of the phone 5555 share a customer ID, so they are one customer's, and 5555 is no placeholder. The ID
+    """100 records of the phone 5555 share a customer ID, so they are one customer's, and 5555 is no dummy value. The ID
     is one itself, and is stored as missing: the same batch again must still read the records as one customer's."""
     dummy = [row | {"CIF_ID": "99999999"} for row in [*phones(range(100), "5555"), *phones(range(100, 3000))]]
     rest = [row | {"CIF_ID": f"{i:08d}"} for i, row in enumerate(phones(range(3000, 6000)), start=3000)]
     engine = records_of(tmp_path, dummy + rest)
 
-    assert placeholders(engine) == [("customer_id", "99999999", 3000)]
+    assert dummy_values(engine) == [("customer_number", "99999999", 3000)]
 
-    nayose.records(engine, [tmp_path / "batch.parquet"])
+    Run(engine).read([tmp_path / "batch.parquet"])
 
-    assert placeholders(engine) == [("customer_id", "99999999", 3000)]
+    assert dummy_values(engine) == [("customer_number", "99999999", 3000)]
 
 
-def test_a_placeholder_stays_one_though_later_batches_raise_the_bar(tmp_path: Path) -> None:
-    """The records of 2222 and 3333 raise it past 1111's 150. A build of every record finds no placeholder, and an
+def test_a_dummy_value_stays_one_though_later_batches_raise_the_bar(tmp_path: Path) -> None:
+    """The records of 2222 and 3333 raise it past 1111's 150. A build of every record finds no dummy value, and an
     update keeps the one it had: its records were stored without the phone."""
     first = [*phones(range(25)), *phones(range(25, 175), "1111")]
     later = [*phones(range(175, 395), "2222"), *phones(range(395, 594), "3333")]
 
-    assert placeholders(records_of(tmp_path, first + later)) == []
-    assert placeholders(records_of(tmp_path, first, later)) == [("phone", "1111", 150)]
+    assert dummy_values(records_of(tmp_path, first + later)) == []
+    assert dummy_values(records_of(tmp_path, first, later)) == [("phone", "1111", 150)]
 
 
 def test_a_dummy_phone_is_no_evidence_wherever_a_list_holds_it(tmp_path: Path) -> None:
@@ -385,11 +379,11 @@ def test_a_dummy_phone_is_no_evidence_wherever_a_list_holds_it(tmp_path: Path) -
         ids = [f"{len(batch)}-{i}" for i in range(len(batch))]
         names = [f"サトウ{i}" for i in ids]
         pq.write_table(pa.table({"CONT_ID": ids, "FULL_NAME_KANA": names, "PHONE_NUM_4": batch}), path)
-        nayose.records(engine, [path])
+        Run(engine).read([path])
 
-    assert placeholders(engine) == [("phone", "0000", 2760)]
+    assert dummy_values(engine) == [("phone", "0000", 2760)]
     assert engine.rows("SELECT ARRAY_LENGTH(phones), COUNT(*) FROM records GROUP BY 1") == [(1, 2760)]
-    assert fields_of(engine, "phone", "phones")["60-7"] == ("0008", ["0008"])
+    assert fields_of(engine, "phones")["60-7"] == (["0008"],)
 
 
 def test_a_dummy_company_name_leaves_the_person_s_own(tmp_path: Path) -> None:
@@ -398,8 +392,8 @@ def test_a_dummy_company_name_leaves_the_person_s_own(tmp_path: Path) -> None:
 
     engine = records_of(tmp_path, companies + people)
 
-    assert ("company_name", "ダミーショウジ", 80) in placeholders(engine)
-    assert engine.value("SELECT COUNT(any_name) FROM records WHERE id >= '00300'") == len(people)
+    assert ("company_name", "ダミーショウジ", 80) in dummy_values(engine)
+    assert engine.value("SELECT COUNT(person_name) FROM records WHERE id >= '00300'") == len(people)
 
 
 def test_a_field_with_nothing_to_compare_is_missing_not_a_disagreement(tmp_path: Path) -> None:
@@ -407,25 +401,22 @@ def test_a_field_with_nothing_to_compare_is_missing_not_a_disagreement(tmp_path:
     engine = records_of(
         tmp_path,
         [
-            customer(1, NYS_CNV_O_NAME_KANA="株式会社", STD_ADDRESS="東京都", BIRTH_DATE="1990-01-02"),
+            customer(1, NYS_CNV_O_NAME_KANA="株式会社", STD_ADDRESS="東京都", BIRTH_DT="1990-01-02"),
             customer(
                 2,
                 NYS_CNV_O_NAME_KANA="トヨタショウジ",
                 STD_ADDRESS="東京都千代田区丸の内1-1",
                 PHONE_NUM_4="1234",
-                BIRTH_DATE="19900102",
+                BIRTH_DT="19900102",
             ),
         ],
     )
-    for sql in method.stage_statements("match")[:2]:  # the functions that tell a household
-        engine.run(sql)
 
-    levels = engine.rows(
-        "SELECT gamma_company(x, y), gamma_address(x, y), gamma_birth(x, y), household(x, y) "
-        "FROM records AS x, records AS y WHERE x.id = '00001' AND y.id = '00002'"
+    agreement = engine.value(
+        "SELECT agreement_of(x, y) FROM records AS x, records AS y WHERE x.id = '00001' AND y.id = '00002'"
     )
 
-    assert levels == [(-1, -1, 2, False)]
+    assert agreement == [-1, -1, -1, -1, -1, 2]
 
 
 # ---------- the file itself ----------
@@ -454,17 +445,17 @@ def as_prod_writes_it(tmp_path_factory: pytest.TempPathFactory) -> DuckDB:
         }
     ).to_parquet(path, index=False)
     engine = DuckDB()
-    nayose.records(engine, [path])
+    Run(engine).read([path])
     return engine
 
 
 def test_a_record_holds_each_number_of_its_list_once_in_its_order(as_prod_writes_it: DuckDB) -> None:
-    assert fields_of(as_prod_writes_it, "phone", "phones") == {
-        "1": ("09012345678", ["09012345678"]),
-        "2": ("0312345678", ["0312345678", "0398765432"]),
-        "3": (None, []),
-        "4": (None, []),
-        "5": ("0312345678", ["0312345678"]),
+    assert fields_of(as_prod_writes_it, "phones") == {
+        "1": (["09012345678"],),
+        "2": (["0312345678", "0398765432"],),
+        "3": ([],),
+        "4": ([],),
+        "5": (["0312345678"],),
     }
 
 
@@ -472,7 +463,7 @@ def records_in(folder: Path, **columns: Sequence[object]) -> DuckDB:
     """Return the run of a file of these columns."""
     pq.write_table(pa.table(columns), folder / "in.parquet")
     engine = DuckDB()
-    nayose.records(engine, [folder / "in.parquet"])
+    Run(engine).read([folder / "in.parquet"])
     return engine
 
 
@@ -551,10 +542,10 @@ def test_two_rows_of_an_id_are_one_record_only_if_their_lists_are_the_same(tmp_p
 
 
 def test_a_list_s_number_is_read_as_text_and_a_plain_value_as_a_list_of_one(as_prod_writes_it: DuckDB) -> None:
-    fields = fields_of(as_prod_writes_it, "customer_id", "postal_code", "birth_date")
+    fields = fields_of(as_prod_writes_it, "customer_numbers", "postal_codes", "birth_date")
 
-    assert fields["1"] == ("12345678901", "1000005", "19900102")
-    assert fields["3"] == (None, None, None)
+    assert fields["1"] == (["12345678901"], ["1000005"], "19900102")
+    assert fields["3"] == ([], [], None)
 
 
 def test_a_generated_record_holds_its_current_value_among_the_others(tmp_path: Path) -> None:
@@ -571,7 +562,7 @@ def test_a_generated_record_holds_its_current_value_among_the_others(tmp_path: P
     assert addresses["STD_ADDRESS"].str.len().equals(addresses["POST_CD"].str.len())  # item n of each is one address
     several.df.to_parquet(tmp_path / "in.parquet", index=False)
     engine = DuckDB()
-    nayose.records(engine, [tmp_path / "in.parquet"])
+    Run(engine).read([tmp_path / "in.parquet"])
     assert engine.value("SELECT MAX(ARRAY_LENGTH(phones)) FROM records") > 1
 
 
@@ -625,8 +616,10 @@ def test_text_that_is_not_utf_8_is_refused(tmp_path: Path) -> None:
         ),
         pytest.param("WITH gone AS (SELECT 1 AS x)\nDELETE FROM decisions WHERE TRUE;", id="a write after a WITH"),
         pytest.param("CREATE TEMP FUNCTION blank(v STRING) AS (v IS NULL);", id="a function"),
-        pytest.param("CREATE OR REPLACE TEMP TABLE Placeholders AS SELECT 'x' AS v;", id="a method's table's name"),
-        pytest.param("CREATE OR REPLACE TEMP TABLE given AS SELECT 1 AS v;", id="the name of people's decisions"),
+        pytest.param("CREATE OR REPLACE TEMP TABLE Dummy_Values AS SELECT 'x' AS v;", id="a method's table's name"),
+        pytest.param(
+            "CREATE OR REPLACE TEMP TABLE new_decisions AS SELECT 1 AS v;", id="the name of people's decisions"
+        ),
         pytest.param("CREATE OR REPLACE TEMP TABLE helper AS SELECT 1 AS x;  # a note", id="a # comment"),
         pytest.param("SELECT 1 AS x;\n# the end", id="a # comment at the end"),
         pytest.param("/* a note;\n*/\nSELECT 1 AS x;", id="a comment that ends a statement"),
@@ -645,7 +638,7 @@ def test_a_mapping_that_does_more_than_map_is_refused(
     with pytest.raises(method.InputError, match=r"^mapping\.sql: "):
         procedures("p.run", mapping)
     with pytest.raises(method.InputError, match=r"^mapping\.sql: "):
-        nayose.records(engine, [tmp_path / "none.parquet"])
+        Run(engine).read([tmp_path / "none.parquet"])
 
     assert engine.con.execute("SELECT table_name FROM duckdb_tables()").fetchall() == []
 
@@ -688,6 +681,6 @@ def test_a_file_s_columns_may_come_in_any_order(tmp_path: Path) -> None:
     pq.write_table(table.select(table.column_names[::-1]), path)
     engine = DuckDB()
 
-    nayose.records(engine, [path])
+    Run(engine).read([path])
 
-    assert fields_of(engine, "person_name", "phone") == {"00001": ("ヤマダタロウ", "1234")}
+    assert fields_of(engine, "person_name", "phones") == {"00001": ("ヤマダタロウ", ["1234"])}

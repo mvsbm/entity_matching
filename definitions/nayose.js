@@ -3,7 +3,7 @@
 // run. To change a step, change that SQL.
 //
 //   check_columns → input_records ┐
-//                          deploy ┴→ build → matched → every check of checks.sql, as an assertion
+//                          deploy ┴→ build → open_pairs → every check of checks.sql, as an assertion
 //
 // A step that fails stops the steps after it. Each check is named for what must hold, and fails where it does not.
 
@@ -24,10 +24,10 @@ operate("check_columns", sent(columns));
 operate("input_records", sent(records)).dependencies(["check_columns"]).hasOutput(true);
 // one script: counts reads a temporary table of the build's
 operate("build", sent(build + counts + model)).dependencies(["deploy", "input_records"]);
-operate("matched", sent(match)).dependencies(["build"]).hasOutput(true);
+operate("open_pairs", sent(match)).dependencies(["build"]).hasOutput(true);
 
 // Each check, from its heading (-- check_<name>: …) to its closing semicolon. Its view goes in the run's own dataset,
 // the one it reads: no second dataset to make, or to give rights on.
 for (const [check, name] of file("checks").matchAll(/^-- (check_\w+):[^;]*/gm)) {
-  assert(name, sent(check)).dependencies(["matched"]).schema(dataform.projectConfig.defaultSchema);
+  assert(name, sent(check)).dependencies(["open_pairs"]).schema(dataform.projectConfig.defaultSchema);
 }

@@ -21,10 +21,11 @@ import pandas as pd
 import pyarrow.parquet as pq
 import pytest
 
-import nayose
 import nayose.__main__ as commands
-from nayose import method
+from nayose import method, progress, run_folder
 from nayose.engines import DuckDB
+from nayose.run import Run
+from nayose.run_folder import RunFolder, locked
 from scripts.generate import Generated
 from tests.helpers import customer, write
 
@@ -78,7 +79,7 @@ def job(capsys: pytest.CaptureFixture[str]) -> Job:
 
 def query(run: Path, sql: str) -> list[tuple[Any, ...]]:
     """Return a query's rows from a run's tables."""
-    engine = DuckDB(run / commands.RUN)
+    engine = DuckDB(RunFolder(run).run)
     try:
         return engine.rows(sql)
     finally:
@@ -87,7 +88,7 @@ def query(run: Path, sql: str) -> list[tuple[Any, ...]]:
 
 def change(run: Path, sql: str) -> None:
     """Run a statement on a run's tables."""
-    engine = DuckDB(run / commands.RUN)
+    engine = DuckDB(RunFolder(run).run)
     engine.run(sql)
     engine.close()
 
@@ -114,7 +115,7 @@ def test_a_build_makes_a_run_of_its_file_s_records(built: Built) -> None:
 
 
 def test_a_build_s_report_says_how_people_can_review_it(built: Built) -> None:
-    keep_from = method.config()["score"]["keep_from"]
+    keep_from = method.config()["pairs"]["keep_from"]
 
     text = page(built.folder)
 
@@ -127,13 +128,13 @@ def test_a_build_s_report_says_how_people_can_review_it(built: Built) -> None:
 
 
 def test_a_build_refuses_a_folder_that_holds_a_run(job: Job, built: Built, run: Path) -> None:
-    before = (run / commands.RUN).read_bytes()
+    before = RunFolder(run).run.read_bytes()
 
     code, said = job("build", built.first, "--out", run)
 
     assert code == 2
     assert said["fix"].endswith("--overwrite")
-    assert (run / commands.RUN).read_bytes() == before
+    assert RunFolder(run).run.read_bytes() == before
 
 
 @pytest.mark.parametrize("column", ["round", "batch"])  # an older run names the round batch
@@ -157,7 +158,7 @@ def test_a_build_that_cannot_learn_a_model_makes_no_run(job: Job, population: Ge
 
     assert code == 2
     assert "than chance gives" in said["error"]
-    assert not (tmp_path / "run" / commands.RUN).exists()
+    assert not RunFolder(tmp_path / "run").run.exists()
 
 
 # ---------- update ----------
@@ -168,19 +169,19 @@ def test_an_update_adds_its_batch_with_the_build_s_model(job: Job, built: Built,
 
     assert code == 0
     assert said["added"] == len(table(built.rest))
-    assert said["steps"].keys() == {"records", "score", "decide"}, "no fit"
+    assert said["steps"].keys() == {"records", "pairs", "entities"}, "no model"
     assert "· update of " in page(run)
     assert "build again" in page(run), "the run has grown past the records its model was learned from"
 
 
 def test_a_batch_given_twice_leaves_the_run_as_it_is(job: Job, built: Built, run: Path) -> None:
-    before = (run / commands.RUN).read_bytes()
+    before = RunFolder(run).run.read_bytes()
 
     code, said = job("update", built.first, "--out", run)
 
     assert code == 0
     assert said["added"] == 0
-    assert (run / commands.RUN).read_bytes() == before
+    assert RunFolder(run).run.read_bytes() == before
 
 
 def test_a_batch_whose_every_row_is_set_aside_is_refused(job: Job, run: Path, tmp_path: Path) -> None:
@@ -206,14 +207,14 @@ def test_a_match_lists_the_pairs_at_its_threshold_for_people_to_decide(job: Job,
 
 
 def test_a_match_under_the_points_a_run_keeps_is_refused(job: Job, run: Path) -> None:
-    code, said = job("match", "--out", run, "--threshold", method.config()["score"]["keep_from"] - 1)
+    code, said = job("match", "--out", run, "--threshold", method.config()["pairs"]["keep_from"] - 1)
 
     assert code == 2
     assert "keep_from" in said["error"] + said["fix"]
 
 
 def test_a_sample_takes_pairs_from_low_and_high_points(job: Job, run: Path) -> None:
-    code, said = job("match", "--out", run, "--threshold", method.config()["score"]["keep_from"], "--sample", 12)
+    code, said = job("match", "--out", run, "--threshold", method.config()["pairs"]["keep_from"], "--sample", 12)
 
     points = table(said["into"])["points"]
     assert code == 0
@@ -239,7 +240,7 @@ def test_a_decide_joins_the_pairs_people_call_matches(
 ) -> None:
     code, said = job("decide", tmp_path / "decided.parquet", "--out", run)
 
-    entity = dict(query(run, "SELECT id, entity FROM gold"))
+    entity = dict(query(run, "SELECT id, entity FROM entities"))
     assert code == 0
     assert said["decisions"] == said["matches"] == 3
     assert said["entities"] == len(set(entity.values())) < len(entity)
@@ -248,14 +249,14 @@ def test_a_decide_joins_the_pairs_people_call_matches(
 
 def test_a_chain_of_matches_is_one_entity_named_by_its_smallest_id(job: Job, run: Path, tmp_path: Path) -> None:
     """Each record of the chain is a match of the next, and the smallest ID stands at the far end. Each pass of
-    decide.sql's linking moves an entity at least one link, so the chain takes several passes."""
-    ids = [i for (i,) in query(run, "SELECT id FROM gold ORDER BY id DESC LIMIT 9")]
+    entities.sql's linking moves an entity at least one link, so the chain takes several passes."""
+    ids = [i for (i,) in query(run, "SELECT id FROM entities ORDER BY id DESC LIMIT 9")]
     chain = pd.DataFrame({"id_l": ids[:-1], "id_r": ids[1:], "decision": "match"})
     chain.to_parquet(tmp_path / "chain.parquet", index=False)
 
     job("decide", tmp_path / "chain.parquet", "--out", run)
 
-    entity = dict(query(run, "SELECT id, entity FROM gold"))
+    entity = dict(query(run, "SELECT id, entity FROM entities"))
     assert {entity[i] for i in ids} == {min(ids)}
 
 
@@ -278,7 +279,7 @@ def test_a_match_after_a_decide_lists_no_pair_decided_or_of_one_entity(
     _, said = job("match", "--out", run, "--threshold", 6)
 
     again = set(table(said["into"])[["id_l", "id_r"]].itertuples(index=False, name=None))
-    entity = dict(query(run, "SELECT id, entity FROM gold"))
+    entity = dict(query(run, "SELECT id, entity FROM entities"))
     assert again, "every pair was decided: nothing is tested"
     assert not again & set(decided[["id_l", "id_r"]].itertuples(index=False, name=None))
     assert [pair for pair in again if entity[pair[0]] == entity[pair[1]]] == []
@@ -356,16 +357,16 @@ def test_an_update_from_python_refuses_a_run_another_method_built(
     population_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     engine = DuckDB()
-    nayose.build(engine, [population_file])
-    monkeypatch.setattr(nayose, "fingerprint", lambda *_, **__: "another")
+    Run(engine).build([population_file])
+    monkeypatch.setattr("nayose.run.fingerprint", lambda *_, **__: "another")
 
     with pytest.raises(method.InputError, match="changed since the run was built"):
-        nayose.update(engine, [population_file])
+        Run(engine).update([population_file])
 
 
 def test_a_second_writer_is_told_to_try_again_later(job: Job, built: Built, run: Path) -> None:
     with (run / ".lock").open("w") as held:
-        assert commands.locked(held)
+        assert locked(held)
 
         code, said = job("update", built.rest, "--out", run)
 
@@ -376,8 +377,8 @@ def test_a_second_writer_is_told_to_try_again_later(job: Job, built: Built, run:
 
 def test_a_killed_writer_s_work_is_never_read(run: Path) -> None:
     """A writer killed after DuckDB checkpointed its copy leaves the copy's log, which DuckDB would replay."""
-    new = run / f"{commands.RUN}.new"
-    shutil.copyfile(run / commands.RUN, new)
+    new = Path(f"{RunFolder(run).run}.new")
+    shutil.copyfile(RunFolder(run).run, new)
     killed = (
         "import duckdb, os, sys; c = duckdb.connect(sys.argv[1]); c.execute('CREATE TABLE made AS SELECT 1 AS y'); "
         "c.execute('CHECKPOINT'); c.execute('INSERT INTO made SELECT 2'); os._exit(9)"
@@ -385,20 +386,20 @@ def test_a_killed_writer_s_work_is_never_read(run: Path) -> None:
     subprocess.run([sys.executable, "-c", killed, str(new)], check=False)
     assert Path(f"{new}.wal").is_file()
 
-    with commands.writing(run) as engine:
-        left = engine.con.execute("SELECT 1 FROM duckdb_tables() WHERE table_name = 'made'").fetchall()
+    with RunFolder(run).writing("decide") as writer:
+        left = writer.engine.rows("SELECT 1 FROM duckdb_tables() WHERE table_name = 'made'")
 
     assert left == []
 
 
 def test_a_writer_waits_until_the_run_is_closed(run: Path) -> None:
     """Windows refuses to replace a file that a program has open. Elsewhere the job has nothing to wait for."""
-    reader = (run / commands.RUN).open("rb")
+    reader = RunFolder(run).run.open("rb")
     closing = threading.Timer(0.5, reader.close)
     closing.start()
 
-    with commands.writing(run) as engine:
-        engine.con.execute("CREATE TABLE made AS SELECT 1 AS y")
+    with RunFolder(run).writing("decide") as writer:
+        writer.engine.run("CREATE TABLE made AS SELECT 1 AS y")
 
     closing.join()
     assert query(run, "SELECT y FROM made") == [(1,)]
@@ -408,13 +409,13 @@ def test_a_finished_job_that_cannot_replace_the_run_keeps_its_work(run: Path, mo
     def refused(_: Path, target: Path) -> Path:
         raise PermissionError(13, "Access is denied", str(target))
 
-    monkeypatch.setattr(commands, "RENAME_WAIT", 0.0)
+    monkeypatch.setattr(run_folder, "RENAME_WAIT", 0.0)
     monkeypatch.setattr(Path, "replace", refused)
 
-    with pytest.raises(method.InputError, match="the job is done") as said, commands.writing(run) as engine:
-        engine.con.execute("CREATE TABLE made AS SELECT 1 AS y")
+    with pytest.raises(method.InputError, match="the job is done") as said, RunFolder(run).writing("decide") as writer:
+        writer.engine.run("CREATE TABLE made AS SELECT 1 AS y")
 
-    kept = run / f"{commands.RUN}.new"
+    kept = Path(f"{RunFolder(run).run}.new")
     assert kept.name in said.value.fix
     assert duckdb.connect(str(kept), read_only=True).execute("SELECT y FROM made").fetchall() == [(1,)]
     assert query(run, "SELECT COUNT(*) FROM duckdb_tables() WHERE table_name = 'made'") == [(0,)]
@@ -428,16 +429,16 @@ def test_the_time_left_is_the_weight_left_at_the_job_s_own_pace() -> None:
     weights = {"a": 1.0, "b": 3.0}
     half, unsaid = 50.0, -1  # what DuckDB says of the running statement: half of it is done; nothing
 
-    assert commands.estimate(weights, set(), "a", 0.5, 0.5, unsaid) == (0.0, None, False), "no pace yet"
-    assert commands.estimate(weights, {"a"}, "b", 1.0, 3.0, unsaid) == pytest.approx((0.375, 5.0, False))
-    assert commands.estimate(weights, {"a"}, "b", 3.0, 5.0, half) == pytest.approx((0.625, 3.0, False))
-    assert commands.estimate(weights, {"a"}, "b", 10.0, 12.0, unsaid) == pytest.approx((0.9625, 0.0, True)), "past it"
-    assert commands.estimate(weights, {"a", "b"}, None, 0.0, 8.0, unsaid) == (1.0, 0.0, False)
+    assert progress.estimate(weights, set(), "a", 0.5, 0.5, unsaid) == (0.0, None, False), "no pace yet"
+    assert progress.estimate(weights, {"a"}, "b", 1.0, 3.0, unsaid) == pytest.approx((0.375, 5.0, False))
+    assert progress.estimate(weights, {"a"}, "b", 3.0, 5.0, half) == pytest.approx((0.625, 3.0, False))
+    assert progress.estimate(weights, {"a"}, "b", 10.0, 12.0, unsaid) == pytest.approx((0.9625, 0.0, True)), "past it"
+    assert progress.estimate(weights, {"a", "b"}, None, 0.0, 8.0, unsaid) == (1.0, 0.0, False)
 
 
 @pytest.mark.parametrize(("seconds", "shown"), [(9, "0:09"), (59.9, "0:59"), (754, "12:34"), (3725, "1:02:05")])
 def test_a_time_is_shown_as_a_clock_s(seconds: float, shown: str) -> None:
-    assert commands.clock(seconds) == shown
+    assert progress.clock(seconds) == shown
 
 
 def test_the_line_is_drawn_in_a_terminal_and_cleared_when_the_job_ends(
@@ -449,33 +450,31 @@ def test_the_line_is_drawn_in_a_terminal_and_cleared_when_the_job_ends(
 
     terminal = Terminal()
     monkeypatch.setattr(sys, "stderr", terminal)
-    engine = DuckDB()
+    run = Run(DuckDB())
 
-    with commands.Progress(tmp_path, "build", engine):
-        for label in ("score.sql: listed", "report"):  # DuckDB is asked how far the first one is
-            assert nayose.ON_STATEMENT is not None
-            nayose.ON_STATEMENT(label)
+    with progress.Progress(tmp_path / "timings.json", "build", run):
+        for label in ("pairs.sql: listed", "report"):  # DuckDB is asked how far the first one is
+            run.told(label)
             time.sleep(0.7)  # the line is drawn twice a second
-            nayose.ON_STATEMENT(label, 0.7)
+            run.told(label, 0.7)
 
     drawn = terminal.getvalue()
     assert "so far |" in drawn
     assert "now: " in drawn
     assert drawn.endswith("\r")
-    assert nayose.ON_STATEMENT is None
 
 
 def test_each_statement_s_seconds_are_kept_for_the_next_line(tmp_path: Path) -> None:
     """A label that runs twice is two statements."""
-    engine = DuckDB()
+    run = Run(DuckDB())
 
-    with commands.Progress(tmp_path, "build", engine):
+    with progress.Progress(tmp_path / "timings.json", "build", run):
         for sql in ("CREATE OR REPLACE TABLE t AS SELECT 1 AS x", "INSERT INTO t SELECT 2"):
-            nayose.run_statement(engine, sql, {}, "score.sql")
+            run.statement(sql, {}, "pairs.sql")
 
     kept = json.loads((tmp_path / "timings.json").read_text(encoding="utf-8"))
     assert kept.keys() == {"build"}
-    assert kept["build"].keys() == {"score.sql: t", "score.sql: t #2"}
+    assert kept["build"].keys() == {"pairs.sql: t", "pairs.sql: t #2"}
 
 
 def test_a_job_is_done_though_its_seconds_can_be_neither_read_nor_kept(job: Job, built: Built, run: Path) -> None:
@@ -496,14 +495,14 @@ def four_records() -> DuckDB:
     """Return a run of the records a, b, c and d, with no decision yet."""
     engine = DuckDB()
     engine.run("CREATE TABLE records AS SELECT * FROM UNNEST(['a', 'b', 'c', 'd']) AS id")
-    nayose.decide(engine, [])
+    Run(engine).link()
     return engine
 
 
 def given(engine: DuckDB, path: Path, *rows: tuple[object, ...], columns: tuple[str, ...]) -> None:
     """Give a run a file of people's decisions."""
     pd.DataFrame(list(rows), columns=list(columns)).to_parquet(path, index=False)
-    nayose.decide(engine, [path])
+    Run(engine).decide([path])
 
 
 DECIDED = ("id_l", "id_r", "decision")
@@ -517,11 +516,11 @@ def test_a_decision_is_read_in_either_order_and_width_and_a_blank_one_is_none(
     given(four_records, tmp_path / "given.parquet", *rows, columns=DECIDED)
 
     assert four_records.rows("SELECT id_l, id_r, decision FROM decisions") == [("a", "b", "match")]
-    assert four_records.rows("SELECT id, entity, resolved_by FROM gold ORDER BY id") == [
-        ("a", "a", "review"),
-        ("b", "a", "review"),
-        ("c", "c", None),
-        ("d", "d", None),
+    assert four_records.rows("SELECT id, entity FROM entities ORDER BY id") == [
+        ("a", "a"),
+        ("b", "a"),
+        ("c", "c"),
+        ("d", "d"),
     ]
 
 
@@ -540,7 +539,7 @@ def test_the_latest_decision_of_a_pair_stands(four_records: DuckDB, tmp_path: Pa
         ("match", False),
         ("no_match", True),
     ]
-    assert four_records.value("SELECT COUNT(DISTINCT entity) FROM gold") == 4
+    assert four_records.value("SELECT COUNT(DISTINCT entity) FROM entities") == 4
 
 
 @pytest.mark.parametrize(
@@ -573,6 +572,7 @@ BIGQUERY_TYPE = {
     "JSON": "STRING",
     "BIGINT": "INT64",
     "INTEGER": "INT64",
+    "INTEGER[]": "ARRAY of INT64",
     "DOUBLE": "FLOAT64",
     "BOOLEAN": "BOOL",
 }
@@ -585,7 +585,7 @@ def defined() -> dict[str, dict[str, str]]:
     return {
         part.split("`", 1)[0]: {
             column: kind
-            for cells, kind in re.findall(r"^\| ([^|]+) \| ([A-Z0-9]+|ARRAY of STRING) \|", part, re.M)
+            for cells, kind in re.findall(r"^\| ([^|]+) \| ([A-Z0-9]+|ARRAY of [A-Z0-9]+) \|", part, re.M)
             for column in re.findall(r"`(\w+)`", cells)
         }
         for part in section.split("\n### `")[1:]
@@ -612,19 +612,19 @@ def drawn() -> dict[str, dict[str, str]]:
 
 
 def test_the_docs_give_each_table_of_a_run_its_columns(job: Job, built: Built, run: Path) -> None:
-    """docs/data.md defines every table a run holds and the match table, column by column, set_aside's but the input's
+    """docs/data.md defines every table a run holds and the open pairs, column by column, set_aside's but the input's
     own, and no two rows of a table share its key; and the entity–relationship diagram names no column that isn't
     there."""
-    _, said = job("match", "--out", run, "--threshold", method.config()["score"]["keep_from"])
+    _, said = job("match", "--out", run, "--threshold", method.config()["pairs"]["keep_from"])
     into = "'{}'".format(str(said["into"]).replace("'", "''"))
-    engine = DuckDB(run / commands.RUN)
+    engine = DuckDB(RunFolder(run).run)
     try:
         names = engine.con.execute("SELECT table_name FROM information_schema.tables").fetchall()
         held = {table: engine.columns(table) for (table,) in names}
-        held["matched"] = [row[:2] for row in engine.con.execute(f"DESCRIBE SELECT * FROM {into}").fetchall()]
+        held["open_pairs"] = [row[:2] for row in engine.con.execute(f"DESCRIBE SELECT * FROM {into}").fetchall()]
         repeated = {
             table: engine.con.execute(
-                f"SELECT COUNT(*) - COUNT(DISTINCT ({', '.join(key)})) FROM {into if table == 'matched' else table}"
+                f"SELECT COUNT(*) - COUNT(DISTINCT ({', '.join(key)})) FROM {into if table == 'open_pairs' else table}"
             ).fetchall()[0][0]
             for table, key in keys().items()
             if key

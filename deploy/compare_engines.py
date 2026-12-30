@@ -22,8 +22,9 @@ from nayose import method
 from nayose.engines import BigQuery, DuckDB
 
 COMPARED = {
-    "scored": "SELECT id_l, id_r, ROUND(points, 9) AS points, rule, generators FROM scored ORDER BY id_l, id_r",
-    "gold": "SELECT id, entity FROM gold ORDER BY id",
+    "scored_pairs": "SELECT id_l, id_r, ROUND(points, 9) AS points, rule, found_by FROM scored_pairs "
+    "ORDER BY id_l, id_r",
+    "entities": "SELECT id, entity FROM entities ORDER BY id",
     # BigQuery's EDIT_DISTANCE (cl_levenshtein_cut's there) counts characters, as the twin does: 3, and 2 past a
     # threshold of 1, not the bytes' counts
     "levenshtein": "SELECT cl_levenshtein_cut('東京都港区芝', '東京府北区', 9) AS d, "

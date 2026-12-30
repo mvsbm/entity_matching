@@ -17,9 +17,9 @@ import pyarrow.parquet as pq
 import pytest
 from py_mini_racer import MiniRacer
 
-import nayose.__main__ as commands
 from nayose import gui, method
 from nayose.engines import DuckDB
+from nayose.run_folder import RunFolder, locked
 
 Json = dict[str, Any]
 
@@ -100,7 +100,7 @@ def page(built: tuple[Path, Json], tmp_path: Path) -> Iterator[Page]:
 def test_a_build_shows_its_stages_and_what_it_made(built: tuple[Path, Json], population_file: Path) -> None:
     _, state = built
 
-    assert [x["stage"] for x in state["job"]["stages"]] == ["records", "fit", "score", "decide"]
+    assert [x["stage"] for x in state["job"]["stages"]] == ["records", "model", "pairs", "entities"]
     assert state["run"]["records"] == state["run"]["entities"] == pq.read_metadata(population_file).num_rows
     assert state["last"]["build"] > 0
 
@@ -166,7 +166,7 @@ def test_the_check_of_a_file_counts_a_record_once_whatever_its_lists_hold(page: 
     checked = page.ask("check", path=str(tmp_path / "lists.parquet"))
 
     assert (checked["rows"], checked["repeated"]) == (2, 0)
-    assert checked["fields"]["phone"]["filled"] == checked["fields"]["customer_id"]["filled"] == 1
+    assert checked["fields"]["phone"]["filled"] == checked["fields"]["customer_number"]["filled"] == 1
 
 
 def test_a_file_that_is_no_parquet_is_refused(page: Page, tmp_path: Path) -> None:
@@ -362,13 +362,13 @@ def test_a_record_with_thousands_of_claims_is_shown_at_once(page: Page, tmp_path
 
 def test_a_file_that_is_no_parquet_gives_no_policies(page: Page, tmp_path: Path) -> None:
     (tmp_path / "text.parquet").write_text("no Parquet", encoding="utf-8")
-    before = commands.sources(page.server.out)
+    before = RunFolder(page.server.out).sources()
 
     status, refused = page.call("source", dict(path=str(tmp_path / "text.parquet")))
 
     assert status == 400
     assert "can't be read" in refused["error"]
-    assert commands.sources(page.server.out) == before
+    assert RunFolder(page.server.out).sources() == before
 
 
 def test_a_code_that_both_records_hold_is_not_marked(page: Page, tmp_path: Path) -> None:
@@ -397,7 +397,7 @@ def test_a_record_is_read_from_the_first_file_that_holds_it(page: Page, policies
     """An update leaves out a record that the run holds already, so its later copy isn't the run's."""
     later = tmp_path / "later.parquet"
     pq.write_table(pa.table({"CONT_ID": ["2", "4"], "POLICY_NO": [["new"], ["new"]]}), later)
-    commands.keep_sources(page.server.out, [policies, later], [])
+    page.server.folder.keep_sources([policies, later], [])
 
     records = page.ask("policies", records=["2", "4"])["records"]
 
@@ -406,7 +406,7 @@ def test_a_record_is_read_from_the_first_file_that_holds_it(page: Page, policies
 
 
 def test_a_build_says_which_file_its_records_came_from(built: tuple[Path, Json], population_file: Path) -> None:
-    assert commands.sources(built[0]) == [str(population_file.resolve())]
+    assert RunFolder(built[0]).sources() == [str(population_file.resolve())]
 
 
 def test_an_update_adds_its_file_only_where_the_run_s_others_are_known(page: Page, tmp_path: Path) -> None:
@@ -417,8 +417,8 @@ def test_an_update_adds_its_file_only_where_the_run_s_others_are_known(page: Pag
         )
     page.ask("build", job="update", path=str(tmp_path / "first.parquet"))
     page.ended()
-    known = commands.sources(page.server.out)
-    (page.server.out / commands.SOURCES).unlink()
+    known = RunFolder(page.server.out).sources()
+    page.server.folder.origin.unlink()
 
     page.ask("build", job="update", path=str(tmp_path / "second.parquet"))
 
@@ -431,7 +431,7 @@ def test_an_update_adds_its_file_only_where_the_run_s_others_are_known(page: Pag
 def test_a_file_that_is_gone_or_holds_no_policies_is_refused(page: Page, tmp_path: Path, lost: bool) -> None:
     file = tmp_path / "people.parquet"
     pq.write_table(pa.table({"CONT_ID": ["1"]}), file)
-    commands.keep_sources(page.server.out, [file], [])
+    page.server.folder.keep_sources([file], [])
     if lost:
         file.unlink()
 
@@ -476,7 +476,7 @@ def test_a_request_without_the_token_or_from_elsewhere_is_refused(page: Page, he
 
 def test_a_second_gui_on_one_run_is_refused(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     with (tmp_path / ".gui.lock").open("w") as held:
-        assert commands.locked(held)
+        assert locked(held)
 
         code = gui.main(["--out", str(tmp_path)])
 
@@ -486,7 +486,7 @@ def test_a_second_gui_on_one_run_is_refused(tmp_path: Path, capsys: pytest.Captu
 
 # ---------- the page itself ----------
 
-WORDS, SCRIPT = re.findall(r"<script[^>]*>\n(.*?)</script>", gui.PAGE.read_text(encoding="utf-8"), re.S)
+WORDS, SCRIPT = re.findall(r"<script[^>]*>\n(.*?)</script>", gui.HTML.read_text(encoding="utf-8"), re.S)
 
 
 def evaluated(code: str) -> Any:
@@ -501,14 +501,16 @@ def test_the_page_s_script_is_sound_and_writes_values_as_text_alone() -> None:
     assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write", SCRIPT)
 
 
-def test_the_page_has_words_for_every_level_of_the_model(page: Page) -> None:
-    engine = DuckDB(page.server.out / commands.RUN, read_only=True)
-    labels = engine.rows("SELECT comparison, label FROM model")
-    engine.close()
+def test_the_page_reads_the_evidence_of_each_comparison(page: Page) -> None:
+    """It shows the run's own words, so a level that definitions.sql names anew needs no change of the page."""
+    pairs = page.listed()
 
-    words = evaluated("WORDS")
+    read = evaluated(f"{json.dumps(pairs)}.map(evidence)")
 
-    assert {(k, label) for k, levels in words.items() for label in levels} == set(labels)
+    assert [" · ".join(f"{k}: {x['words']}" for k, x in said.items()) for said in read] == [
+        re.sub(r" [+−][\d.]+(?= · |$)", "", pair["evidence"]) for pair in pairs
+    ]
+    assert {k for said in read for k in said} <= {k for *_, k in evaluated("ROWS.filter((row) => row[2])")}
 
 
 @pytest.mark.parametrize(
@@ -534,14 +536,16 @@ def test_a_value_that_both_records_hold_is_shown_first() -> None:
 
 
 def test_a_pair_s_rows_and_the_rest_add_up_to_its_points(page: Page) -> None:
-    """The rest is the prior, except where one name is on both records: that weighs by how rare the name is."""
-    pairs = page.listed(method.config()["score"]["keep_from"])
-    engine = DuckDB(page.server.out / commands.RUN, read_only=True)
+    """The rest is the prior, except where one name is on both records, which weighs by how rare the name is, and where
+    two people may share a home."""
+    pairs = page.listed(method.config()["pairs"]["keep_from"])
+    engine = DuckDB(page.server.folder.run, read_only=True)
     prior = engine.value("SELECT prior_bits FROM fit")
     engine.close()
 
     sums = evaluated(f"{json.dumps(pairs)}.map(sums)")
 
     assert [round(s["fields"] + s["rest"], 6) for s in sums] == [round(p["points"], 6) for p in pairs]
-    others = [s["rest"] for s, p in zip(sums, pairs, strict=True) if p["name"] != "exact"]
-    assert others == pytest.approx([prior] * len(others), abs=0.05)  # the bits shown are rounded to two places
+    folded = [s["rest"] for s, p in zip(sums, pairs, strict=True) if "name: the same but for" in p["evidence"]]
+    assert folded
+    assert folded == pytest.approx([prior] * len(folded), abs=0.3)  # the points shown are rounded to a tenth, six times

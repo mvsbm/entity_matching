@@ -134,7 +134,7 @@ def scanned(plan: dict[str, Any]) -> dict[str, set[str]]:
 
 def run_procedure(engine: DuckDB, job: str, new_run: bool = False, **given: Any) -> None:
     """Run a job on DuckDB as its procedure runs it on BigQuery: the statements of job_statements, each with the values
-    that the procedure declares, or takes (`given`). The build reads the table input, as nayose.records makes it."""
+    that the procedure declares, or takes (`given`). The build reads the table input, as Run.read makes it."""
     for sql in (sql for stage, _ in JOBS[job] for sql in method.stage_statements(stage)):
         if method.TEMP_FUNCTION.match(sql):
             engine.run(sql)
@@ -171,7 +171,7 @@ def build(path: Path) -> dict[str, list[Cost]]:
     inputs = method.config()["input"]
     engine.read_parquet("input", [path], inputs["columns"], inputs["lists"])
     costs = {}
-    for job, given in {"build": {}, "match": {"threshold": float(method.config()["score"]["keep_from"])}}.items():
+    for job, given in {"build": {}, "match": {"threshold": float(method.config()["pairs"]["keep_from"])}}.items():
         engine.costs = []
         run_procedure(engine, job, new_run=job == "build", **given)
         costs[job] = [x for x in engine.costs if "FUNCTION" not in x.label]

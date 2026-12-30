@@ -9,15 +9,15 @@ The page is gui.html. This file serves it and answers its calls (CALLS): each ta
   on and the refusals with their fixes stay in one place, and a job that crashes takes nothing else down.
 - A read opens the run for its own statements and closes it again, so that a job can replace the file on Windows.
 - People's answers wait in answers.parquet, in the form the decide job reads, until they apply them. It is written at
-  each answer, so a restart loses none, and applying it twice changes nothing (decide.sql).
-- A record's policies are read from the file that the record came from, when the page shows them (policies_of).
+  each answer, so a restart loses none, and applying it twice changes nothing (entities.sql).
+- A record's policies are read from the file that the record came from, when the page shows them (policies.py).
+- What the page allows while a job works is in ALLOWED (docs/domain.md draws it).
 - The list of pairs is matched/review.parquet, which the match job writes. The files that people fill in by hand,
   matched/points-<threshold>.parquet, stay as they are.
 """
 
 import argparse
 import contextlib
-import itertools
 import json
 import math
 import secrets
@@ -27,7 +27,7 @@ import threading
 import time
 import typing
 import webbrowser
-from collections import Counter, deque
+from collections import deque
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -37,24 +37,32 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-import nayose
-import nayose.__main__ as commands
-import nayose.lookup
-from nayose import method, reporting
-from nayose.engines import DuckDB
+from nayose import lookup, method, policies, reporting
+from nayose.__main__ import utf8_output
+from nayose.engines import DuckDB, dicts
 from nayose.method import InputError
+from nayose.run import Run, check_threshold
+from nayose.run_folder import Busy, RunFolder, files, locked, put_in_place
 
-PAGE = Path(__file__).with_name("gui.html")
+HTML = Path(__file__).with_name("gui.html")
 ANSWERS, LISTED, SAVED = Path("answers.parquet"), Path("matched", "review.parquet"), Path("entities.parquet")
 SHOWN = 100  # shortcut: pairs or entities a page of a list holds; more if people ask to scroll further at once
 TAIL = 12  # shortcut: lines of a job that failed without saying why, for the page; more if a traceback needs them
 LARGEST_CALL = 1_000_000  # shortcut: bytes of a call; more once a call carries more than one answer or one path
 CONFLICTS = 20  # shortcut: pairs called no_match in one entity that the page names; more once people work through them
 ANSWER = ("id_l", "id_r", "decision", "why", "name_l", "name_r")  # an answer's columns; decide reads the first four
-FIELDS = (  # a file's fields, as the check of a file shows them
-    "id",
-    *(f for f in reporting.FIELDS if f not in ("full_name", "any_name")),
-)
+WORKS = {
+    "build": "building",
+    "update": "building",
+    "match": "listing",
+    "decide": "applying",
+}  # the page's state, by its job
+ALLOWED = {  # what each state of the page takes: one job at a time, and no answer while the answers are applied
+    "idle": {"build", "update", "match", "decide", "answer", "read the pairs"},
+    "building": {"answer", "read the pairs"},
+    "listing": {"answer"},
+    "applying": set[str](),
+}
 # The system's own window to choose a file, in a process of its own: tkinter must have a process's main thread
 CHOOSE = """
 import tkinter, tkinter.filedialog
@@ -131,7 +139,7 @@ class Gui(ThreadingHTTPServer):
 
     def __init__(self, out: Path, compute: list[str]) -> None:
         super().__init__(("127.0.0.1", 0), Handler)
-        self.out, self.compute = out, compute
+        self.out, self.folder, self.compute = out, RunFolder(out), compute
         self.token = secrets.token_urlsafe(24)
         self.link = f"http://127.0.0.1:{self.server_port}/?token={self.token}"
         self.lock = threading.RLock()  # one call at a time reads the run or changes what is below
@@ -152,7 +160,7 @@ class Gui(ThreadingHTTPServer):
             last=self.last_times(),
             listed=self.listed and dict(self.listed, stale=self.listed["run"] != self.stamp()),
             answers=list(self.answers.values()),
-            keep_from=config["score"]["keep_from"],
+            keep_from=config["pairs"]["keep_from"],
             at_least=config["lookup"]["at_least"],
             columns=[c for c in config["input"]["columns"] if c != config["input"]["id"]],
         )
@@ -169,13 +177,13 @@ class Gui(ThreadingHTTPServer):
 
     def report(self, _: Json) -> Json:
         """Return report.txt, or nothing where the run has none."""
-        page = self.out / "report.txt"
+        page = self.folder.report
         return dict(text=page.read_text(encoding="utf-8") if page.is_file() else "")
 
     def last_times(self) -> Json:
         """Return how many seconds each job took the last time (timings.json)."""
         with contextlib.suppress(OSError, ValueError, AttributeError):
-            kept = json.loads((self.out / "timings.json").read_text(encoding="utf-8"))
+            kept = json.loads(self.folder.timings.read_text(encoding="utf-8"))
             return {job: round(sum(seconds.values()), 1) for job, seconds in kept.items()}
         return {}
 
@@ -196,7 +204,7 @@ class Gui(ThreadingHTTPServer):
         if not given:
             raise InputError("no file is chosen", fix="choose a Parquet file, or type its path")
         try:
-            return dict(path=given, **file_checked(commands.files(given)))
+            return dict(path=given, **file_checked(files(given)))
         except (duckdb.Error, pa.ArrowException, OSError) as e:
             raise InputError(f"{given} can't be read: {str(e).splitlines()[0]}", fix="give a Parquet file") from e
 
@@ -216,7 +224,7 @@ class Gui(ThreadingHTTPServer):
             as_number(asked.get("threshold"), "points"),
             int(as_number(asked.get("sample") or 0, "pairs")),
         )
-        nayose.check_threshold(threshold)
+        check_threshold(threshold)
         return self.start([self.match_words(threshold, sample)])
 
     def match_words(self, threshold: float, sample: int) -> list[str]:
@@ -234,15 +242,25 @@ class Gui(ThreadingHTTPServer):
         return self.start(steps)
 
     def start(self, steps: list[list[str]]) -> Json:
-        """Start a job, unless one runs."""
-        if self.runs():
-            raise commands.Busy("a job is running", fix="wait until it ends")
+        """Start a job, where the page allows it."""
+        self.allow(steps[0][0])
         self.job = Job(steps, self.done)
         return self.job.state()
 
-    def runs(self, *names: str) -> bool:
-        """Return whether a job runs: one of `names`, if any are given."""
-        return bool(self.job and self.job.result is None and (not names or self.job.name in names))
+    @property
+    def place(self) -> str:
+        """Return the page's state: idle, unless a job works."""
+        return WORKS[self.job.name] if self.job and self.job.result is None else "idle"
+
+    def allow(self, event: str) -> None:
+        """Raise what is wrong, with the fix, where the page's state refuses an event."""
+        if event in ALLOWED[self.place]:
+            return
+        if event == "read the pairs":
+            raise InputError("no pairs are listed yet", fix="say from how many points to list them")
+        if event == "answer":
+            raise Busy("your answers are being applied", fix="wait until that ends")
+        raise Busy("a job is running", fix="wait until it ends")
 
     def done(self, command: str, said: Json) -> None:
         """Keep what a command that ended well changes here: the answers applied are gone, and the list is new."""
@@ -262,7 +280,8 @@ class Gui(ThreadingHTTPServer):
 
     def pairs(self, asked: Json) -> Json:
         """Return a page of the list of pairs, from a place on, or the pairs of one record."""
-        if self.listed is None or self.runs("match", "decide"):
+        self.allow("read the pairs")
+        if self.listed is None:
             raise InputError("no pairs are listed yet", fix="say from how many points to list them")
         record = str(asked.get("record") or "").strip()
         only = "WHERE id_l = $record OR id_r = $record" if record else "WHERE $record = ''"
@@ -275,24 +294,23 @@ class Gui(ThreadingHTTPServer):
 
     def policies(self, asked: Json) -> Json:
         """Return some records' policies, or None where the run doesn't say which files its records came from."""
-        given = commands.sources(self.out)
-        return dict(records=policies_of(given, [str(record) for record in asked["records"]]) if given else None)
+        given = self.folder.sources()
+        return dict(records=policies.of_records(given, [str(record) for record in asked["records"]]) if given else None)
 
     def source(self, asked: Json) -> Json:
         """Take the file that a person gives as the one that the run's records came from."""
         path = str(asked.get("path") or "").strip().strip('"')  # as Explorer copies a path
-        given = commands.files(path)
+        given = files(path)
         try:
-            policies_of([str(file) for file in given], [])  # refuses a file without policies
+            policies.of_records([str(file) for file in given], [])  # refuses a file without policies
         except (pa.ArrowException, OSError) as e:
             raise InputError(f"{path} can't be read: {str(e).splitlines()[0]}", fix="give a Parquet file") from e
-        commands.keep_sources(self.out, given, [])
+        self.folder.keep_sources(given, [])
         return dict(files=len(given))
 
     def answer(self, asked: Json) -> Json:
         """Keep a person's answer on a pair, or drop it where the decision is empty."""
-        if self.runs("decide"):
-            raise commands.Busy("your answers are being applied", fix="wait until that ends")
+        self.allow("answer")
         given = {k: str(asked[k]) if asked.get(k) else None for k in ANSWER}
         if not given["id_l"] or not given["id_r"] or given["decision"] not in ("match", "no_match", None):
             raise InputError("an answer names two records, and is match, no_match or empty", fix="answer again")
@@ -328,14 +346,14 @@ class Gui(ThreadingHTTPServer):
         if not record and not values:
             raise InputError("nothing to look up", fix="type a value, or a record's ID")
         with self.opened() as engine:
-            found = nayose.lookup.lookup(engine, record, None if record else values, at_least=at_least)
+            found = lookup.lookup(Run(engine), record, None if record else values, at_least=at_least)
         return typing.cast(Json, json.loads(json.dumps(found, default=str)))
 
     def entity(self, asked: Json) -> Json:
         """Return the entity of a record: its records, and people's latest decisions on them."""
         with self.opened() as engine:
             record = str(asked["record"]).strip()
-            of = engine.rows("SELECT entity FROM gold WHERE id = @id", {"id": record})
+            of = engine.rows("SELECT entity FROM entities WHERE id = @id", {"id": record})
             if not of:
                 raise InputError(f"{record}: no record of the run has that ID", fix="give an ID that the run holds")
             return entity_of(engine, of[0][0])
@@ -343,10 +361,11 @@ class Gui(ThreadingHTTPServer):
     def entities(self, asked: Json) -> Json:
         """Return a page of the entities of two records or more, the largest first."""
         with self.opened() as engine:
-            sized = "(SELECT entity, COUNT(*) AS n FROM gold WHERE resolved_by = 'review' GROUP BY entity)"
+            sized = "(SELECT entity, COUNT(*) AS n FROM entities GROUP BY entity HAVING COUNT(*) > 1)"
             entities = dicts(
                 engine.con,
-                f"SELECT s.entity, s.n, COALESCE(r.person_name, r.company_name) AS name, r.address, r.phone "
+                "SELECT s.entity, s.n, COALESCE(r.person_name, r.company_name) AS name, r.addresses[1] AS address, "
+                "r.phones[1] AS phone "
                 f"FROM {sized} AS s JOIN records AS r ON r.id = s.entity ORDER BY s.n DESC, s.entity "
                 f"LIMIT {SHOWN} OFFSET {start_of(asked)}",
             )
@@ -356,9 +375,9 @@ class Gui(ThreadingHTTPServer):
         """Write each record's entity to a file beside the run, and return its path and its records."""
         into, new = self.out / SAVED, self.out / f"{SAVED}.new"
         with self.opened() as engine:
-            copied = "COPY (SELECT id, entity FROM gold ORDER BY entity, id) TO $file (FORMAT parquet)"
+            copied = "COPY (SELECT id, entity FROM entities ORDER BY entity, id) TO $file (FORMAT parquet)"
             records = engine.con.execute(copied, dict(file=str(new))).fetchall()[0][0]
-        commands.put_in_place(new, into)
+        put_in_place(new, into)
         return dict(path=str(into), records=records)
 
     # ---------- the run ----------
@@ -368,7 +387,7 @@ class Gui(ThreadingHTTPServer):
         """Give the run to read, open for these statements alone, so that a job can replace it on Windows."""
         if self.stamp() is None:
             raise InputError("there is no run yet", fix="load your data and build one")
-        engine = DuckDB(self.out / commands.RUN, read_only=True)
+        engine = DuckDB(self.folder.run, read_only=True)
         try:
             yield engine
         finally:
@@ -377,7 +396,7 @@ class Gui(ThreadingHTTPServer):
     def stamp(self) -> int | None:
         """Return when the run was last replaced, or None where there is none."""
         with contextlib.suppress(FileNotFoundError):
-            return (self.out / commands.RUN).stat().st_mtime_ns
+            return (self.folder.run).stat().st_mtime_ns
         return None
 
 
@@ -412,7 +431,7 @@ class Handler(BaseHTTPRequestHandler):
         if urlparse(self.path).path != "/":
             self.send(404, b"no such page", "text/plain")
         elif self.allowed(parse_qs(urlparse(self.path).query).get("token", [""])[0]):
-            self.send(200, PAGE.read_bytes(), "text/html")
+            self.send(200, HTML.read_bytes(), "text/html")
         else:
             self.send(403, b"This link is from another start of the GUI. Open the link it printed last.", "text/plain")
 
@@ -472,40 +491,37 @@ def summary_of(engine: DuckDB) -> Json:
     built it. `conflicts` holds pairs that people called no_match and that matches with other records still join."""
     edges = method.values_of("report")["edges"]
     bands = dict(
-        engine.con.execute(f"SELECT {reporting.band_sql(edges)} AS band, COUNT(*) FROM scored GROUP BY band").fetchall()
+        engine.con.execute(
+            f"SELECT {reporting.band_sql(edges)} AS band, COUNT(*) FROM scored_pairs GROUP BY band"
+        ).fetchall()
     )
     conflicts = dicts(
         engine.con,
         "SELECT d.id_l, d.id_r, x.entity, COALESCE(r.person_name, r.company_name) AS name FROM decisions AS d "
-        "JOIN gold AS x ON x.id = d.id_l JOIN gold AS y ON y.id = d.id_r JOIN records AS r ON r.id = d.id_l "
+        "JOIN entities AS x ON x.id = d.id_l JOIN entities AS y ON y.id = d.id_r JOIN records AS r ON r.id = d.id_l "
         f"WHERE d.latest AND d.decision = 'no_match' AND x.entity = y.entity ORDER BY d.id_l, d.id_r LIMIT {CONFLICTS}",
     )
     sizes = engine.rows(
-        "SELECT n, COUNT(*) FROM (SELECT COUNT(*) AS n FROM gold GROUP BY entity) GROUP BY n ORDER BY n"
+        "SELECT n, COUNT(*) FROM (SELECT COUNT(*) AS n FROM entities GROUP BY entity) GROUP BY n ORDER BY n"
     )
-    changed = ""
-    try:
-        nayose.unchanged(engine, "build the run again")
-    except InputError as e:
-        changed = str(e)
     return dict(
         records=sum(n * entities for n, entities in sizes),
         entities=sum(entities for _, entities in sizes),
         sizes=sizes,
         scores=[[reporting.band_label(edges, band), bands[band]] for band in sorted(bands, reverse=True)],
         conflicts=conflicts,
-        changed=changed,
+        changed="" if Run(engine).state == "ready" else method.CHANGED,
     )
 
 
 def entity_of(engine: DuckDB, entity: str) -> Json:
     """Return an entity's records as standardized, and people's latest decisions on any of them."""
-    of = "(SELECT id FROM gold WHERE entity = $entity)"
+    of = "(SELECT id FROM entities WHERE entity = $entity)"
     records = dicts(
         engine.con,
         "SELECT id, person_name, company_name, array_to_string(addresses, ' | ') AS address, "
         "array_to_string(postal_codes, ' | ') AS postal_code, array_to_string(phones, ' | ') AS phone, "
-        "array_to_string(customer_ids, ' | ') AS customer_id, birth_date "
+        "array_to_string(customer_numbers, ' | ') AS customer_number, birth_date "
         f"FROM records WHERE id IN {of} ORDER BY id",
         dict(entity=entity),
     )
@@ -526,16 +542,17 @@ def file_checked(given: list[Path]) -> Json:
     """
     inputs, most = method.config()["input"], int(method.config()["report"]["sample_records"])
     held = list(dict.fromkeys(name for f in given for name in pq.read_schema(f).names))
+    fields_read = ["id", *method.config()["report"]["looks"]]
     engine = DuckDB()
     try:
         engine.read_parquet("input", given, inputs["columns"], inputs["lists"])
         engine.con.execute(f"CREATE TEMP TABLE first_rows AS SELECT * FROM input LIMIT {most}")
         engine.con.execute("DROP VIEW input")
         engine.con.execute("ALTER TABLE first_rows RENAME TO input")
-        nayose.stage(engine, "functions")
-        nayose.stage(engine, "mapping", **method.values_of("mapping"))
+        for name in ("definitions", "mapping"):
+            Run(engine).stage(name, **method.values_of(name))
         # a record has a row for each item of its lists: a field is filled where any of them fills it
-        counts = ", ".join(f"COUNT(DISTINCT IF({f} IS NULL, NULL, id)), ANY_VALUE({f})" for f in FIELDS)
+        counts = ", ".join(f"COUNT(DISTINCT IF({f} IS NULL, NULL, id)), ANY_VALUE({f})" for f in fields_read)
         rows, ids, *fields = engine.con.execute(
             f"SELECT COUNT(IF(item = 0, 1, NULL)), COUNT(IF(item = 0, id, NULL)), {counts} FROM {method.MAPPED}"
         ).fetchall()[0]
@@ -544,96 +561,11 @@ def file_checked(given: list[Path]) -> Json:
     return dict(
         records=sum(pq.read_metadata(f).num_rows for f in given),
         columns=held,
-        unread=[c for c in held if c not in {*inputs["columns"], *policy_columns()}],
+        unread=[c for c in held if c not in {*inputs["columns"], *policies.columns_read()}],
         rows=rows,
         repeated=ids - fields[0],  # the first field is the ID
-        fields={f: dict(filled=n, example=x) for f, n, x in zip(FIELDS, fields[::2], fields[1::2], strict=True)},
+        fields={f: dict(filled=n, example=x) for f, n, x in zip(fields_read, fields[::2], fields[1::2], strict=True)},
     )
-
-
-def policy_columns() -> list[str]:
-    """Return the columns that hold a record's policies ([gui] policies)."""
-    return [c for row in method.config()["gui"]["policies"] for c in [*row["columns"], *row.get("under", [])]]
-
-
-def policies_of(given: list[str], records: list[str]) -> Json:
-    """Return each record's rows of policies (policy_view), from the first file that holds the record: an update leaves
-    out a record that the run holds already. O(F) for F files, each of which is searched for the records alone."""
-    id_column = method.config()["input"]["id"]
-    found: Json = {}
-    with duckdb.connect() as con:
-        for file in given:
-            if not Path(file).is_file():
-                raise InputError(f"{file} isn't there any more", fix="choose the file of the records again")
-            held = pq.read_schema(file).names
-            columns = [column for column in policy_columns() if column in held]
-            if id_column not in held or not columns:
-                raise InputError(f"{file} holds no policies", fix=f"give a file with {', '.join(policy_columns())}")
-            wanted = [record for record in records if record not in found]
-            rows = "FROM read_parquet($file, file_row_number = true) WHERE"
-            # the rows' places first, from the IDs alone: DuckDB then skips the long lists of every other record
-            places = f"SELECT file_row_number {rows} {id_column}::VARCHAR IN (SELECT UNNEST($wanted))"
-            page = f"SELECT {id_column}, {', '.join(columns)} {rows} file_row_number IN ({places})"
-            for row in dicts(con, page, dict(file=file, wanted=wanted)) if wanted else []:
-                found[str(row[id_column])] = row
-    return policy_view(found)
-
-
-def policy_view(found: Json) -> Json:
-    """Return, for each record, a row per kind of [gui] policies: its values, at most policies_shown, and how many more.
-
-    With mark_shared, a value that several of the records hold comes first and says so: it must never hide among the
-    others.
-    """
-    config = method.config()  # read once: a record can hold thousands of policies
-    view: Json = {record: [] for record in found}
-    shown = int(config["gui"]["policies_shown"])
-    for kind in config["gui"]["policies"]:
-        values = {record: policy_values(kind, row, config) for record, row in found.items()}
-        holders = Counter(text for held in values.values() for text in held if text and kind.get("mark_shared"))
-        for record, held in values.items():
-            first = sorted(held, key=lambda text: holders[text] < 2)
-            rows = [dict(text=text, under=cut(held[text], shown), shared=holders[text] > 1) for text in first[:shown]]
-            view[record].append(
-                dict(title=kind["title"], note=kind.get("note", ""), values=rows, more=max(len(held) - shown, 0))
-            )
-    return view
-
-
-def cut(texts: list[str], most: int) -> list[str]:
-    """Return the first texts of a list, and how many more it has."""
-    return texts if len(texts) <= most else [*texts[:most], f"and {len(texts) - most} more"]
-
-
-def policy_values(kind: Json, record: Json, config: Json) -> dict[str, list[str]]:
-    """Return a record's different values of one kind of [gui] policies, each with what stands under it."""
-    below, newest = kind.get("under", []), kind.get("newest")
-    lists = [value if isinstance(value, list) else [value] for value in map(record.get, [*kind["columns"], *below])]
-    items = [dict(zip([*kind["columns"], *below], side, strict=True)) for side in itertools.zip_longest(*lists)]
-    if newest:
-        items.sort(key=lambda item: str(item[newest] or ""), reverse=True)
-    values: dict[str, dict[str, None]] = {}  # each value once, in order, and what stands under it alike
-    for item in items:
-        text, under = policy_text(item, kind["columns"], " ", config), policy_text(item, below, " – ", config)
-        values.setdefault(text, {})[under] = None
-    held = {text: [under for under in unders if under] for text, unders in values.items()}
-    return {text: unders for text, unders in held.items() if text or unders}
-
-
-def policy_text(item: Json, columns: list[str], between: str, config: Json) -> str:
-    """Return an item's values side by side: a code in words where [gui.words] knows it, a date without its midnight,
-    and a gap where a value is missing, so that a policy without an end reads as a start and a dash."""
-    nulls, words = config["input"]["nulls"], config["gui"]["words"]
-    given = [str("" if item[column] is None else item[column]).strip().removesuffix(" 00:00:00") for column in columns]
-    texts = ["" if x in nulls else words.get(column, {}).get(x, x) for column, x in zip(columns, given, strict=True)]
-    return between.join(texts).strip() if any(texts) else ""
-
-
-def dicts(con: duckdb.DuckDBPyConnection, sql: str, values: Json | None = None) -> list[Json]:
-    """Return a query's rows, each by its columns' names, read at once: a connection holds one result at a time."""
-    found = con.execute(sql, values or {})
-    names = [column[0] for column in found.description or []]
-    return [dict(zip(names, row, strict=True)) for row in found.fetchall()]
 
 
 def as_json(line: str) -> Json | None:
@@ -663,7 +595,7 @@ def start_of(asked: Json) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """Serve the page of the run folder that the command line names, until Ctrl+C; return the exit code."""
-    commands.utf8_output()
+    utf8_output()
     p = argparse.ArgumentParser(prog="python -m nayose.gui", description="The GUI of a run on this PC.")
     p.add_argument("--out", required=True, type=Path, help="the run's folder")
     limits = "DuckDB's limits for the builds and updates: memory_limit=8GB threads=4"
@@ -671,7 +603,7 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
     a.out.mkdir(parents=True, exist_ok=True)
     with (a.out / ".gui.lock").open("w") as lock:
-        if not commands.locked(lock):
+        if not locked(lock):
             print(f"another GUI is open on {a.out}: use its page, or stop it with Ctrl+C", file=sys.stderr)
             return 75
         with Gui(a.out, a.compute) as gui:
@@ -686,7 +618,7 @@ def serve(gui: Gui) -> None:
     try:
         gui.serve_forever()
     except KeyboardInterrupt:
-        if gui.job and gui.job.process and gui.runs():
+        if gui.job and gui.job.process and gui.place != "idle":
             gui.job.process.terminate()
             gui.job.process.wait()
 

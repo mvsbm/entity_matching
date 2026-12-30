@@ -82,7 +82,7 @@ def test_each_comparison_scores_as_recorded_to_the_last_bit(duckdb: DuckDB) -> N
 @pytest.mark.parametrize("name", IN_SQL)
 def test_a_distance_of_one_in_sql_answers_as_the_comparison_does(duckdb: DuckDB, name: str) -> None:
     """BigQuery answers a threshold below 2 in SQL (IN_SQL), with no JavaScript call: the birth date's, the customer
-    ID's and the phone's one digit off."""
+    number's and the phone's one digit off."""
     pairs = [*typed_twice(20_000), ("", ""), ("", "a"), ("ab", "ba"), ("abc", "acb"), ("1", "12"), ("12", "1")]
     put(duckdb, "typed", pairs)
 
@@ -149,18 +149,18 @@ def test_nfkc_is_unicode_s(duckdb: DuckDB) -> None:
 
 
 def test_the_most_a_name_s_letters_allow_is_never_under_its_score(tmp_path: Path, population: Generated) -> None:
-    """name_jw_most settles most pairs of names without the costly comparison, so it must never say less than it."""
+    """name_most settles most pairs of names without the costly comparison, so it must never say less than it."""
     names = population.df["FULL_NAME_KANA"].dropna().head(300)
     misspelt = names.str[:-1] + "アア"  # a letter changed, and repeated
     engine = records_of(tmp_path, [customer(i, FULL_NAME_KANA=x) for i, x in enumerate([*names, *misspelt])])
 
     ((pairs, under, settled),) = engine.rows("""
         SELECT COUNT(*),
-          COUNT(CASE WHEN name_jw_most(x, y) < cl_jaro_winkler_cut(x.person_name__kana_fold, y.person_name__kana_fold,
+          COUNT(CASE WHEN name_most(x, y) < cl_jaro_winkler_cut(x.name_folded, y.name_folded,
             CAST(0 AS FLOAT64)) - CAST(0.000001 AS FLOAT64) THEN 1 END),
-          COUNT(CASE WHEN name_jw_most(x, y) < CAST(0.75 AS FLOAT64) THEN 1 END)
+          COUNT(CASE WHEN name_most(x, y) < CAST(0.75 AS FLOAT64) THEN 1 END)
         FROM records AS x JOIN records AS y ON x.id < y.id
-        WHERE x.person_name__kana_fold IS NOT NULL AND y.person_name__kana_fold IS NOT NULL""")
+        WHERE x.name_folded IS NOT NULL AND y.name_folded IS NOT NULL""")
 
     assert pairs > 100_000
     assert under == 0

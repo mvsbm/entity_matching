@@ -1,14 +1,13 @@
 """Where the SQL runs. The SQL is BigQuery's (sql/), and the two engines differ only here:
 
     BigQuery   runs it as written, in a session of the job's own. A run's tables are in its dataset, and so are the
-               functions it calls by name (cl_*_cut, er_hash, key_hash, first_item, row_hash, nfkc, and the Python UDFs
-               fit_model and plan_keys), which the deploy makes there (procedures.py).
+               functions it calls by name (cl_*_cut, er_hash, key_hash, at_levels, total, row_hash, nfkc, and the Python
+               UDFs fit_model and plan_keys), which the deploy makes there (procedures.py).
     DuckDB     translates it first (sqlglot, BigQuery → DuckDB), refusing a form whose translation changes what it
                gives (AVOID, avoided()). It calls twins of the same functions: for cl_*_cut, DuckDB's own where both
-               strings are one byte a character (native), else rapidfuzz; Arrow's utf8_normalize for nfkc; macros for
-               er_hash, and for first_item (DuckDB's vectorized list_any_value: a subquery a row, as BigQuery's, would
-               make DuckDB hold every row's columns once for each list) and row_hash (DuckDB's hash of the row: no
-               JSON string a row, as BigQuery's builds).
+               strings are one byte a character (native), else rapidfuzz; Arrow's utf8_normalize for nfkc; and macros
+               for the others (DuckDB's own list functions and hash: a subquery per row, as BigQuery's, would make
+               DuckDB join every row to its list).
 
 Both answer the same verbs (Engine): run (a statement, nothing back), rows, value, frame (small results only:
 a step's tables stay in the engine); read_parquet (input files as a table).
@@ -94,8 +93,8 @@ AVOID = {  # a form whose DuckDB translation gives another result than BigQuery'
 def avoided(sql: str) -> list[str]:
     """Return what in `sql` (BigQuery's dialect) DuckDB would answer otherwise once translated.
 
-    That is the forms of AVOID, and a decimal literal, which BigQuery reads as FLOAT64 and DuckDB as DECIMAL
-    (write CAST(1.5 AS FLOAT64)).
+    That is the forms of AVOID, a WITH OFFSET joined by USING, and a decimal literal, which BigQuery reads as FLOAT64
+    and DuckDB as DECIMAL (write CAST(1.5 AS FLOAT64)).
     """
     out = [why for regex, why in AVOID.items() if re.search(regex, sql, flags=re.I)]
     trees = [tree for tree in sqlglot.parse(sql, read="bigquery") if tree]
@@ -107,7 +106,19 @@ def avoided(sql: str) -> list[str]:
                 f"the decimal literal {lit.this}: DuckDB reads it as DECIMAL, BigQuery as FLOAT64; "
                 f"write CAST({lit.this} AS FLOAT64)"
             )
-    return out
+    joined = sorted({name for tree in trees for name in offsets_joined(tree)})
+    return out + [
+        f"USING ({x}): DuckDB would join a WITH OFFSET counted from 1; write ON other.{x} = {x}" for x in joined
+    ]
+
+
+def offsets_joined(tree: exp.Expr) -> set[str]:
+    """Return each WITH OFFSET that a query of the statement joins by USING."""
+    joined = {(id(join.parent), x.name) for join in tree.find_all(exp.Join) for x in join.args.get("using") or []}
+    offsets = [
+        (u, u.args["offset"]) for u in tree.find_all(exp.Unnest) if isinstance(u.args.get("offset"), exp.Identifier)
+    ]
+    return {offset.name for unnest, offset in offsets if (id(unnest.parent_select), offset.name) in joined}
 
 
 @functools.lru_cache(maxsize=4096)  # each statement translated once: the stage files hold a few hundred
@@ -331,10 +342,14 @@ class DuckDB:
             "CREATE OR REPLACE TEMP MACRO er_hash(x) AS "
             "('0x' || substr(md5(coalesce(CAST(x AS VARCHAR), '')), 1, 15))::BIGINT"
         )
-        # a key's hash: each engine's own, the same in every version, as a run keeps its keys (score.sql's every_key)
+        # a key's hash: each engine's own, the same in every version, as a run keeps its keys (pairs.sql's
+        # blocking_keys)
         self.con.execute("CREATE OR REPLACE TEMP MACRO key_hash(x) AS er_hash(x)")
-        # a list's first item that isn't NULL, as text; a row's hash (each engine's own: compared within a run only)
-        self.con.execute("CREATE OR REPLACE TEMP MACRO first_item(a) AS CAST(list_any_value(a) AS VARCHAR)")
+        # the items of a table of ten per comparison, at a pair's levels; and a list's sum (procedures.functions())
+        at = "lambda level, place: items[10 * place + level - 8]"
+        self.con.execute(f"CREATE OR REPLACE TEMP MACRO at_levels(agreement, items) AS list_transform(agreement, {at})")
+        self.con.execute("CREATE OR REPLACE TEMP MACRO total(a) AS list_sum(a)")
+        # a row's hash, each engine's own: compared within a run only
         # hash(r) is one for a NULL list, [] and [NULL], as a BigQuery table holds no NULL array and the mapping
         # reads all three as missing; hash(to_json(r)) tells them apart, three times slower on 194 columns
         self.con.execute("CREATE OR REPLACE TEMP MACRO row_hash(r) AS hash(r)")
@@ -435,9 +450,16 @@ class DuckDB:
             shutil.rmtree(self.spill, ignore_errors=True)
 
 
+def dicts(con: duckdb.DuckDBPyConnection, sql: str, values: Values | None = None) -> list[dict[str, typing.Any]]:
+    """Return a query's rows, each by its columns' names, read at once: a connection holds one result at a time."""
+    found = con.execute(sql, values or {})
+    names = [column[0] for column in found.description or []]
+    return [dict(zip(names, row, strict=True)) for row in found.fetchall()]
+
+
 MADE = [  # the functions the deploy makes: procedures.functions()'s, then sql/'s CREATE TEMP FUNCTIONs
     *(f"cl_{n}_cut" for n in FUNCTIONS),
-    *("er_hash", "key_hash", "first_item", "row_hash", "nfkc", "fit_model", "plan_keys"),
+    *("er_hash", "key_hash", "at_levels", "total", "row_hash", "nfkc", "fit_model", "plan_keys"),
     *(
         function["name"]
         for path in method.SQL.glob("*.sql")

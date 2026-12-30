@@ -7,12 +7,13 @@ from typing import Any
 
 import pytest
 
-import nayose
 from nayose import method, reporting
 from nayose.engines import DuckDB
+from nayose.run import Run
 from scripts.generate import Generated
 
 A_MATCH = 6.0  # the points these tests call a match from: config.toml's [lookup] likely_from
+NAMED = "(agreement[OFFSET(0)] >= 0 OR agreement[OFFSET(1)] >= 0)"  # the pairs whose names were compared
 EVERY = 10_000  # more records than the population has: each section reads them all
 
 
@@ -20,7 +21,7 @@ EVERY = 10_000  # more records than the population has: each section reads them 
 def engine(population_file: Path) -> DuckDB:
     """Return a run just built on the population, its session's temporary tables still there."""
     engine = DuckDB()
-    nayose.build(engine, [population_file])
+    Run(engine).build([population_file])
     return engine
 
 
@@ -39,7 +40,7 @@ def test_the_sections_on_keys_show_counts_and_no_record_s_value(engine: DuckDB, 
     sections = reporting.report_keys(engine, method.config())
 
     text = "\n".join(line for section in sections for line in section)
-    matches = engine.value("SELECT COUNT(*) FROM scored WHERE rule IS NOT NULL OR (points >= 6 AND named)")
+    matches = engine.value(f"SELECT COUNT(*) FROM scored_pairs WHERE rule IS NOT NULL OR (points >= 6 AND {NAMED})")
     values = {str(value) for value in population.df.stack().unique() if len(str(value)) > 3}
     assert [section[0].split("  (")[0] for section in sections] == [
         "FILLED TOGETHER",
@@ -57,10 +58,9 @@ def test_the_sections_on_keys_show_counts_and_no_record_s_value(engine: DuckDB, 
 @pytest.fixture
 def without_its_matches(engine: DuckDB) -> DuckDB:
     """Return the run without any of its matches, and without the keys of five of their records."""
-    engine.run(
-        "DELETE FROM every_key WHERE id IN (SELECT id_l FROM scored WHERE points >= 6 AND named ORDER BY id_l LIMIT 5)"
-    )
-    engine.run("DELETE FROM scored WHERE points >= 6 AND named")
+    five = f"SELECT id_l FROM scored_pairs WHERE points >= 6 AND {NAMED} ORDER BY id_l LIMIT 5"
+    engine.run(f"DELETE FROM blocking_keys WHERE id IN ({five})")
+    engine.run(f"DELETE FROM scored_pairs WHERE points >= 6 AND {NAMED}")
     return engine
 
 

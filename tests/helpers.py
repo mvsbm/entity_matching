@@ -11,9 +11,9 @@ import pandas as pd
 import sqlglot
 from sqlglot import exp
 
-import nayose
 from nayose import method
 from nayose.engines import DuckDB
+from nayose.run import Run
 
 COLUMNS = method.config()["input"]["columns"]
 RECORDED = Path(__file__).with_name("recorded.json")
@@ -36,7 +36,7 @@ def records_of(folder: Path, *batches: list[dict[str, object]]) -> DuckDB:
     """Run stage 1 on each batch of input rows in turn, and return the engine that holds the records."""
     engine = DuckDB()
     for rows in batches:
-        nayose.records(engine, [write(folder / "batch.parquet", rows)])
+        Run(engine).read([write(folder / "batch.parquet", rows)])
     return engine
 
 
@@ -62,14 +62,13 @@ def check_recorded(name: str, got: object) -> None:
 
 
 TABLES = {  # a run's tables as compared, on either engine: each one's rows in an order of their own
-    "records": "SELECT * EXCEPT (batch, person_name__kana_fold_letters_lo, person_name__kana_fold_letters_hi) "
-    "FROM records ORDER BY id",
-    "model": "SELECT comparison, gamma, label, m, u, file_m, file_u, bits FROM model ORDER BY comparison, gamma",
+    "records": "SELECT * FROM records ORDER BY id",
+    "model": "SELECT * FROM model ORDER BY comparison, level",
     "fit": "SELECT probability, fit_records, records, prior_bits FROM fit",
-    "scored": "SELECT * FROM scored ORDER BY id_l, id_r",
-    "gated": "SELECT g, key, records, verdict FROM gated ORDER BY g, key",
-    "placeholders": "SELECT * EXCEPT (batch) FROM placeholders ORDER BY field, value",
-    "gold": "SELECT * FROM gold ORDER BY id",
+    "scored_pairs": "SELECT * FROM scored_pairs ORDER BY id_l, id_r",
+    "gated": "SELECT kind, key, records, verdict FROM gated ORDER BY kind, key",
+    "dummy_values": "SELECT * EXCEPT (batch) FROM dummy_values ORDER BY field, value",
+    "entities": "SELECT * FROM entities ORDER BY id",
 }
 
 

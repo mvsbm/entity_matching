@@ -15,14 +15,14 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.scope import Scope, build_scope, traverse_scope
 
-from nayose import method
+from nayose import gui, method, policies, run
 from nayose.engines import duckdb_sql
 from nayose.procedures import TEMP_TABLE
 from scripts import design
 from tests.helpers import reserved_names
 
 ROOT = Path(__file__).resolve().parents[2]
-FILE_BUDGET = 93  # the most tracked files the repository holds
+FILE_BUDGET = 98  # the most tracked files the repository holds. docs/domain.md is one: the words, objects and states
 DEEPEST = 10  # the most functions one inside another, from a command to the last one it reaches
 
 # ---------- the files ----------
@@ -150,7 +150,7 @@ def called_by(code: ast.FunctionDef, owner: str) -> set[str]:
 # ---------- the SQL ----------
 
 # the stage files in the order the jobs run them, and the mapping: one before it makes each table a file reads
-RUN = ("functions", "records", "fit", "score", "decide", "report", "match", "lookup")
+RUN = ("definitions", "records", "model", "pairs", "entities", "report", "review", "lookup")
 STAGES = [method.SQL / f"{name}.sql" for name in RUN]
 STAGES.insert(1, method.HERE / "mapping.sql")
 by_file = pytest.mark.parametrize("path", STAGES, ids=lambda path: path.name)
@@ -247,7 +247,7 @@ def test_no_column_is_read_bare_where_a_table_has_its_name() -> None:
     in scope has a column of its name (x and y, handed to a comparison)."""
     columns = {  # of each table so far, those Python makes first
         "input": set(method.config()["input"]["columns"]),
-        "given": {"id_l", "id_r", "decision", "why"},
+        "new_decisions": {"id_l", "id_r", "decision", "why"},
         "method": {"fingerprint"},
     }
     for path in STAGES:
@@ -315,44 +315,80 @@ def behind_a_star(e: exp.Expr, scope: Scope, columns: dict[str, set[str]]) -> se
     return {name for source in read for name in columns_of(source, columns)} - left_out
 
 
-def test_records_sql_lists_a_record_s_fields_alike_each_time() -> None:
+def test_an_insert_of_records_sql_gives_the_columns_of_its_table_in_their_order() -> None:
     """An INSERT pairs its query's columns with the table's by their position."""
     path = method.SQL / "records.sql"
-    ((records,), (batch,)) = (made_in(path)[table] for table in ("records", "batch_records"))
+    every = [column.name for column in made_in(path)["records"][0].this.expressions]
     inserts = [tree for _, tree in parsed(path) if isinstance(tree, exp.Insert)]
-    (made_again,) = [tree for tree in inserts if tree.this.this.name == "batch_records"]
 
-    every = [column.name for column in records.this.expressions]
-    fields = [e.alias_or_name for e in batch.expression.selects]
-    given = [column.name for column in made_again.this.expressions]
+    given = [[e.alias_or_name for e in tree.expression.selects] for tree in inserts]
 
-    assert set(fields) < set(every)
-    assert given == fields
-    assert [e.alias_or_name for e in made_again.expression.selects] == fields
+    wanted = [
+        [c.name for c in tree.this.expressions] if isinstance(tree.this, exp.Schema) else every for tree in inserts
+    ]
+    assert len(inserts) == 3
+    assert given == wanted
 
 
-def test_score_sql_names_only_the_rules_and_the_keys_parts_it_makes() -> None:
-    """A misspelt name would make no key, or skip a rule's test, without a word."""
-    path = method.SQL / "score.sql"
-    ((rule_keys,), (keys,), (pairs,)) = (
-        made_in(path)[table] for table in ("made_rule_keys", "made_keys", "batch_scored")
-    )
-    rules, generators, atoms = (
-        next(tree for sql, tree in parsed(path) if f"TEMP FUNCTION {name}()" in sql)
-        for name in ("rule_names", "key_generators", "level_atoms")
-    )
+def test_the_kinds_of_key_and_the_rules_name_only_parts_that_pairs_sql_makes() -> None:
+    """A misspelt part would make no key, and a misspelt field after a ~ no test, without a word."""
+    (keys,) = made_in(method.SQL / "pairs.sql")["made_keys"]
+    said = {m["name"]: tree for sql, tree in parsed(STAGES[0]) if (m := method.TEMP_FUNCTION.match(sql))}
+    parts = strings(keys) | {f"{x}_typo" for x in ("name", "birth_date", "phone", "customer_number")}
 
-    parts = {part for struct in generators.find_all(exp.Struct) for part in strings(struct.expressions[2])}
-    shared = {part for struct in atoms.find_all(exp.Struct) for x in struct.expressions[3:] for part in strings(x)}
+    rules = [rule.split(" ~ ") for rule in strings(said["strict_rules"])]
+    kinds = [*strings(said["key_kinds"]), *(rule[0] for rule in rules)]
+    shared = {x.strip("~") for level in said["levels"].find_all(exp.Struct) for x in strings(level.expressions[-1])}
 
-    assert parts
-    assert parts <= strings(keys)
-    assert shared <= parts
-    assert strings(rules) <= strings(rule_keys)
-    assert set() < {name for name in strings(pairs) if "~" in name} <= strings(rules)
+    assert {part for kind in kinds for part in kind.split(" + ")} <= parts
+    assert {part.strip("~") for text in shared for part in text.split()} <= parts | {"|", ""}
+    assert {f"~ {field}" for rule in rules for field in rule[1:]} <= strings(said["is_close"])
+
+
+def test_no_statement_reads_the_policies() -> None:
+    """The page shows a record's policies and claims beside it (policies.py). No key, score or rule may read them."""
+    policy_columns = {column.casefold() for column in policies.columns_read()} - {"cont_id"}
+
+    for path in STAGES:
+        named = {name.name.casefold() for _, tree in parsed(path) for name in tree.find_all(exp.Identifier)}
+        assert named & policy_columns == set(), path.name
 
 
 # ---------- the docs ----------
+
+DOMAIN = (ROOT / "docs" / "domain.md").read_text(encoding="utf-8")
+
+
+def test_the_docs_draw_the_states_of_a_run_as_the_code_holds_them() -> None:
+    chart = DOMAIN.split('title: "State diagram: a run"')[1].split("```")[0]
+    arrows = re.findall(r"^  (\w+) --> \w+: (.+)$", chart, re.M)
+
+    drawn = {state: {job for left, jobs in arrows if left == state for job in jobs.split(", ")} for state, _ in arrows}
+
+    assert drawn.pop("ready") == run.ALLOWED["ready"] | {"the method changes"}
+    assert drawn == {state: jobs for state, jobs in run.ALLOWED.items() if state != "ready"}
+
+
+def test_the_docs_list_the_states_of_the_page_as_the_code_holds_them() -> None:
+    rows = re.findall(r"^\| (idle|building|listing|applying) \| ([^|]+) \| ([^|]+) \|$", DOMAIN, re.M)
+
+    takes = {state: set(taken.split(", ")) - {"nothing"} for state, _, taken in rows}
+    works = {job: state for state, jobs, _ in rows for job in jobs.split(", ") if job != "none"}
+
+    assert takes == gui.ALLOWED
+    assert works == gui.WORKS
+
+
+def test_the_docs_name_each_word_s_place_in_the_code() -> None:
+    """The table of words says which table or function holds what each word means."""
+    held = "\n".join(path.read_text(encoding="utf-8") for path in STAGES)
+    words = DOMAIN.split("| Word | Meaning | In the code |")[1].split("\n\n")[0]
+
+    named = {name for row in words.splitlines()[2:] for name in re.findall(r"`(\w+)(?:\(\))?`", row.split(" | ")[-1])}
+
+    assert named
+    assert [name for name in sorted(named) if not re.search(rf"\b{name}\b", held)] == []
+
 
 LINEAGE = re.compile(r"<!-- lineage[^\n]*-->\n(.*?)<!-- /lineage -->", re.S)  # its place in docs/architecture.md
 

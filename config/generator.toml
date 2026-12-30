@@ -92,7 +92,7 @@ name = "GIVEN_NAME_KANA"
 group = "name"
 kind = "person"
 [[population.columns]]
-name = "BIRTH_DATE"               # YYYYMMDD
+name = "BIRTH_DT"                 # YYYYMMDD
 kind = "person"
 digits = 8
 rate = 0.15                       # its own fill rate, missing independently of every other column
