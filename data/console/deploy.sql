@@ -953,11 +953,14 @@ CREATE OR REPLACE FUNCTION `aig-sonpo-data-x.cif_dm_masked_data`.key_kinds() AS 
 
 
 -- The strict rules: the pairs that share the parts of one are kept, whatever their points. After ~ stand the fields
--- that must be close (section 3). If several rules find a pair, the first one names it.
+-- that must be close (section 3). If several rules find a pair, the first one names it. A rule with more parts is not
+-- needless beside a wider one: a key that many records share is left out (pairs.sql), and the narrower key then still
+-- finds its pairs.
 CREATE OR REPLACE FUNCTION `aig-sonpo-data-x.cif_dm_masked_data`.strict_rules() AS ([
-  'customer_number ~ name', 'customer_number + company', 'customer_number + phone',
-  'address_code + phone ~ name', 'address_code + phone ~ company', 'phone + address_start ~ name ~ address',
-  'name + address_code ~ phone', 'phone + postal_code ~ company', 'address_code + phone ~ given_name'
+  'customer_number + name', 'customer_number + company', 'customer_number + phone',
+  'name + address_code + phone', 'company + address_code + phone', 'given_name + address_code + phone',
+  'customer_number ~ name', 'address_code + phone ~ name', 'address_code + phone ~ company',
+  'phone + address_start ~ name ~ address', 'name + address_code ~ phone', 'phone + postal_code ~ company'
 ]);
 
 
@@ -1117,9 +1120,8 @@ CREATE OR REPLACE FUNCTION `aig-sonpo-data-x.cif_dm_masked_data`.agreement_of(x 
 
 
 -- ==================== 3. The close tests of the strict rules ====================
--- A name is close within two edits, a company within one, and an address from a Jaro–Winkler similarity of 0.9. A
--- given name must be the same, and a phone is close at any level above different. A name compares its one-byte copies
--- if both have one, as they compare faster.
+-- A name is close within two edits, a company within one, and an address from a Jaro–Winkler similarity of 0.9. A phone
+-- is close at any level above different. A name compares its one-byte copies if both have one, as they compare faster.
 CREATE OR REPLACE FUNCTION `aig-sonpo-data-x.cif_dm_masked_data`.near_name(x ANY TYPE, y ANY TYPE) AS (
   CASE
     WHEN x.name_folded IS NULL OR y.name_folded IS NULL THEN FALSE
@@ -1153,7 +1155,6 @@ CREATE OR REPLACE FUNCTION `aig-sonpo-data-x.cif_dm_masked_data`.is_close(rule S
        WHEN STRPOS(rule, '~ company') > 0 AND NOT `aig-sonpo-data-x.cif_dm_masked_data`.near_company(x, y) THEN FALSE
        WHEN STRPOS(rule, '~ address') > 0 AND NOT `aig-sonpo-data-x.cif_dm_masked_data`.near_address(x, y) THEN FALSE
        WHEN STRPOS(rule, '~ phone') > 0 AND `aig-sonpo-data-x.cif_dm_masked_data`.phone_level(x, y) < 1 THEN FALSE
-       WHEN STRPOS(rule, '~ given_name') > 0 AND NOT COALESCE(x.given_name_folded = y.given_name_folded, FALSE) THEN FALSE
        ELSE TRUE END
 );
 
@@ -2064,7 +2065,8 @@ typos AS (
 ),
 parts AS (SELECT id, part, v, 1 AS same FROM plain UNION ALL SELECT id, part, v, IF(whole, made, NULL) FROM typos),
 kinds AS (  -- the kinds that this job makes: every one until a build's plan, else the index's
-  SELECT kind, SPLIT(name, ' + ')[OFFSET(0)] AS part_a, SPLIT(name, ' + ')[SAFE_OFFSET(1)] AS part_b
+  SELECT kind, SPLIT(name, ' + ')[OFFSET(0)] AS part_a, SPLIT(name, ' + ')[SAFE_OFFSET(1)] AS part_b,
+         SPLIT(name, ' + ')[SAFE_OFFSET(2)] AS part_c
   FROM (SELECT kind, name FROM UNNEST(`aig-sonpo-data-x.cif_dm_masked_data`.key_kinds()) AS name WITH OFFSET AS kind
         WHERE (kind IN (SELECT kind FROM `aig-sonpo-data-x.cif_dm_masked_data`.chosen_keys) OR NOT EXISTS (SELECT 1 FROM `aig-sonpo-data-x.cif_dm_masked_data`.chosen_keys))
           AND (name NOT LIKE 'customer_number%'
@@ -2073,10 +2075,11 @@ kinds AS (  -- the kinds that this job makes: every one until a build's plan, el
 )
 -- A key is kept as the hash of its text, an INT64, as every join below moves it. Two texts with one hash put their
 -- blocks together, which lists more pairs for the model to score.
-SELECT k.kind, `aig-sonpo-data-x.cif_dm_masked_data`.key_hash(a.v || COALESCE(CHR(31) || b.v, '')) AS key, a.id,
-       a.same * IF(k.part_b IS NULL, 1, b.same) AS same
-FROM kinds AS k JOIN parts AS a ON a.part = k.part_a LEFT JOIN parts AS b ON b.part = k.part_b AND b.id = a.id
-WHERE k.part_b IS NULL OR b.id IS NOT NULL;
+SELECT k.kind, `aig-sonpo-data-x.cif_dm_masked_data`.key_hash(a.v || COALESCE(CHR(31) || b.v, '') || COALESCE(CHR(31) || c.v, '')) AS key, a.id,
+       a.same * IF(k.part_b IS NULL, 1, b.same) * IF(k.part_c IS NULL, 1, c.same) AS same
+FROM kinds AS k JOIN parts AS a ON a.part = k.part_a
+LEFT JOIN parts AS b ON b.part = k.part_b AND b.id = a.id LEFT JOIN parts AS c ON c.part = k.part_c AND c.id = a.id
+WHERE (k.part_b IS NULL OR b.id IS NOT NULL) AND (k.part_c IS NULL OR c.id IS NOT NULL);
 
 -- blocking_keys is the index: every record's keys. An update writes its batch's here, and a build does once it has its
 -- plan.
@@ -2096,7 +2099,7 @@ WHERE n > 1;
 -- (held). The gate may skip a big block, so a kind without one goes first. An update lists with the build's kinds: a
 -- bigger run has a lower prior, so fewer agreements reach v_keep_from. A lookup lists with every kind of the index.
 -- shortcut: a batch that brings the first records to hold two fields together may make pairs that share no key, and an
--- agreement that no key surely lists loses the pairs without the key that it likely shares. report.txt's COVERAGE names
+-- agreement that no key surely lists loses the pairs without the key that it likely shares. report.txt's KEY PLAN names
 -- those agreements.
 CREATE OR REPLACE TEMP TABLE key_plan AS
 WITH costs AS (SELECT kind, SUM(n - 1 - again) AS cost, MAX(n) >= v_oversized AS gated FROM blocks GROUP BY kind),
@@ -2358,9 +2361,9 @@ SELECT
   (SELECT t FROM counts AS t) AS counts, (SELECT ARRAY_AGG(t) FROM fields AS t) AS fields,
   (SELECT ARRAY_AGG(t) FROM scores AS t) AS scores, (SELECT ARRAY_AGG(t) FROM patterns AS t) AS patterns,
   (SELECT ARRAY_AGG(t) FROM kinds AS t) AS kinds, (SELECT ARRAY_AGG(t) FROM sizes AS t) AS sizes;
-CREATE OR REPLACE TABLE `aig-sonpo-data-x.cif_dm_masked_data`.method AS SELECT '6774711af6190641590fd73602527c71c342a7cbb2931680bd663857b426d51f' AS fingerprint;
+CREATE OR REPLACE TABLE `aig-sonpo-data-x.cif_dm_masked_data`.method AS SELECT '7aebfbda81b31462f4504866ce3b41abe9ffe6af89037239df3548bfe1581237' AS fingerprint;
 ELSE
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '6774711af6190641590fd73602527c71c342a7cbb2931680bd663857b426d51f', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '7aebfbda81b31462f4504866ce3b41abe9ffe6af89037239df3548bfe1581237', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- This file reads the columns of the source as the fields of a record. A deployment may keep its own mapping, in the
 -- same form. nayose reads only the columns below, and a column that a file lacks is read as missing (config.toml's
 -- [input]).
@@ -2790,7 +2793,8 @@ typos AS (
 ),
 parts AS (SELECT id, part, v, 1 AS same FROM plain UNION ALL SELECT id, part, v, IF(whole, made, NULL) FROM typos),
 kinds AS (  -- the kinds that this job makes: every one until a build's plan, else the index's
-  SELECT kind, SPLIT(name, ' + ')[OFFSET(0)] AS part_a, SPLIT(name, ' + ')[SAFE_OFFSET(1)] AS part_b
+  SELECT kind, SPLIT(name, ' + ')[OFFSET(0)] AS part_a, SPLIT(name, ' + ')[SAFE_OFFSET(1)] AS part_b,
+         SPLIT(name, ' + ')[SAFE_OFFSET(2)] AS part_c
   FROM (SELECT kind, name FROM UNNEST(`aig-sonpo-data-x.cif_dm_masked_data`.key_kinds()) AS name WITH OFFSET AS kind
         WHERE (kind IN (SELECT kind FROM `aig-sonpo-data-x.cif_dm_masked_data`.chosen_keys) OR NOT EXISTS (SELECT 1 FROM `aig-sonpo-data-x.cif_dm_masked_data`.chosen_keys))
           AND (name NOT LIKE 'customer_number%'
@@ -2799,10 +2803,11 @@ kinds AS (  -- the kinds that this job makes: every one until a build's plan, el
 )
 -- A key is kept as the hash of its text, an INT64, as every join below moves it. Two texts with one hash put their
 -- blocks together, which lists more pairs for the model to score.
-SELECT k.kind, `aig-sonpo-data-x.cif_dm_masked_data`.key_hash(a.v || COALESCE(CHR(31) || b.v, '')) AS key, a.id,
-       a.same * IF(k.part_b IS NULL, 1, b.same) AS same
-FROM kinds AS k JOIN parts AS a ON a.part = k.part_a LEFT JOIN parts AS b ON b.part = k.part_b AND b.id = a.id
-WHERE k.part_b IS NULL OR b.id IS NOT NULL;
+SELECT k.kind, `aig-sonpo-data-x.cif_dm_masked_data`.key_hash(a.v || COALESCE(CHR(31) || b.v, '') || COALESCE(CHR(31) || c.v, '')) AS key, a.id,
+       a.same * IF(k.part_b IS NULL, 1, b.same) * IF(k.part_c IS NULL, 1, c.same) AS same
+FROM kinds AS k JOIN parts AS a ON a.part = k.part_a
+LEFT JOIN parts AS b ON b.part = k.part_b AND b.id = a.id LEFT JOIN parts AS c ON c.part = k.part_c AND c.id = a.id
+WHERE (k.part_b IS NULL OR b.id IS NOT NULL) AND (k.part_c IS NULL OR c.id IS NOT NULL);
 
 -- blocking_keys is the index: every record's keys. An update writes its batch's here, and a build does once it has its
 -- plan.
@@ -3081,7 +3086,7 @@ END;
 CREATE OR REPLACE PROCEDURE `aig-sonpo-data-x.cif_dm_masked_data`.decide() OPTIONS (strict_mode = FALSE)
 BEGIN
 DECLARE v_given BOOL DEFAULT TRUE;
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '6774711af6190641590fd73602527c71c342a7cbb2931680bd663857b426d51f', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '7aebfbda81b31462f4504866ce3b41abe9ffe6af89037239df3548bfe1581237', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 -- The decide job: store people's decisions on pairs, and make the entities from them.
 --
 -- An entity is the records that match decisions connect, directly or through other records, and its ID is its smallest
@@ -3179,7 +3184,7 @@ END;
 
 CREATE OR REPLACE PROCEDURE `aig-sonpo-data-x.cif_dm_masked_data`.match(v_threshold FLOAT64) OPTIONS (strict_mode = FALSE)
 BEGIN
-SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '6774711af6190641590fd73602527c71c342a7cbb2931680bd663857b426d51f', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
+SELECT IF((SELECT fingerprint FROM `aig-sonpo-data-x.cif_dm_masked_data`.method) IS DISTINCT FROM '7aebfbda81b31462f4504866ce3b41abe9ffe6af89037239df3548bfe1581237', ERROR('the method, its values or the mapping changed since the run was built: this code would read its tables, and score its batches, otherwise; build the run again'), 0);
 
 CREATE OR REPLACE TABLE `aig-sonpo-data-x.cif_dm_masked_data`.open_pairs AS
 WITH

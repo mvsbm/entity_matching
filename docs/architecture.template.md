@@ -1341,7 +1341,7 @@ by a hash. A record's group is its postal area, or its name when it has no posta
 use come from all records. nayose counts them exactly where it can, and it estimates the others from pairs drawn at
 random.
 
-Nine **strict rules** keep a pair whatever its score. An example is two records with the same customer number and
+Twelve **strict rules** keep a pair whatever its score. An example is two records with the same customer number and
 a close name. A strict rule ignores a key value that 64 or more records share. People decide these pairs as they
 decide every other pair.
 

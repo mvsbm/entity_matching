@@ -107,8 +107,8 @@ Start the Jenkins job on main with `JOB` and `ARGS` (space-separated). Only the 
 | `lookup` | `--record ID`, or `COLUMN=VALUE` words (no spaces: Jenkins splits `ARGS` on them) | looks a record up. The answer holds records' values, so it goes to the table `nayose.looked_up` (`asked`, `asked_at`, `answer` as JSON), and the job prints only that it did. It refuses while a job runs (exit 75). Look up by `--record ID`: Jenkins keeps a build's `ARGS`, so typed values would stay with it |
 
 build and update print `report.txt`, which Jenkins archives. It holds no record's value. On BigQuery, report.txt has
-no section COLUMNS NOT MAPPED, and its section STEPS has one line for the whole job. It also leaves out SLOWEST
-STATEMENTS, which lists a job's ten slowest statements on DuckDB.
+no section COLUMNS NOT MAPPED, and its section STEPS has one line for the whole job. On DuckDB, STEPS also lists the ten
+slowest statements.
 
 A refusal, such as a decisions file with a bad row, fails the Jenkins build with BigQuery's error, which says what to
 fix. People put the input files in `in/`. In prod, the runtime account only reads them. In staging, it may also write

@@ -287,6 +287,26 @@ def test_the_keys_chosen_miss_no_pair_that_every_key_would_list(
     assert chosen.rows(at_the_floor) == every.rows(at_the_floor)
 
 
+def test_a_rule_finds_its_pair_in_a_crowd_that_shares_only_a_part_of_its_key(
+    population: Generated, tmp_path: Path
+) -> None:
+    """72 records hold one customer number. That is too many for the rule on the number and a close name, which leaves
+    such a key out, and too few for a dummy value. Two of them have one name, and the narrower rule finds them."""
+    records = population.df.assign(CIF_ID=[f"{10_000_000 + i // 9}" for i in range(len(population.df))])
+    records.loc[records.index[:72], "CIF_ID"] = "99999999"
+    names = [column for column in records.columns if "NAME" in column]
+    records.loc[records.index[[3, 60]], names] = None
+    records.loc[records.index[[3, 60]], "FULL_NAME_KANA"] = "コバヤカワ ヒデアキ"
+    records.to_parquet(tmp_path / "in.parquet", index=False)
+
+    engine = built(tmp_path / "in.parquet")
+
+    one, other = sorted(records["CONT_ID"].iloc[[3, 60]])
+    pair = "SELECT rule FROM scored_pairs WHERE id_l = @one AND id_r = @other"
+    assert engine.value("SELECT COUNT(*) FROM dummy_values") == 0, "the number is missing: nothing is tested"
+    assert engine.rows(pair, {"one": one, "other": other}) == [("customer_number + name",)]
+
+
 # ---------- an update ----------
 
 
