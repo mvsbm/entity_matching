@@ -265,6 +265,31 @@ def test_a_list_older_than_the_run_is_called_stale(page: Page, population_file: 
     assert page.ended()["listed"]["stale"]
 
 
+def test_a_run_of_another_version_can_only_be_built_again(page: Page, population_file: Path) -> None:
+    """Its tables may have other names, so the page reads none of them. People's decisions outlive the new build."""
+    page.answer(page.listed()[0], "match")
+    page.ask("apply")
+    page.ended()
+    engine = DuckDB(page.server.folder.run)
+    for sql in (
+        "UPDATE method SET fingerprint = 'another' WHERE TRUE",
+        "ALTER TABLE scored_pairs RENAME TO scored",
+        "ALTER TABLE entities RENAME TO gold",
+    ):
+        engine.con.execute(sql)
+    engine.close()
+
+    shown = page.ask("state")["run"]
+    refused = [page.call(name, dict(record="1", at_least=4)) for name in ("entity", "entities", "lookup", "save")]
+    page.ask("build", job="build", path=str(population_file), again=True)
+    built = page.ended()["run"]
+
+    assert shown == dict(records=built["records"], changed=method.CHANGED)
+    assert [(status, "build the run again" in answer["fix"]) for status, answer in refused] == [(400, True)] * 4
+    assert built["changed"] == ""
+    assert built["entities"] == built["records"] - 1, "the decision is kept"
+
+
 @pytest.mark.parametrize(("threshold", "said"), [("-9", "the run keeps the pairs from"), ("x", "no number of points")])
 def test_a_threshold_a_run_cannot_give_is_refused(page: Page, threshold: str, said: str) -> None:
     status, refused = page.call("list", dict(threshold=threshold))
