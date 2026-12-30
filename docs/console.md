@@ -169,6 +169,7 @@ Each message below comes from a job of nayose or from BigQuery. The table says w
 | `the method, its values or the mapping changed since the run was built` | A new `deploy.sql` was installed after the run was built. | Run `run.sql` again. |
 | `deploy: the last deploy did not finish; deploy again` | `deploy.sql` stopped partway. | Run `deploy.sql` again. |
 | `Query exceeded limit for bytes billed` | The job needed more bytes than the cap allows. | Raise the cap, and run the file again. |
+| `Not found: Table …new_decisions` | The dataset has no table of that name. | Load the decisions into a table named `new_decisions`. |
 | `new_decisions: a decision is match or no_match, not …` | A row of `new_decisions` has another decision. | Correct those rows or leave them empty, and load `new_decisions` again. |
 | `new_decisions: … IDs name no record of the run …` | An ID in `new_decisions` names no record, for example because it lost its leading zeros. | Give each ID as the run wrote it, with its leading zeros, and load `new_decisions` again. |
 

@@ -74,11 +74,14 @@ CREATE OR REPLACE TEMP FUNCTION key_kinds() AS ([
 ]);
 
 -- The strict rules: the pairs that share the parts of one are kept, whatever their points. After ~ stand the fields
--- that must be close (section 3). If several rules find a pair, the first one names it.
+-- that must be close (section 3). If several rules find a pair, the first one names it. A rule with more parts is not
+-- needless beside a wider one: a key that many records share is left out (pairs.sql), and the narrower key then still
+-- finds its pairs.
 CREATE OR REPLACE TEMP FUNCTION strict_rules() AS ([
-  'customer_number ~ name', 'customer_number + company', 'customer_number + phone',
-  'address_code + phone ~ name', 'address_code + phone ~ company', 'phone + address_start ~ name ~ address',
-  'name + address_code ~ phone', 'phone + postal_code ~ company', 'address_code + phone ~ given_name'
+  'customer_number + name', 'customer_number + company', 'customer_number + phone',
+  'name + address_code + phone', 'company + address_code + phone', 'given_name + address_code + phone',
+  'customer_number ~ name', 'address_code + phone ~ name', 'address_code + phone ~ company',
+  'phone + address_start ~ name ~ address', 'name + address_code ~ phone', 'phone + postal_code ~ company'
 ]);
 
 
@@ -221,9 +224,8 @@ CREATE OR REPLACE TEMP FUNCTION agreement_of(x ANY TYPE, y ANY TYPE) AS ([
 
 
 -- ==================== 3. The close tests of the strict rules ====================
--- A name is close within two edits, a company within one, and an address from a Jaro–Winkler similarity of 0.9. A
--- given name must be the same, and a phone is close at any level above different. A name compares its one-byte copies
--- if both have one, as they compare faster.
+-- A name is close within two edits, a company within one, and an address from a Jaro–Winkler similarity of 0.9. A phone
+-- is close at any level above different. A name compares its one-byte copies if both have one, as they compare faster.
 CREATE OR REPLACE TEMP FUNCTION near_name(x ANY TYPE, y ANY TYPE) AS (
   CASE
     WHEN x.name_folded IS NULL OR y.name_folded IS NULL THEN FALSE
@@ -254,7 +256,6 @@ CREATE OR REPLACE TEMP FUNCTION is_close(rule STRING, x ANY TYPE, y ANY TYPE) AS
        WHEN STRPOS(rule, '~ company') > 0 AND NOT near_company(x, y) THEN FALSE
        WHEN STRPOS(rule, '~ address') > 0 AND NOT near_address(x, y) THEN FALSE
        WHEN STRPOS(rule, '~ phone') > 0 AND phone_level(x, y) < 1 THEN FALSE
-       WHEN STRPOS(rule, '~ given_name') > 0 AND NOT COALESCE(x.given_name_folded = y.given_name_folded, FALSE) THEN FALSE
        ELSE TRUE END
 );
 

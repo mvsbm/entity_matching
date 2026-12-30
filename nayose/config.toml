@@ -69,7 +69,7 @@ most = 20          # the most entities a lookup shows
 
 [report]  # sql/report.sql, reporting.py
 sample_records = 10000  # records: FIELDS reads a sample of this many by hash, COLUMNS NOT MAPPED the input's first this many
-patterns_shown = 12     # PATTERNS BY SCORE shows each band's this many most common patterns of levels
+patterns_shown = 12     # AGREEMENTS shows each band's this many commonest ways to agree
 
 [report.looks]  # sql/report.sql, reporting.py: what each field's values look like, for FIELDS' "looks right" and
 # COLUMNS NOT MAPPED's "looks like" (RE2)

@@ -127,7 +127,8 @@ typos AS (
 ),
 parts AS (SELECT id, part, v, 1 AS same FROM plain UNION ALL SELECT id, part, v, IF(whole, made, NULL) FROM typos),
 kinds AS (  -- the kinds that this job makes: every one until a build's plan, else the index's
-  SELECT kind, SPLIT(name, ' + ')[OFFSET(0)] AS part_a, SPLIT(name, ' + ')[SAFE_OFFSET(1)] AS part_b
+  SELECT kind, SPLIT(name, ' + ')[OFFSET(0)] AS part_a, SPLIT(name, ' + ')[SAFE_OFFSET(1)] AS part_b,
+         SPLIT(name, ' + ')[SAFE_OFFSET(2)] AS part_c
   FROM (SELECT kind, name FROM UNNEST(key_kinds()) AS name WITH OFFSET AS kind
         WHERE (kind IN (SELECT kind FROM chosen_keys) OR NOT EXISTS (SELECT 1 FROM chosen_keys))
           AND (name NOT LIKE 'customer_number%'
@@ -136,10 +137,11 @@ kinds AS (  -- the kinds that this job makes: every one until a build's plan, el
 )
 -- A key is kept as the hash of its text, an INT64, as every join below moves it. Two texts with one hash put their
 -- blocks together, which lists more pairs for the model to score.
-SELECT k.kind, key_hash(a.v || COALESCE(CHR(31) || b.v, '')) AS key, a.id,
-       a.same * IF(k.part_b IS NULL, 1, b.same) AS same
-FROM kinds AS k JOIN parts AS a ON a.part = k.part_a LEFT JOIN parts AS b ON b.part = k.part_b AND b.id = a.id
-WHERE k.part_b IS NULL OR b.id IS NOT NULL;
+SELECT k.kind, key_hash(a.v || COALESCE(CHR(31) || b.v, '') || COALESCE(CHR(31) || c.v, '')) AS key, a.id,
+       a.same * IF(k.part_b IS NULL, 1, b.same) * IF(k.part_c IS NULL, 1, c.same) AS same
+FROM kinds AS k JOIN parts AS a ON a.part = k.part_a
+LEFT JOIN parts AS b ON b.part = k.part_b AND b.id = a.id LEFT JOIN parts AS c ON c.part = k.part_c AND c.id = a.id
+WHERE (k.part_b IS NULL OR b.id IS NOT NULL) AND (k.part_c IS NULL OR c.id IS NOT NULL);
 
 -- blocking_keys is the index: every record's keys. An update writes its batch's here, and a build does once it has its
 -- plan.
@@ -186,7 +188,7 @@ WHERE n > 1;
 -- (held). The gate may skip a big block, so a kind without one goes first. An update lists with the build's kinds: a
 -- bigger run has a lower prior, so fewer agreements reach @keep_from. A lookup lists with every kind of the index.
 -- shortcut: a batch that brings the first records to hold two fields together may make pairs that share no key, and an
--- agreement that no key surely lists loses the pairs without the key that it likely shares. report.txt's COVERAGE names
+-- agreement that no key surely lists loses the pairs without the key that it likely shares. report.txt's KEY PLAN names
 -- those agreements.
 -- when: NOT @lookup AND EXISTS (SELECT 1 FROM this_batch WHERE batch = 0)
 CREATE OR REPLACE TEMP TABLE key_plan AS

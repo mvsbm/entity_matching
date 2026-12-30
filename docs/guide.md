@@ -97,19 +97,21 @@ the others share no field, and their names don't look alike.
 
 ## 4. Recognize the near-certain pairs
 
-Nine **strict rules** keep a pair on strong evidence alone (`strict_rules()` in `definitions.sql`). A rule's name says
+Twelve **strict rules** keep a pair on strong evidence alone (`strict_rules()` in `definitions.sql`). A rule's name says
 what two records share, and after `~` which field must also be close:
 
 | Rule | What two records share |
 |---|---|
+| `customer_number + name`, `… + company`, `… + phone` | the customer number, and the name, the company or a phone |
+| `name + address_code + phone`, `company + …`, `given_name + …` | the address code and a phone, and the name, the company or the given name |
 | `customer_number ~ name` | the customer number, and a close name |
-| `customer_number + company`, `customer_number + phone` | the customer number, and the company or a phone |
-| `address_code + phone ~ name`, `… ~ company`, `… ~ given_name` | the address code and a phone, and a close name, a close company or the given name |
+| `address_code + phone ~ name`, `… ~ company` | the address code and a phone, and a close name or a close company |
 | `phone + address_start ~ name ~ address` | a phone, a close name and a close address |
 | `name + address_code ~ phone` | the name and the address code, and a phone at most one digit apart |
 | `phone + postal_code ~ company` | a phone and the postal code, and a close company |
 
-A rule ignores a value that 64 records or more hold. A rule doesn't merge either: it names the reason among the open
+A rule leaves out a key that 64 records or more share. The narrower rules then still find the pairs of theirs. A rule
+doesn't merge either: it names the reason among the open
 pairs, and keeps the pair whatever its points.
 
 ## 5. Weigh the evidence
