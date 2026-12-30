@@ -21,7 +21,7 @@ title: "Data-flow diagram: the actions of the Dataform workflow"
 ---
 flowchart LR
   C[check_columns] --> I[input_records] --> B[build]
-  D[deploy] --> B --> M[matched] --> K[nine checks]
+  D[deploy] --> B --> M[open_pairs] --> K[nine checks]
 ```
 
 | Action | What it does | Its SQL |
@@ -30,7 +30,7 @@ flowchart LR
 | `input_records` | It makes the table that nayose reads, with one row per `CONT_ID`. | `run.sql`, statement 2 |
 | `deploy` | It installs nayose's functions and jobs. | `deploy.sql` |
 | `build` | It builds the run, and it shows the counts and the size of the model's sample. | `run.sql`, statements 3 to 5 |
-| `matched` | It lists the open pairs, the highest first. | `run.sql`, statement 6 |
+| `open_pairs` | It lists the open pairs, the highest first. | `run.sql`, statement 6 |
 | `check_…` | Nine assertions check the finished run. | `checks.sql` |
 
 An action that fails stops the actions after it.

@@ -1,137 +1,90 @@
--- This file computes report.txt's numbers, which tell what the run holds and how its latest batch went. No number
--- holds a record's value. reporting.py sets them out as report.txt. O(N·F) for the fields' fill, and O(C) over the
--- batch's pairs.
+-- report.txt's numbers: what the run holds, and how its latest batch went. No number holds a record's value.
+-- reporting.py sets them out as a page. O(N·F) for the fields' fill, and O(C) over the batch's pairs.
 --
--- Reads: records, this_batch, set_aside, gold, decisions, cands, batch_scored (score.sql), key_blocks, planned_keys and
--- gated. reporting.report_text reads placeholders, model, fit and key_plan (score.sql) itself.
--- Values:
---   @looks      as JSON, the regular expression that each field's values look like (config.toml [report.looks],
---               and for company_name the legal forms)
---   @edges      the points at which each score band starts
---   @floor      the review floor, in points
---   @keep_from  the points from which the run keeps a pair ([score] keep_from)
---   @oversized  how many records make a block oversized
---   @sample_records, @patterns_shown   the records FIELDS samples, and the patterns each band shows (config.toml
---               [report])
--- Writes report, one row that reporting.report_text reads, here or after a BigQuery procedure: counts, one struct, and
--- the lists fields, scores, patterns, generators and entities, each of a struct per row. They are one statement, as
--- BigQuery computes the parts of a statement side by side, and waits over a second before each statement.
-
-
+-- Reads: records, this_batch, set_aside, entities, decisions, candidates, batch_pairs, blocks, chosen_keys and gated.
+-- Values: @look_fields and @looks (each field, and the regex that its values look like: config.toml's [report.looks]),
+--   @edges (the points at which each band starts), @floor (the review floor), @keep_from and @oversized (pairs.sql),
+--   @sample_records and @patterns_shown ([report]).
+-- Writes report, one row that reporting.py reads: counts, one struct, and the lists fields, scores, patterns, kinds and
+--   sizes. It is one statement, as BigQuery waits over a second before each one.
 CREATE OR REPLACE TEMP TABLE report AS
 WITH
--- counts holds one row of counts about the run, its latest batch, its entities, its oversized blocks, and each field's
--- filled records.
-counts AS (
-SELECT
-  (SELECT COUNT(*) FROM records) AS records,
-  (SELECT COUNT(*) FROM records WHERE batch = (SELECT batch FROM this_batch)) AS added,
-  (SELECT batch FROM this_batch) AS batch,
-  (SELECT COUNT(*) FROM set_aside) AS set_aside,
-  (SELECT COUNT(*) FROM cands) AS candidates,
-  (SELECT COUNT(*) FROM batch_scored) AS scored,
-  (SELECT COUNT(*) FROM batch_scored WHERE rule IS NOT NULL) AS ruled,
-  (SELECT COUNT(DISTINCT entity) FROM gold) AS entities,
-  (SELECT COUNT(*) FROM gold WHERE resolved_by = 'review') AS by_people,
-  (SELECT MAX(n) FROM (SELECT COUNT(*) AS n FROM gold GROUP BY entity)) AS largest,
-  (SELECT COUNT(*) FROM decisions WHERE latest) AS decided,
-  (SELECT COUNT(*) FROM gated WHERE verdict = 'listed') AS oversized_listed,
-  (SELECT COUNT(*) FROM gated WHERE verdict <> 'listed') AS oversized_skipped,
-  COUNT(full_name) AS full_name, COUNT(person_name) AS person_name, COUNT(given_name) AS given_name,
-  COUNT(company_name) AS company_name, COUNT(any_name) AS any_name, COUNT(address) AS address,
-  COUNT(address_code) AS address_code, COUNT(postal_code) AS postal_code, COUNT(prefecture) AS prefecture,
-  COUNT(town_code) AS town_code, COUNT(city) AS city, COUNT(phone) AS phone, COUNT(customer_id) AS customer_id,
-  COUNT(birth_date) AS birth_date
-FROM records
-),
-
--- fields describes each field on a sample of @sample_records records, chosen by hash so that the sample is the
--- same whatever the rows' order. It gives the share of a field's filled values that match its look, a regex
--- (looks_right), the share that its most common value holds (top_value), the share with no letter or digit
--- (no_letters), and the values' mean and longest length.
-sample AS (SELECT * FROM records ORDER BY er_hash(id) LIMIT @sample_records),
-sampled_values AS (  -- each sampled record's value (v) of each field, with the field's look
-  SELECT f.field, f.v, f.look FROM sample, UNNEST([
-    STRUCT('full_name' AS field, full_name AS v, JSON_VALUE(@looks, '$.full_name') AS look),
-    STRUCT('person_name', person_name, JSON_VALUE(@looks, '$.person_name')),
-    STRUCT('given_name', given_name, JSON_VALUE(@looks, '$.given_name')),
-    STRUCT('company_name', company_name, JSON_VALUE(@looks, '$.company_name')),
-    STRUCT('any_name', any_name, JSON_VALUE(@looks, '$.any_name')),
-    STRUCT('address', address, JSON_VALUE(@looks, '$.address')),
-    STRUCT('address_code', address_code, JSON_VALUE(@looks, '$.address_code')),
-    STRUCT('postal_code', postal_code, JSON_VALUE(@looks, '$.postal_code')),
-    STRUCT('prefecture', prefecture, JSON_VALUE(@looks, '$.prefecture')),
-    STRUCT('town_code', town_code, JSON_VALUE(@looks, '$.town_code')),
-    STRUCT('city', city, JSON_VALUE(@looks, '$.city')),
-    STRUCT('phone', phone, JSON_VALUE(@looks, '$.phone')),
-    STRUCT('customer_id', customer_id, JSON_VALUE(@looks, '$.customer_id')),
-    STRUCT('birth_date', birth_date, JSON_VALUE(@looks, '$.birth_date'))
+filled AS (  -- each field's first value in each record
+  SELECT r.id, f.field, f.v
+  FROM records AS r, UNNEST([
+    STRUCT('person_name' AS field, r.person_name AS v), STRUCT('given_name', r.given_name),
+    STRUCT('company_name', r.company_name), STRUCT('address', r.addresses[SAFE_OFFSET(0)]),
+    STRUCT('address_code', r.address_codes[SAFE_OFFSET(0)]), STRUCT('postal_code', r.postal_codes[SAFE_OFFSET(0)]),
+    STRUCT('phone', r.phones[SAFE_OFFSET(0)]), STRUCT('customer_number', r.customer_numbers[SAFE_OFFSET(0)]),
+    STRUCT('birth_date', r.birth_date)
   ]) AS f
 ),
-top AS (
-  SELECT field, MAX(n) / SUM(n) AS top_value
-  FROM (SELECT field, v, COUNT(*) AS n FROM sampled_values WHERE v IS NOT NULL GROUP BY field, v)
-  GROUP BY field
+counts AS (
+  SELECT
+    (SELECT COUNT(*) FROM records) AS records,
+    (SELECT COUNT(*) FROM records WHERE batch = (SELECT batch FROM this_batch)) AS added,
+    (SELECT batch FROM this_batch) AS batch, (SELECT COUNT(*) FROM set_aside) AS set_aside,
+    (SELECT COUNT(*) FROM candidates) AS candidates, (SELECT COUNT(*) FROM batch_pairs) AS kept,
+    (SELECT COUNT(*) FROM batch_pairs WHERE rule IS NOT NULL) AS ruled,
+    (SELECT COUNT(DISTINCT entity) FROM entities) AS entities,
+    (SELECT MAX(n) FROM (SELECT COUNT(*) AS n FROM entities GROUP BY entity)) AS largest,
+    (SELECT COALESCE(SUM(n), 0) FROM (SELECT COUNT(*) AS n FROM entities GROUP BY entity) WHERE n > 1) AS joined,
+    (SELECT COUNT(*) FROM decisions WHERE latest) AS decided,
+    (SELECT COUNT(*) FROM gated WHERE verdict = 'listed') AS big_listed,
+    (SELECT COUNT(*) FROM gated WHERE verdict <> 'listed') AS big_skipped
+),
+-- fields describes each field: how many records fill it, and on a sample by hash the share of its values that match its
+-- look, that its commonest value holds, and that hold no letter or digit, with the values' mean and longest length.
+sampled AS (
+  SELECT field, v, look, COUNT(*) OVER (PARTITION BY field, v) AS same
+  FROM filled JOIN (SELECT id FROM records ORDER BY er_hash(id) LIMIT @sample_records) USING (id)
+  JOIN (SELECT name AS field, @looks[OFFSET(i)] AS look FROM UNNEST(@look_fields) AS name WITH OFFSET AS i)
+    USING (field)
+  WHERE v IS NOT NULL
 ),
 fields AS (
-SELECT
-  field, AVG(CAST(REGEXP_CONTAINS(v, look) AS INT64)) AS looks_right,
-  ANY_VALUE(top.top_value) AS top_value, AVG(CAST(NOT REGEXP_CONTAINS(v, r'[\pL\pN]') AS INT64)) AS no_letters,
-  AVG(LENGTH(v)) AS length, MAX(LENGTH(v)) AS longest
-FROM sampled_values LEFT JOIN top USING (field)
-GROUP BY field
+  SELECT f.field, f.filled, s.* EXCEPT (field)
+  FROM (SELECT field, COUNT(v) AS filled FROM filled GROUP BY field) AS f
+  LEFT JOIN (SELECT field, AVG(CAST(REGEXP_CONTAINS(v, look) AS INT64)) AS looks_right,
+                    MAX(same) / COUNT(*) AS top_value,
+                    AVG(CAST(NOT REGEXP_CONTAINS(v, r'[\pL\pN]') AS INT64)) AS no_letters, AVG(LENGTH(v)) AS length,
+                    MAX(LENGTH(v)) AS longest
+             FROM sampled GROUP BY field) AS s USING (field)
 ),
-
--- scores counts the batch's pairs by band. A pair scored at @keep_from points or more is in band k if k of @edges are
--- at or below its points. Band -1 counts the rest of the batch's pairs, which scored below @keep_from. The batch's
--- pairs are its candidates, and the rules' pairs that no generator listed.
+-- scores counts the batch's pairs by band: a pair is in band k if k of @edges are at or below its points. Band -1 holds
+-- the pairs below @keep_from.
 scores AS (
-SELECT band, COUNT(*) AS pairs
-FROM (SELECT ARRAY_LENGTH(ARRAY(SELECT e FROM UNNEST(@edges) AS e WHERE e <= points)) AS band
-      FROM batch_scored WHERE points >= @keep_from)
-GROUP BY band
-UNION ALL
-SELECT -1, (SELECT COUNT(*) FROM cands)
-           + (SELECT COUNT(CASE WHEN generators IS NULL THEN 1 END) - COUNT(CASE WHEN points >= @keep_from THEN 1 END)
-              FROM batch_scored)
+  SELECT band, COUNT(*) AS pairs
+  FROM (SELECT ARRAY_LENGTH(ARRAY(SELECT e FROM UNNEST(@edges) AS e WHERE e <= points)) AS band
+        FROM batch_pairs WHERE points >= @keep_from)
+  GROUP BY band
+  UNION ALL
+  SELECT -1, (SELECT COUNT(*) FROM candidates)
+             + (SELECT COUNT(CASE WHEN found_by IS NULL THEN 1 END) - COUNT(CASE WHEN points >= @keep_from THEN 1 END)
+                FROM batch_pairs)
 ),
-
--- patterns splits the batch's pairs at @keep_from points or more into two bands, below the review floor
--- (@floor) and from it up. For each band it keeps the @patterns_shown most common patterns of levels, each with its
--- pairs and their mean points. It also gives the band's total pairs and how many patterns the band holds (patterns).
-levels_counted AS (
-  SELECT points >= @floor AS up, gamma_name, gamma_company, gamma_address, gamma_phone, gamma_cif, gamma_birth,
-         COUNT(*) AS n, AVG(points) AS mean_points
-  FROM batch_scored WHERE points >= @keep_from
-  GROUP BY up, gamma_name, gamma_company, gamma_address, gamma_phone, gamma_cif, gamma_birth
-),
+-- patterns holds the commonest agreements below the review floor and from it up, with the pairs and mean points of
+-- each.
 patterns AS (
-SELECT * FROM (
-  SELECT *, SUM(n) OVER (PARTITION BY up) AS total, COUNT(*) OVER (PARTITION BY up) AS patterns,
-         ROW_NUMBER() OVER (PARTITION BY up ORDER BY n DESC, mean_points DESC, gamma_name, gamma_company,
-                                                     gamma_address, gamma_phone, gamma_cif, gamma_birth) AS nth
-  FROM levels_counted
-) WHERE nth <= @patterns_shown
+  SELECT * FROM (
+    SELECT *, SUM(n) OVER (PARTITION BY up) AS total, COUNT(*) OVER (PARTITION BY up) AS patterns,
+           ROW_NUMBER() OVER (PARTITION BY up ORDER BY n DESC, mean_points DESC, TO_JSON_STRING(agreement)) AS nth
+    FROM (SELECT points >= @floor AS up, agreement, COUNT(*) AS n, AVG(points) AS mean_points
+          FROM batch_pairs WHERE points >= @keep_from GROUP BY up, agreement)
+  ) WHERE nth <= @patterns_shown
 ),
-
--- generators describes each generator that the run uses. pairs counts the candidates its keys listed, each
--- pair once, even if a deletion generator listed the pair through several of its deletions. largest is the size of
--- its largest block that holds a batch record, and oversized counts its blocks of @oversized records or more.
-listing AS (SELECT name, COUNT(*) AS pairs FROM cands, UNNEST(SPLIT(generators, '+')) AS name GROUP BY name),
-blocks AS (
-  SELECT g, MAX(n) AS largest, COUNT(DISTINCT CASE WHEN n >= @oversized THEN key END) AS oversized
-  FROM key_blocks WHERE g IN (SELECT g FROM planned_keys) GROUP BY g
+-- kinds describes each kind of key: the pairs it lists, its largest block and its big blocks.
+kinds AS (
+  SELECT i AS kind, name, COALESCE(p.pairs, 0) AS pairs, COALESCE(b.largest, 0) AS largest, COALESCE(b.big, 0) AS big
+  FROM UNNEST(key_kinds()) AS name WITH OFFSET AS i
+  LEFT JOIN (SELECT name, COUNT(*) AS pairs FROM candidates, UNNEST(SPLIT(found_by, ', ')) AS name GROUP BY name) AS p
+    USING (name)
+  LEFT JOIN (SELECT kind, MAX(n) AS largest, COUNT(DISTINCT CASE WHEN n >= @oversized THEN key END) AS big
+             FROM blocks WHERE kind < 100 GROUP BY kind) AS b ON b.kind = i
+  WHERE i IN (SELECT kind FROM chosen_keys) OR (SELECT batch FROM this_batch) = 0
 ),
-generators AS (
-SELECT gen.g, gen.name, COALESCE(ls.pairs, 0) AS pairs, COALESCE(b.largest, 0) AS largest,
-       COALESCE(b.oversized, 0) AS oversized
-FROM UNNEST(key_generators()) AS gen LEFT JOIN listing AS ls ON ls.name = gen.name LEFT JOIN blocks AS b ON b.g = gen.g
-WHERE gen.g IN (SELECT g FROM planned_keys) OR (SELECT batch FROM this_batch) = 0
-),
-
--- entities counts the entities of each size.
-entities AS (SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM gold GROUP BY entity) GROUP BY n)
+sizes AS (SELECT n AS size, COUNT(*) AS entities FROM (SELECT COUNT(*) AS n FROM entities GROUP BY entity) GROUP BY n)
 SELECT
   (SELECT t FROM counts AS t) AS counts, (SELECT ARRAY_AGG(t) FROM fields AS t) AS fields,
   (SELECT ARRAY_AGG(t) FROM scores AS t) AS scores, (SELECT ARRAY_AGG(t) FROM patterns AS t) AS patterns,
-  (SELECT ARRAY_AGG(t) FROM generators AS t) AS generators, (SELECT ARRAY_AGG(t) FROM entities AS t) AS entities;
+  (SELECT ARRAY_AGG(t) FROM kinds AS t) AS kinds, (SELECT ARRAY_AGG(t) FROM sizes AS t) AS sizes;

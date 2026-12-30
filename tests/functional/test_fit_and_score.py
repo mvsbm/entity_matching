@@ -1,4 +1,4 @@
-"""Stages 2 and 3 on the generated customers (fit.sql, score.sql): the model learned, the keys chosen, and each pair's
+"""Stages 2 and 3 on the generated customers (model.sql, pairs.sql): the model learned, the keys chosen, and each pair's
 levels and points."""
 
 import copy
@@ -10,9 +10,9 @@ import pandas as pd
 import pyarrow.parquet as pq
 import pytest
 
-import nayose
 from nayose import method, plan_keys
 from nayose.engines import DuckDB
+from nayose.run import Run
 from scripts import generate
 from scripts.generate import Generated
 from tests.helpers import check_recorded, short_hash
@@ -21,9 +21,9 @@ from tests.helpers import check_recorded, short_hash
 def built(*files: Path) -> DuckDB:
     """Return a run built on the first file, then updated with each of the others."""
     engine = DuckDB()
-    nayose.build(engine, [files[0]])
+    Run(engine).build([files[0]])
     for batch in files[1:]:
-        nayose.update(engine, [batch])
+        Run(engine).update([batch])
     return engine
 
 
@@ -59,14 +59,14 @@ def test_the_model_learned_is_the_recorded_one(
     population_file: Path, monkeypatch: pytest.MonkeyPatch, name: str, sizes: dict[str, int]
 ) -> None:
     """Once from every record and pair, and once from samples of them, which the hash draws."""
-    configure(monkeypatch, "fit", **sizes)
+    configure(monkeypatch, "model", **sizes)
     engine = DuckDB()
-    nayose.records(engine, [population_file])
+    Run(engine).read([population_file])
 
-    nayose.fit(engine)
+    Run(engine).learn()
 
     notes = json.loads(engine.value("SELECT notes FROM fit"))
-    levels = engine.rows("SELECT comparison, label, m, u, file_m, file_u FROM model ORDER BY comparison, gamma")
+    levels = engine.rows("SELECT comparison, words, m, u, file_m, file_u FROM model ORDER BY comparison, level")
     learned = dict(
         levels=levels,
         fit=engine.rows("SELECT probability, fit_records FROM fit")[0],
@@ -78,15 +78,16 @@ def test_the_model_learned_is_the_recorded_one(
 def test_a_field_no_record_fills_weighs_nothing(population: Generated, tmp_path: Path) -> None:
     """Its comparison has nothing to count and nothing to learn from."""
     path = tmp_path / "in.parquet"
-    population.df.assign(BIRTH_DATE=None, CIF_ID=None).to_parquet(path, index=False)
+    population.df.assign(BIRTH_DT=None, CIF_ID=None).to_parquet(path, index=False)
 
     engine = built(path)
 
     heaviest = engine.rows(
-        "SELECT comparison, MAX(ABS(bits)) FROM model WHERE comparison IN ('birth', 'cif') GROUP BY comparison"
+        "SELECT comparison, MAX(ABS(bits)) FROM model WHERE comparison IN ('birth date', 'customer number') "
+        "GROUP BY comparison"
     )
-    assert dict(heaviest) == {"birth": 0.0, "cif": 0.0}
-    assert engine.value("SELECT COUNT(*) FROM gold") == len(population.df)
+    assert dict(heaviest) == {"birth date": 0.0, "customer number": 0.0}
+    assert engine.value("SELECT COUNT(*) FROM entities") == len(population.df)
 
 
 @pytest.fixture(scope="module")
@@ -99,28 +100,29 @@ def lists_file(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def test_the_pairs_that_share_a_value_are_counted_as_they_compare(lists_file: Path) -> None:
-    """fit.sql counts them from each value's records, so a pair that shares several values must not count twice. The
+    """model.sql counts them from each value's records, so a pair that shares several values must not count twice. The
     comparisons test a pair at a time."""
     engine = DuckDB()
-    nayose.records(engine, [lists_file])
+    Run(engine).read([lists_file])
 
-    nayose.fit(engine)
+    Run(engine).learn()
 
     counted: dict[str, int] = dict(
         engine.rows(
             "SELECT comparison, pairs FROM u_counted WHERE scope = 'file' "
-            "AND (comparison, label) IN (('phone', 'exact'), ('cif', 'exact'), ('address', 'same address'))"
+            "AND (comparison, level) IN (('phone', 2), ('customer number', 2), ('address', 3))"
         )
     )
     compared = engine.rows(
-        "SELECT COUNT(CASE WHEN gamma_phone(x, y) = 2 THEN 1 END), COUNT(CASE WHEN gamma_cif(x, y) = 2 THEN 1 END), "
-        "COUNT(CASE WHEN gamma_address(x, y) = 3 THEN 1 END) FROM compared AS x JOIN compared AS y ON x.id < y.id"
+        "SELECT COUNT(CASE WHEN phone_level(x, y) = 2 THEN 1 END), "
+        "COUNT(CASE WHEN customer_number_level(x, y) = 2 THEN 1 END), "
+        "COUNT(CASE WHEN address_level(x, y) = 3 THEN 1 END) FROM compared AS x JOIN compared AS y ON x.id < y.id"
     )
     twice = engine.value(
         "SELECT COUNT(*) FROM (SELECT x.id FROM compared AS x JOIN compared AS y ON x.id < y.id, "
         "UNNEST(x.phones) AS p WHERE p IN UNNEST(y.phones) GROUP BY x.id, y.id HAVING COUNT(*) > 1)"
     )
-    assert (counted["phone"], counted["cif"], counted["address"]) == compared[0]
+    assert (counted["phone"], counted["customer number"], counted["address"]) == compared[0]
     assert twice > 0
 
 
@@ -138,9 +140,9 @@ def test_two_records_phones_compare_at_the_level_of_their_closest_numbers(
     one: list[str], other: list[str], level: int
 ) -> None:
     engine = DuckDB()
-    nayose.stage(engine, "functions")
+    Run(engine).stage("definitions")
 
-    said = engine.con.execute("SELECT gamma_phone({'phones': ?::VARCHAR[]}, {'phones': ?::VARCHAR[]})", [one, other])
+    said = engine.con.execute("SELECT phone_level({'phones': ?::VARCHAR[]}, {'phones': ?::VARCHAR[]})", [one, other])
 
     assert said.fetchall() == [(level,)]
 
@@ -152,7 +154,7 @@ def test_the_order_of_a_record_s_lists_changes_no_score(lists_file: Path, tmp_pa
     turned.to_parquet(tmp_path / "turned.parquet", index=False)
 
     scores = [
-        built(path).rows("SELECT id_l, id_r, ROUND(points, 6), rule FROM scored ORDER BY id_l, id_r")
+        built(path).rows("SELECT id_l, id_r, ROUND(points, 6), rule FROM scored_pairs ORDER BY id_l, id_r")
         for path in (lists_file, tmp_path / "turned.parquet")
     ]
 
@@ -174,8 +176,8 @@ def test_a_pair_is_found_by_any_value_that_both_records_hold(lists_file: Path, t
 
     engine = built(tmp_path / "in.parquet")
 
-    found = engine.rows("SELECT gamma_phone, gamma_address FROM scored WHERE id_l = 'one' AND id_r = 'two'")
-    assert found == [(2, 3)]
+    found = engine.rows("SELECT agreement FROM scored_pairs WHERE id_l = 'one' AND id_r = 'two'")
+    assert found == [([6, -1, 3, 2, -1, -1],)]
 
 
 # ---------- the points of a shared home ----------
@@ -196,11 +198,40 @@ def test_a_phone_and_an_address_count_once_where_the_names_differ(
     name: int, company: int, address: float, phone: float, twice: float
 ) -> None:
     engine = DuckDB()
-    nayose.stage(engine, "functions")
+    Run(engine).stage("definitions")
 
-    said = engine.con.execute("SELECT home_bits(?, ?, ?::DOUBLE, ?::DOUBLE)", [name, company, address, phone])
+    bits = [0.0] * 60
+    bits[20 + 2], bits[30 + 2] = address, phone  # what an address and a phone at level 1 weigh
+    (made,) = [sql for sql in method.stage_statements("pairs") if "FUNCTION home_bits" in sql]
+    engine.run(made)
+
+    said = engine.con.execute("SELECT home_bits(?::BIGINT[], ?::DOUBLE[])", [[name, company, 1, 1, -1, -1], bits])
 
     assert said.fetchall() == [(twice,)]
+
+
+@pytest.mark.parametrize(
+    ("agreement", "given_names", "marked"),
+    [
+        ([3, -1, 0, 2, -1, -1], ("タロウ", "ハナコ"), True),  # a phone in common, and another given name
+        ([6, -1, 3, 0, -1, 0], ("タロウ", "タロウ"), True),  # one name and one address, and another birth date
+        ([3, -1, 3, 2, -1, -1], ("タロウ", "タロオ"), False),  # a typo in the given name
+        ([6, -1, 3, 2, -1, 2], ("タロウ", None), False),  # a given name that one side lacks says nothing
+        ([3, -1, 1, 1, -1, -1], ("タロウ", "ハナコ"), False),  # no home in common
+    ],
+)
+def test_a_pair_that_may_be_two_people_of_one_home_is_marked(
+    agreement: list[int], given_names: tuple[str, str | None], marked: bool
+) -> None:
+    engine = DuckDB()
+    Run(engine).stage("definitions")
+    (made,) = [sql for sql in method.stage_statements("review") if "FUNCTION in_one_home" in sql]
+    engine.run(made)
+    x, y = ({"given_name_folded": name, "name_reading": f"ヤマダ{name or 'タロウ'}"} for name in given_names)
+
+    said = engine.con.execute("SELECT in_one_home(?::BIGINT[], ?, ?)", [agreement, x, y])
+
+    assert said.fetchall() == [(marked,)]
 
 
 # ---------- the points of a name ----------
@@ -210,22 +241,24 @@ def test_a_rarer_name_weighs_more(population_file: Path) -> None:
     engine = built(population_file)
 
     twice, thrice, often = (
-        engine.value("SELECT name_bits(6, @n, w) FROM level_bits AS w", {"n": n}) for n in (2, 3, 50)
+        engine.value("SELECT rarity_bits([6], @n, w) FROM weights AS w", {"n": n}) for n in (2, 3, 50)
     )
 
     assert twice > thrice > often
-    assert engine.value("SELECT COUNT(*) FROM scored WHERE gamma_name = 6") > 0, "no pair of one name to weigh"
+    assert engine.value("SELECT COUNT(*) FROM scored_pairs WHERE agreement[OFFSET(0)] = 6") > 0, (
+        "no pair of one name to weigh"
+    )
 
 
 def test_the_names_weights_average_to_the_level_s(population_file: Path) -> None:
     """A name that n of the named records hold has u = (n − 1) / (named − 1). Weighed by its n records, the names' u
-    average to the level's, which fit.sql counts on the file: rarity shifts weight between names and adds none."""
+    average to the level's, which model.sql counts on the file: rarity shifts weight between names and adds none."""
     engine = built(population_file)
-    level = engine.value("SELECT bits FROM model WHERE comparison = 'name' AND gamma = 6")
+    level = engine.value("SELECT bits FROM model WHERE comparison = 'name' AND level = 6")
     named = engine.value("SELECT SUM(n) FROM name_counts")
 
     weights = engine.rows(
-        "SELECT n, name_bits(6, n, w) FROM name_counts CROSS JOIN level_bits AS w WHERE n > 1",
+        "SELECT n, w.bits[OFFSET(7)] + rarity_bits([6], n, w) FROM name_counts CROSS JOIN weights AS w WHERE n > 1",
     )
 
     assert sum(n * 2 ** (level - bits) for n, bits in weights) / named == pytest.approx(1, abs=1e-9)
@@ -238,11 +271,15 @@ def test_the_keys_chosen_miss_no_pair_that_every_key_would_list(
     population_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """plan_keys.py leaves a key out only where a cheaper one surely lists its pairs. A wrong claim of what two records
-    share (score.sql's key_generators and level_atoms) loses pairs, which listing by every key finds."""
-    configure(monkeypatch, "score", keep_from=4.0, search_floor=4.0)  # a floor that leaves some keys out, on this file
-    at_the_floor = "SELECT id_l, id_r, points FROM scored WHERE points >= 4 OR rule IS NOT NULL ORDER BY id_l, id_r"
+    share (definitions.sql's levels) loses pairs, which listing by every key finds."""
+    configure(monkeypatch, "pairs", keep_from=4.0, search_floor=4.0)  # a floor that leaves some keys out, on this file
+    at_the_floor = (
+        "SELECT id_l, id_r, points FROM scored_pairs WHERE points >= 4 OR rule IS NOT NULL ORDER BY id_l, id_r"
+    )
     chosen = built(population_file)
-    monkeypatch.setattr(plan_keys, "plan", lambda given: json.dumps(dict(kept=json.loads(given)["generators"])))
+    monkeypatch.setattr(
+        plan_keys, "plan", lambda given: json.dumps(dict(kept=[x["kind"] for x in json.loads(given)["kinds"]]))
+    )
 
     every = built(population_file)
 
@@ -264,7 +301,7 @@ class Updated(NamedTuple):
 @pytest.fixture(scope="module")
 def updated(population: Generated, tmp_path_factory: pytest.TempPathFactory) -> Updated:
     """Return a run whose update made two of its records again: they share the phone 4321, and the batch brings 70 more
-    records of it, which makes it a placeholder."""
+    records of it, which makes it a dummy value."""
     folder, half = tmp_path_factory.mktemp("updated"), len(population.df) // 2
     first, rest = population.df.iloc[:half].copy(), population.df.iloc[half:]
     first.loc[first.index[:2], "PHONE_NUM_4"] = "4321"
@@ -276,66 +313,55 @@ def updated(population: Generated, tmp_path_factory: pytest.TempPathFactory) -> 
     return Updated(engine, folder / "every.parquet", list(first["CONT_ID"].head(2)))
 
 
-def test_an_update_makes_a_record_again_where_a_value_of_it_became_a_placeholder(updated: Updated) -> None:
-    phones = updated.engine.rows("SELECT phone FROM records WHERE id IN UNNEST(@ids)", {"ids": updated.made_again})
+def test_an_update_makes_a_record_again_where_a_value_of_it_became_a_dummy_value(updated: Updated) -> None:
+    phones = updated.engine.rows("SELECT phones FROM records WHERE id IN UNNEST(@ids)", {"ids": updated.made_again})
 
-    assert phones == [(None,), (None,)]
+    assert phones == [([],), ([],)]
 
 
 def test_an_update_makes_only_the_keys_its_build_chose(updated: Updated) -> None:
     engine = updated.engine
 
-    made = engine.rows("SELECT DISTINCT g FROM every_key JOIN records USING (id) WHERE batch = 1")
+    made = engine.rows("SELECT DISTINCT kind FROM blocking_keys JOIN records USING (id) WHERE batch = 1 AND kind < 100")
 
-    planned = engine.rows("SELECT g FROM planned_keys")
+    planned = engine.rows("SELECT kind FROM chosen_keys")
     assert set(made) <= set(planned)
-    assert len(planned) < engine.value("SELECT ARRAY_LENGTH(key_generators())"), (
-        "no key was left out: nothing is tested"
-    )
+    assert len(planned) < engine.value("SELECT ARRAY_LENGTH(key_kinds())"), "no key was left out: nothing is tested"
 
 
 def test_the_index_holds_the_keys_that_a_lookup_of_one_field_needs(updated: Updated) -> None:
     """A build that lists no pairs by the name alone would otherwise answer nothing to a lookup of a name."""
     index = updated.engine.rows(
-        "SELECT gen.name, p.lists, (SELECT COUNT(*) FROM every_key AS k WHERE k.g = p.g) > 0 "
-        "FROM planned_keys AS p JOIN UNNEST(key_generators()) AS gen ON gen.g = p.g"
+        "SELECT key_kinds()[OFFSET(c.kind)], c.lists, "
+        "(SELECT COUNT(*) FROM blocking_keys AS k WHERE k.kind = c.kind) > 0 "
+        "FROM chosen_keys AS c"
     )
 
     held = {name for name, _, has_keys in index if has_keys}
-    assert {"name", "company", "birth", "phone"} <= held
+    assert {"name", "company", "birth_date", "phone"} <= held
     assert not all(lists for _, lists, _ in index), "every key of the index lists pairs: nothing is tested"
 
 
 def test_an_update_leaves_the_key_index_of_a_build_of_every_record(
     updated: Updated, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    chosen = {g for (g,) in updated.engine.rows("SELECT g FROM planned_keys")}
-
-    def the_same_keys(given: str) -> str:
-        return json.dumps(dict(kept=[key for key in json.loads(given)["generators"] if key["g"] in chosen]))
-
-    monkeypatch.setattr(plan_keys, "plan", the_same_keys)
+    chosen = [kind for (kind,) in updated.engine.rows("SELECT kind FROM chosen_keys")]
+    monkeypatch.setattr(plan_keys, "plan", lambda given: json.dumps(dict(kept=chosen)))
 
     whole = built(updated.every_record)
 
-    for table in ("every_key", "rule_keys"):
-        index = f"SELECT * FROM {table} ORDER BY ALL"
-        assert updated.engine.con.execute(index).fetchall() == whole.con.execute(index).fetchall(), table
+    index = "SELECT * FROM blocking_keys ORDER BY ALL"
+    assert updated.engine.con.execute(index).fetchall() == whole.con.execute(index).fetchall()
 
 
 def test_each_pair_s_levels_are_those_its_records_give_now(updated: Updated) -> None:
     """A pair of a record made again is scored again, and the pair as it was doesn't stay beside it."""
-    comparisons = ["name", "company", "address", "phone", "cif", "birth"]
-
-    pairs = updated.engine.frame(
-        "SELECT s.*, name_level(x, y, name_score(x, y)) AS name, gamma_company(x, y) AS company, "
-        "gamma_address(x, y) AS address, gamma_phone(x, y) AS phone, gamma_cif(x, y) AS cif, "
-        "gamma_birth(x, y) AS birth "
-        "FROM scored AS s JOIN compared AS x ON x.id = s.id_l JOIN compared AS y ON y.id = s.id_r"
+    pairs = updated.engine.rows(
+        "SELECT s.id_l, s.id_r, s.agreement, agreement_of(x, y) "
+        "FROM scored_pairs AS s JOIN compared AS x ON x.id = s.id_l JOIN compared AS y ON y.id = s.id_r"
     )
 
-    of_those_made_again = pairs[pairs["id_l"].isin(updated.made_again) | pairs["id_r"].isin(updated.made_again)]
-    assert set(of_those_made_again["gamma_phone"]) == {-1}, "a placeholder is read as missing"
-    assert not pairs.duplicated(["id_l", "id_r"]).any()
-    for name in comparisons:
-        assert pairs[f"gamma_{name}"].tolist() == pairs[name].tolist(), name
+    phones = {agreement[3] for *ids, agreement, _ in pairs if set(ids) & set(updated.made_again)}
+    assert phones == {-1}, "a dummy value is read as missing"
+    assert len({(left, right) for left, right, *_ in pairs}) == len(pairs)
+    assert [stored for *_, stored, _ in pairs] == [now for *_, now in pairs]

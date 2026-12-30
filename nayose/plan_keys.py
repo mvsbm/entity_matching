@@ -1,6 +1,6 @@
-"""Stage 3, score: choose the generators whose keys list the pairs.
+"""Stage 3, pairs: choose the kinds of key that list the pairs.
 
-plan() is a pure function, JSON in and JSON out, using the standard library only. score.sql calls it as plan_keys, on
+plan() is a pure function, JSON in and JSON out, using the standard library only. pairs.sql calls it as plan_keys, on
 BigQuery as a Python UDF (procedures.functions) and on DuckDB alike. It is a module of its own, apart from
 fit_model.py, as BigQuery takes a function's body of 32,768 bytes at most and the deploy sends a module whole.
 """
@@ -13,42 +13,37 @@ import typing
 from collections.abc import Iterable
 
 Atoms = frozenset[str]  # what a pair shares, atom by atom
-Level = tuple[str, int]  # a comparison and one of its levels, by its gamma
-Given = dict[str, typing.Any]  # a JSON object that score.sql gives
+Level = tuple[str, int]  # a comparison and one of its levels
+Given = dict[str, typing.Any]  # a JSON object that pairs.sql gives
 NOTHING: list[tuple[Atoms, Atoms]] = [(frozenset(), frozenset())]  # a level whose pairs share nothing
 
 
 class Case(typing.NamedTuple):
-    """A pattern of levels that reaches the floor (one variant of it), and the keys that list its pairs."""
+    """An agreement that reaches the floor (one way of it), and the kinds of key that list its pairs."""
 
     pattern: int  # its number
     points: float
     levels: tuple[str, ...]
-    surely: tuple[str, ...]  # the generators that surely list it, the cheapest first
+    surely: tuple[str, ...]  # the kinds that surely list it, the cheapest first
     maybe: tuple[str, ...]  # those that only likely do
     best: tuple[str, ...]  # those to choose from: of the sure ones those without a gated block, else all, else maybe
 
 
 def plan(given: str) -> str:
-    """Return, as JSON, the generators a score lists pairs with, and what the pairs at its floor share.
+    """Return, as JSON, the kinds of key that a run lists its pairs with, and which agreements they leave uncertain.
 
-    `given` is score.sql's key_plan. It holds the model's levels (comparison, gamma, label, bits), prior_bits at the
-    run's size and the floor (@keep_from). It holds each generator (g, its position) with its cost (the pairs its blocks
-    hold), whether any of its blocks is gated, and its parts (what two records that share one of its keys share). It
-    holds each level's atoms in the parts' words (level_atoms: what every pair at the level shares, sure, and what most
-    do, likely). And held has a row for each set of fields that records hold together: TRUE for each comparison whose
-    field they hold, and their number n.
-    A pattern, one level of each comparison, reaches the floor if the prior and its levels' bits do (cases_of). A
-    generator surely lists a case if all its parts are among the case's sure atoms, and likely lists it if they are
-    among its sure and likely atoms. The plan keeps the cheapest set of generators that surely lists every case that
-    any generator surely lists, and likely lists the others that one likely does (cheapest_set). The gate may skip a
-    block, so a generator with a gated block counts for a case only where no other surely lists it. Every other
-    generator is left out, as what it would list, the kept ones list. A floor reached by fewer patterns, as in a bigger
-    run, leaves out more.
-    O(P·V·G) for P patterns (at most 10,240), V variants and G generators, and O(G²·C) for C cases in the set's search.
-    """
+    `given` is pairs.sql's key_plan. It holds the comparisons, their levels (levels(): shares says which parts of a key
+    the pairs at a level have in common), and the model as weights has it: bits, name_most and prior_bits at the run's
+    size, and the floor (@keep_from). It holds each kind of key with its number, its cost (the pairs its blocks hold)
+    and whether any of its blocks is gated. And held has each agreement of a record with itself, with the records that
+    have it: -1 says that the record can't be compared there. An agreement, one level of each comparison, reaches the
+    floor if the prior and its levels' bits do (cases_of). A kind surely lists a case if the case's pairs surely share
+    all its parts, and likely lists it if they nearly all do. The plan keeps the cheapest kinds that surely list every
+    case that any kind surely lists, and likely list the others (cheapest_set). The gate may skip a block, so a kind
+    with a gated block counts for a case only where no other surely lists it. O(P·V·G) for P agreements (at most
+    10,240), V variants and G kinds, and O(G²·C) for C cases in the set's search."""
     given_plan = json.loads(given)
-    cost = {x["name"]: x["cost"] for x in given_plan["generators"]}
+    cost = {x["name"]: x["cost"] for x in given_plan["kinds"]}
     cases = cases_of(given_plan, sorted(cost, key=lambda n: (cost[n], n)))
     kept = cheapest_set({c.best for c in cases if c.best}, cost)
     unsure = [c for c in cases if not c.surely]
@@ -56,7 +51,7 @@ def plan(given: str) -> str:
     likely_only = sorted({(c.points, c.levels, c.maybe) for c in unsure if c.maybe}, key=lambda x: (-x[0], x[1:]))
     return json.dumps(
         dict(
-            kept=[x for x in given_plan["generators"] if x["name"] in kept],
+            kept=[x["kind"] for x in given_plan["kinds"] if x["name"] in kept],
             left_out=[n for n in sorted(cost, key=lambda n: (-cost[n], n)) if n not in kept],
             patterns=len({c.pattern for c in cases}),
             lists={n: len({c.pattern for c in cases if n in c.best}) for n in kept},
@@ -67,27 +62,27 @@ def plan(given: str) -> str:
 
 
 def cases_of(given_plan: Given, cheapest_first: list[str]) -> list[Case]:
-    """Return the patterns of levels that reach the floor, each with the generators that list its pairs.
+    """Return the agreements that reach the floor, each with the kinds of key that list its pairs.
 
-    A pattern that compares fields no two records hold together is left out, as no pair can have it. A level with
-    variants (address's same address: the code's or the address's equality) gives a case for each.
+    An agreement that compares fields no two records hold together is left out, as no pair can have it. A level that is
+    reached in two ways (the same address: by its code or by its street) gives a case for each.
     """
-    bits = {(lv["comparison"], lv["gamma"]): lv["bits"] for lv in given_plan["model"]}
-    labels = {(lv["comparison"], lv["gamma"]): lv["label"] for lv in given_plan["model"]}
-    order = list(dict.fromkeys(lv["comparison"] for lv in given_plan["model"]))
-    levels = [[-1, *sorted(g for c, g in bits if c == name)] for name in order]
+    order = given_plan["comparisons"]
+    bits = {(c, i % 10 - 1): b for i, b in enumerate(given_plan["bits"]) for c in [order[i // 10]]}
+    bits["name", 6] = given_plan["name_most"]  # at its most, as only two records hold the name
+    words = {(lv["comparison"], lv["level"]): lv["words"] for lv in given_plan["levels"]}
     atoms = atoms_of(given_plan["levels"], bits)
-    parts = {x["name"]: frozenset(x["parts"]) for x in given_plan["generators"]}
-    gated = {x["name"] for x in given_plan["generators"] if x["gated"]}
+    parts = {x["name"]: frozenset(x["name"].split(" + ")) for x in given_plan["kinds"]}
+    gated = {x["name"] for x in given_plan["kinds"] if x["gated"]}
     possible = fields_together(given_plan["held"], order)
     cases = []
-    for pattern, combo in enumerate(itertools.product(*levels)):
+    for pattern, combo in enumerate(itertools.product(*([-1, *sorted(g for c, g in words if c == n)] for n in order))):
         at = {c: g for c, g in zip(order, combo, strict=True) if g >= 0}  # each comparison with its level
         weights = {c: bits[c, g] for c, g in at.items()}
         points = given_plan["prior_bits"] + sum(weights.values())
         if points < given_plan["floor"] or frozenset(at) not in possible:
             continue
-        shown = tuple(f"{c} {labels[c, g]}" for c, g in at.items())
+        shown = tuple(f"{c}: {words[c, g]}" for c, g in at.items())
         for variant in itertools.product(*(atoms.get(level, NOTHING) for level in at.items())):
             sure = with_conditions(frozenset().union(*(s for s, _ in variant)), at, weights)
             likely = sure | with_conditions(frozenset().union(*(lk for _, lk in variant)), at, weights)
@@ -98,28 +93,32 @@ def cases_of(given_plan: Given, cheapest_first: list[str]) -> list[Case]:
     return cases
 
 
-def atoms_of(level_atoms: list[Given], bits: dict[Level, float]) -> dict[Level, list[tuple[Atoms, Atoms]]]:
-    """Return what the pairs at each level share, a level's variants each with its sure atoms and its likely ones.
+def atoms_of(levels: list[Given], bits: dict[Level, float]) -> dict[Level, list[tuple[Atoms, Atoms]]]:
+    """Return what the pairs at each level share, for each way to reach it: the parts that all have, and the likely
+    ones.
 
     A comparison none of whose agreeing levels weighs more than 0 bits (m = u: the fit saw no match agree on it, so its
-    agreements fall on matches and non-matches alike, as IDs handed out one per record in sequence do) lends its atoms
+    agreements fall on matches and non-matches alike, as IDs handed out one per record in sequence do) lends its parts
     to no level: its keys would list pairs by chance, as many as its neighbouring values make.
     """
     evidence = {c for (c, g), b in bits.items() if g > 0 and b > 0}  # a comparison whose agreement says something
     atoms: dict[Level, list[tuple[Atoms, Atoms]]] = {}
-    for a in level_atoms:
-        if a["comparison"] in evidence:
-            atoms.setdefault((a["comparison"], a["gamma"]), []).append((frozenset(a["sure"]), frozenset(a["likely"])))
+    for lv in (lv for lv in levels if lv["comparison"] in evidence and lv["shares"]):
+        for way in lv["shares"].split(" | "):
+            sure = frozenset(x for x in way.split() if not x.startswith("~"))
+            likely = frozenset(x[1:] for x in way.split() if x.startswith("~"))
+            atoms.setdefault((lv["comparison"], lv["level"]), []).append((sure, likely))
     return atoms
 
 
 def fields_together(held: list[Given], order: list[str]) -> set[Atoms]:
     """Return the sets of comparisons whose fields two records or more hold together."""
+    holders = [({c for c, g in zip(order, x["agreement"], strict=True) if g >= 0}, x["n"]) for x in held]
     return {
         frozenset(fields)
         for size in range(len(order) + 1)
         for fields in itertools.combinations(order, size)
-        if sum(x["n"] for x in held if all(x[c] for c in fields)) > 1
+        if sum(n for has, n in holders if has.issuperset(fields)) > 1
     }
 
 
@@ -135,9 +134,9 @@ def with_conditions(atoms: Atoms, at: dict[str, int], weights: dict[str, float])
 
 
 def cheapest_set(cases: Iterable[tuple[str, ...]], cost: dict[str, float]) -> set[str]:
-    """Return a cheap set of generators that lists every case, each case given as the generators that list it.
+    """Return a cheap set of kinds that lists every case, each case given as the kinds that list it.
 
-    The cheapest set of all takes too long to find (it is the weighted set cover). This one takes the generator with the
+    The cheapest set of all takes too long to find (it is the weighted set cover). This one takes the kind with the
     most new cases for its cost, again and again, then leaves one out, or trades it for one or two cheaper ones, for as
     long as that is cheaper. Of equal choices it takes the first by name, so the same counts give the same keys.
     """
@@ -154,7 +153,7 @@ def cheapest_set(cases: Iterable[tuple[str, ...]], cost: dict[str, float]) -> se
 
 
 def cheaper(kept: set[str], lists: dict[str, int], cost: dict[str, float], every: int) -> set[str] | None:
-    """Return the set with one generator left out or traded for one or two that cost less together, or None."""
+    """Return the set with one kind left out or traded for one or two that cost less together, or None."""
     for name in sorted(kept, key=lambda n: (-cost[n], n)):
         rest, missing = kept - {name}, every
         for n in rest:

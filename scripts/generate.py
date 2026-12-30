@@ -468,7 +468,7 @@ def person_columns(draws: "Draws", entity: Entity) -> dict[str, str]:
         O_PERSON_NAME_KANA=f"{last}{spec.original_name_sep}{first}",
         LAST_NAME_KANA=last,
         GIVEN_NAME_KANA=first,
-        BIRTH_DATE=draws.noisy(entity.birth, "birth"),
+        BIRTH_DT=draws.noisy(entity.birth, "birth"),
         FULL_NAME_KANJI=f"{last_kanji}{sep_kanji}{first_kanji}",
         LAST_NAME_KANJI=last_kanji,
         GIVEN_NAME_KANJI=first_kanji,
@@ -749,7 +749,7 @@ def profile(g: Generated) -> pd.Series:
             "same phone": phone.mean(),
             "same address code": code.mean(),
             "same standard address": same("STD_ADDRESS").mean(),
-            "same birth date": same("BIRTH_DATE").mean(),
+            "same birth date": same("BIRTH_DT").mean(),
             "direct (exact rules)": ((cif & name) | (name & code & phone)).mean(),
             "nothing in common": (~shared & ~close).mean(),
         }

@@ -15,10 +15,10 @@ statement reads. So a procedure runs as few statements as it can:
 - In a new run, a table that a statement makes empty for a later INSERT is made by that INSERT (made_once).
 DuckDB runs the statements one by one, as each needs less memory than all of them together.
 
-For example, score.sql's
+For example, pairs.sql's
 
     -- when: NOT @lookup AND EXISTS (SELECT 1 FROM this_batch WHERE batch = 0)
-    CREATE OR REPLACE TEMP TABLE key_blocks AS ...
+    CREATE OR REPLACE TEMP TABLE blocks AS ...
 
 is in the build procedure, whose v_lookup is FALSE (values_of), among a new run's statements alone, without its IF.
 """
@@ -37,7 +37,7 @@ from nayose import method
 from nayose.engines import BUILT_IN, COMPARISONS_JS, FUNCTIONS, bigquery_literal, bigquery_type, qualified
 from nayose.method import TEMP_FUNCTION, WRITE, Values
 
-# Hamming within one character, in SQL, as phone_one_off asks it: the strings are as long and agree but for one
+# Hamming within one character, in SQL, as phone_level asks it: the strings are as long and agree but for one
 # character, or one is the other with a character more at its end. Past that the distance given is 2, which fails a
 # threshold of 1.
 ONE_CHARACTER = """CASE WHEN a = b THEN 0
@@ -46,7 +46,7 @@ ONE_CHARACTER = """CASE WHEN a = b THEN 0
     WHEN EXISTS (SELECT 1 FROM UNNEST(GENERATE_ARRAY(1, LENGTH(a))) AS i
                  WHERE LEFT(a, i - 1) = LEFT(b, i - 1) AND SUBSTR(a, i + 1) = SUBSTR(b, i + 1)) THEN 1
     ELSE 2 END"""
-# Damerau–Levenshtein within one edit, in SQL, as gamma_birth, gamma_cif and two_edits_apart ask it: no JavaScript call.
+# Damerau–Levenshtein within one edit, in SQL, as one_typo asks it: no JavaScript call.
 # A string one edit from another is the other with one character changed, dropped or added, or with two neighbours
 # swapped. Each i tries those at the i-th character. Past one edit the distance given is 2, which fails a threshold
 # of 1.
@@ -77,9 +77,8 @@ def functions(dataset: str) -> list[str]:
     They are: each comparison of FUNCTIONS, as cl_<name>_cut, over BigQuery's own function (BUILT_IN) or in JavaScript
     (its whole score, the threshold unread). A comparison of IN_SQL is SQL below a threshold of 2, and from 2 it calls
     the JavaScript, made as cl_<name>_js. Then come the portable hash er_hash; key_hash, which BigQuery computes many
-    times faster than MD5; first_item and row_hash, for the mapping; nfkc; and the Python UDFs, EM's fit_model and
-    score's plan_keys, each the whole source of the module of its name.
-    """
+    times faster than MD5; at_levels and total, for a pair's agreement; row_hash; nfkc; and the Python UDFs, the model's
+    fit_model and the pairs' plan_keys, each the whole source of the module of its name."""
     library = COMPARISONS_JS.read_text(encoding="utf-8")
     out = []
     for name in FUNCTIONS:
@@ -104,9 +103,11 @@ def functions(dataset: str) -> list[str]:
     )
     out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.key_hash(x STRING) AS (FARM_FINGERPRINT(x))")
     out.append(
-        f"CREATE OR REPLACE FUNCTION `{dataset}`.first_item(a ANY TYPE) AS ((SELECT CAST(x AS STRING) "
-        "FROM UNNEST(a) AS x WITH OFFSET AS i WHERE x IS NOT NULL ORDER BY i LIMIT 1))"
+        f"CREATE OR REPLACE FUNCTION `{dataset}`.at_levels(agreement ANY TYPE, items ANY TYPE) AS (ARRAY("
+        "SELECT items[OFFSET(10 * place + level + 1)] FROM UNNEST(agreement) AS level WITH OFFSET AS place "
+        "ORDER BY place))"
     )
+    out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.total(a ANY TYPE) AS ((SELECT SUM(x) FROM UNNEST(a) AS x))")
     out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.row_hash(r ANY TYPE) AS (FARM_FINGERPRINT(TO_JSON_STRING(r)))")
     out.append(f"CREATE OR REPLACE FUNCTION `{dataset}`.nfkc(x STRING) AS (NORMALIZE(x, NFKC))")
     # each with its arguments and the module's function it runs
@@ -135,25 +136,25 @@ def functions(dataset: str) -> list[str]:
 #   sql/<stage>.sql          a new stage's file
 #   values_of                what a new stage reads (method.py); the fingerprint hashes each stage named here
 #   ARGUMENTS, KEPT          below: the values the procedure takes when called, and the tables a build keeps
-#   the local job and CLI    __init__.py, __main__.py
+#   the local job and CLI    run.py, __main__.py
 #   deploy/run.py            call_procedure: the files it loads, the arguments it passes
 #   tests/functional/test_deploy.py
 JOBS: dict[str, list[tuple[str, dict[str, bool]]]] = {
     "build": [
-        ("functions", {}),
+        ("definitions", {}),
         ("mapping", {}),
         ("records", {}),
-        ("fit", {"refit": True}),
-        ("score", {}),
-        ("decide", {"given": False}),
+        ("model", {"refit": True}),
+        ("pairs", {}),
+        ("entities", {"given": False}),
         ("report", {}),
     ],
-    "decide": [("functions", {}), ("decide", {"given": True})],
-    "match": [("functions", {}), ("match", {})],
+    "decide": [("definitions", {}), ("entities", {"given": True})],
+    "match": [("definitions", {}), ("review", {})],
 }
 # a procedure's own values: given when it is called, not declared
 ARGUMENTS = {"build": {"new_run": "BOOL"}, "match": {"threshold": "FLOAT64"}}
-NEW_RUN = ("fit",)  # the build's stages only a new run runs: an update scores with the build's model
+NEW_RUN = ("model",)  # the build's stages only a new run runs: an update scores with the build's model
 # What the stages' conditions ask of the run, as sqlglot writes them, that the build's procedure knows at the deploy: a
 # new run's batch is its first, which makes no record again, and an update's isn't its first
 FIRST_BATCH = "EXISTS(SELECT 1 FROM this_batch WHERE batch = 0)"

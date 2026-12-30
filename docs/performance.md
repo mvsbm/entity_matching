@@ -14,12 +14,12 @@ How much work does each stage do? The second table gives it in big-O notation, w
 | Symbol | Meaning |
 |---|---|
 | N, Δ | the records of the run, and those of the batch (in a build, Δ = N) |
-| n | the records that the model is learned on (`[fit] fit_records`) |
-| S | the pairs that u is sampled on (`[fit] u_max_pairs`) |
+| n | the records that the model is learned on (`[model] fit_records`) |
+| S | the pairs that u is sampled on (`[model] u_max_pairs`) |
 | L | the characters in a name or an address |
 | K | the comparisons of a pair: name, company, address, phone, CIF number and birth date |
 | F | the fields |
-| G | the keys of one record: one per generator, and up to L + 1 per generator with a part that forgives a typo |
+| G | the keys of one record: one per kind of key, and up to L + 1 per kind with a part that forgives a typo |
 | b | the pairs that one record's keys list |
 | C, C_Δ | the candidate pairs, and those that touch the batch |
 | P_em | the pairs that EM learns from: the sample's pairs that share a phone, an address, a birth date or a name |
@@ -29,7 +29,7 @@ How much work does each stage do? The second table gives it in big-O notation, w
 
 | Stage | Grows like | Why |
 |---|---|---|
-| records | O(Δ·L) + O(N) | Each new record is standardized, and placeholders are counted over the whole run. |
+| records | O(Δ·L) + O(N) | Each new record is standardized, and dummy values are counted over the whole run. |
 | fit | O(n + P_em·K) + O(N + S·K) | EM learns on a sample of fixed size. u is counted on the file, or on a sample of pairs. |
 | score | O(Δ·b + C_Δ·K·L²) + O(N·G) | The batch's blocks are joined, and their pairs are compared. The whole key index is read. |
 | decide | O(R·D) + O(N) | The match decisions are linked into entities, pass by pass, and then every record is placed. |
@@ -54,7 +54,7 @@ shorter with more slots:
 |---|---|---|---|
 | records | All of the work. | None. | O((Δ·L + N) / p) |
 | fit | The sample, the pairs and the counts of their levels. | `fit_model` runs EM on the counts of each pattern of levels. That number doesn't grow with the records. | O((n + P_em·K + N + S·K) / p), plus a part that doesn't grow |
-| score | The keys, the blocks, the candidate pairs and their comparisons. | `plan_keys` chooses keys from the model's levels and the generators. Their number doesn't grow with the records. | O((Δ·b + C_Δ·K·L² + N·G) / p), plus a part that doesn't grow |
+| score | The keys, the blocks, the candidate pairs and their comparisons. | `plan_keys` chooses keys from the model's levels and the kinds of key. Their number doesn't grow with the records. | O((Δ·b + C_Δ·K·L² + N·G) / p), plus a part that doesn't grow |
 | decide | Linking the match decisions, and placing every record. | None. | O((R·D + N) / p), plus the wait of each of the R passes |
 | match | Reading the pairs, and joining them to their records. | None. | O((C + P·F) / p) |
 | report | All of the work. | None. | O((N·F + C) / p) |
@@ -108,11 +108,11 @@ pull request that changes SQL quotes these before and after ([contributing](../C
 ## What keeps the cost down
 
 - **The model is learned on a sample of fixed size,** so the fit hardly grows with the file.
-- **Only the keys that are needed.** The key plan keeps the cheapest set of generators that lists every pattern of levels
+- **Only the keys that are needed.** The key plan keeps the cheapest set of kinds that lists every pattern of levels
   that reaches the floor. A crowded field, such as a common name, then lists pairs only together with another field. The
-  index holds the keys of those generators, and of the four that a lookup by one field needs.
+  index holds the keys of those kinds, and of the four that a lookup by one field needs.
 - **Big blocks are checked first.** A block of 64 records or more is listed only if a sample of its pairs holds a good
-  one. A block of more than 2,000 records is never listed. Placeholders are read as missing, so a dummy phone makes no
+  one. A block of more than 2,000 records is never listed. Dummy values are read as missing, so a dummy phone makes no
   block.
 - **Cheap tests before a letter-by-letter comparison:** equality, the lengths, the first letters and which letters both
   names hold. Most pairs never reach the JavaScript.
@@ -122,9 +122,9 @@ pull request that changes SQL quotes these before and after ([contributing](../C
 - **BigQuery runs fewer statements than the stage files hold.** The deploy makes a temporary table part of the statement
   that reads it, where that statement names it once ([design](architecture.md#one-sql-text-for-two-databases)). So
   BigQuery waits for fewer statements, and bills fewer small tables at their minimum of 10 MB.
-- **Constant lists are functions, not tables** (`rule_names`, `key_generators` and `level_atoms` in `score.sql`), as
+- **Constant lists are functions, not tables** (`strict_rules`, `key_kinds` and `levels` in `definitions.sql`), as
   reading a function bills nothing.
-- **The tables a job reads by key are clustered by it** (`every_key`, `rule_keys` by key; `records`, `gold` by ID).
+- **The tables a job reads by key are clustered by it** (`blocking_keys` by key; `records`, `entities` by ID).
 - **On DuckDB,** three more things keep the cost down. DuckDB's own functions compare two strings that hold one byte
   per character. A comparison stops once its threshold is decided. Each large temporary table is dropped after its last
   use (`SPENT` in `nayose/__init__.py`). DuckDB also runs each statement of the stage files by itself, as one large
@@ -137,7 +137,7 @@ of 6 points or more with a name compared, or a rule's pair.
 
 - **FILLED TOGETHER:** which fields records fill together. A key reaches only the records that fill its fields.
 - **SHAPES:** each input column's commonest shapes, such as `D3-D4` for 123-4567.
-- **KEYS:** each generator's candidates, its matches, those only it finds, and its biggest block.
+- **KEYS:** each kind of key's candidates, its matches, those only it finds, and its biggest block.
 - **MISSED:** 10,000 records paired with every record that shares their postal code, phone, address code or birth date.
   It counts the matches among them that the run didn't list.
 - **DIFFERENCES** and **CONFUSED:** how the two records of a match differ, field by field, and which characters replace

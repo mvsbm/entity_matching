@@ -9,11 +9,10 @@ from typing import Any
 
 import pytest
 
-import nayose
-import nayose.procedures
-from nayose import method
+from nayose import method, procedures
 from nayose.engines import BigQuery, DuckDB, avoided, bigquery_literal, duckdb_sql
 from nayose.procedures import fingerprint
+from nayose.run import Run
 from tests.fake_bigquery import LIBRARY, FakeBigQuery
 
 # ---------- the translation for DuckDB ----------
@@ -97,6 +96,14 @@ def test_the_translation_answers_as_bigquery_does(sql: str, bigquery_s_answer: l
     assert DuckDB().rows(sql) == bigquery_s_answer
 
 
+def test_an_offset_joined_by_using_is_refused() -> None:
+    """DuckDB would join it counted from 1, so each row would take its neighbour's, without a word."""
+    joined = "SELECT x, n FROM UNNEST(['a', 'b']) AS x WITH OFFSET AS i LEFT JOIN t USING (i)"
+
+    with pytest.raises(ValueError, match=r"USING \(i\)"):
+        duckdb_sql(joined)
+
+
 def test_a_float64_stays_a_float_on_duckdb() -> None:
     """DuckDB reads 1.5 as a DECIMAL, whose sums round otherwise."""
     assert isinstance(DuckDB().value("SELECT CAST(1.5 AS FLOAT64)"), float)
@@ -139,7 +146,7 @@ def test_a_statement_is_given_the_values_it_names_alone(two_statements: list[dic
     """BigQuery refuses a parameter that a statement doesn't read."""
     engine: Any = SimpleNamespace(name="a test's", run=lambda sql, values: two_statements.append(values))
 
-    nayose.stage(engine, "s", x=1, y=2, z=3)
+    Run(engine).stage("s", x=1, y=2, z=3)
 
     assert two_statements == [{"x": 1}, {"x": 1, "y": 2}]
 
@@ -149,7 +156,7 @@ def test_a_value_no_one_gives_is_refused_by_name() -> None:
     engine: Any = SimpleNamespace(name="a test's", run=lambda *_: None)
 
     with pytest.raises(ValueError, match="@y"):
-        nayose.stage(engine, "s", x=1)
+        Run(engine).stage("s", x=1)
 
 
 @pytest.mark.parametrize(
@@ -237,7 +244,7 @@ def test_a_change_of_a_deployed_function_moves_the_fingerprint(monkeypatch: pyte
     """fit_model.py, plan_keys.py and comparisons.js are code of the method too."""
     before = fingerprint()
 
-    monkeypatch.setattr(nayose.procedures, "functions", lambda dataset: ["CREATE FUNCTION another"])
+    monkeypatch.setattr(procedures, "functions", lambda dataset: ["CREATE FUNCTION another"])
 
     assert fingerprint() != before
 
@@ -302,12 +309,12 @@ def test_a_call_names_the_dataset_of_the_method_s_functions_alone() -> None:
     engine = BigQuery("p.run", client=client, bigquery=LIBRARY)
 
     engine.run(
-        "SELECT cl_jaro_winkler_cut(a, b, 0), er_hash(a), nfkc(a), gamma_company(x, y), my_cl_x(a), LOWER(a) FROM t"
+        "SELECT cl_jaro_winkler_cut(a, b, 0), er_hash(a), nfkc(a), company_level(x, y), my_cl_x(a), LOWER(a) FROM t"
     )
 
     assert client.sent == [
         "SELECT `p.run`.cl_jaro_winkler_cut(a, b, 0), `p.run`.er_hash(a), `p.run`.nfkc(a), "
-        "`p.run`.gamma_company(x, y), my_cl_x(a), LOWER(a) FROM t"
+        "`p.run`.company_level(x, y), my_cl_x(a), LOWER(a) FROM t"
     ]
 
 
@@ -315,7 +322,7 @@ def test_bigquery_is_sent_no_function_to_make() -> None:
     """The deploy made each of them in the dataset."""
     client = FakeBigQuery()
 
-    nayose.stage(BigQuery("p.run", client=client, bigquery=LIBRARY), "functions")
+    Run(BigQuery("p.run", client=client, bigquery=LIBRARY)).stage("definitions")
 
     assert not re.search("CREATE.*FUNCTION", "\n".join(client.sent))
 

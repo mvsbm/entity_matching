@@ -102,7 +102,7 @@ Start the Jenkins job on main with `JOB` and `ARGS` (space-separated). Only the 
 | `build` | `gs://PROJECT-nayose-runs/in/…parquet` …, or none | makes the run again from these records (with none, from the table the mapping's `FROM` names); people's decisions stay |
 | `update` | the batch's `gs://` files, or none | adds a batch to the run (with none, the table the mapping's `FROM` names) |
 | `decide` | a filled-in match table's `gs://` files | stores people's decisions and makes the entities again |
-| `match` | a threshold in points, 4 or more | writes the table `nayose.matched`: the pairs at that threshold or more |
+| `match` | a threshold in points, 4 or more | writes the table `nayose.open_pairs`: the pairs at that threshold or more |
 | `undo` | none | undoes a job whose process died: every table as that job found it |
 | `lookup` | `--record ID`, or `COLUMN=VALUE` words (no spaces: Jenkins splits `ARGS` on them) | looks a record up. The answer holds records' values, so it goes to the table `nayose.looked_up` (`asked`, `asked_at`, `answer` as JSON), and the job prints only that it did. It refuses while a job runs (exit 75). Look up by `--record ID`: Jenkins keeps a build's `ARGS`, so typed values would stay with it |
 
@@ -120,8 +120,8 @@ them, for the smoke test's file.
    bytes.
 2. If the job fails, each table is made again from its clone, and a table that the job made is dropped. The job exits
    1, with a JSON line that says what failed.
-3. Either way the clones go, and so do the tables its files were loaded into (`input`, `given`): the raw records and
-   decisions outlive no job.
+3. Either way the clones go, and so do the tables its files were loaded into (`input`, `new_decisions`): the raw records
+   and decisions outlive no job.
 
 **Exit 75** means that `job_running` is there: another job is running, or one's process died.
 
@@ -156,8 +156,8 @@ powershell -ExecutionPolicy Bypass -File setup_venv.ps1
    .venv\Scripts\python -m nayose.gui --out runs\prod --compute temp_directory=runs\spill
    ```
 
-2. Click **Choose a file**, and choose the Parquet file of the records. The page shows how full each field is, before any
-   job starts.
+2. Click **Choose a file**, and choose the Parquet file of the records. The page shows how full each field is, before
+   any job starts.
 3. Click **Build**. The page shows each finished stage, and then the results.
 4. Click **Review the pairs**. Type from how many points you want to review, and click **List the pairs**.
 5. Answer each pair with **Same** or **Different**, or with the keys M and N. The answers wait under **Your answers**,
@@ -165,14 +165,14 @@ powershell -ExecutionPolicy Bypass -File setup_venv.ps1
 6. Click **Apply decisions**. The records that you called the same are now one entity, and the page lists the pairs that
    are left. It also names each pair that you called different and that other matches still join.
 
-A record can hold several phones, addresses and customer numbers. The score compares every value of one record with every
-value of the other, and counts the best match of each field once. Review shows them all. A value that both records hold
-is on top, and any other that both hold is blue.
+A record can hold several phones, addresses and customer numbers. The score compares every value of one record with
+every value of the other, and counts the best match of each field once. Review shows them all. A value that both records
+hold is on top, and any other that both hold is blue.
 
 Under these fields, Review shows the policies and claims of both records: the policy number with its dates, the product
 with its status, and the claim with its date of loss. No key, score or rule reads them. A row appears only if one of the
-two records has a value for it, and a policy number that both records hold is on top and blue. **Look up** shows the same
-for each record of an entity.
+two records has a value for it, and a policy number that both records hold is on top and blue. **Look up** shows the
+same for each record of an entity.
 
 The page reads the policies from the Parquet file that the run was built from, so keep that file where it is. If the run
 doesn't say which file that was, the page asks for it once. `[gui]` in `nayose/config.toml` lists the columns.
@@ -181,9 +181,9 @@ doesn't say which file that was, the page asks for it once. `[gui]` in `nayose/c
 it. Change a wrong decision there. **Add new records** and **Build again** are on **Results**, and **Save the entities**
 writes the ID and the entity of each record to `entities.parquet` in the run folder.
 
-To stop the GUI, press Ctrl+C in PowerShell. A job that is running stops too, and the run stays as it was. The answers that
-wait stay in `answers.parquet` in the run folder. Only the PC that runs the GUI can open the page, with the link that the
-GUI prints.
+To stop the GUI, press Ctrl+C in PowerShell. A job that is running stops too, and the run stays as it was. The answers
+that wait stay in `answers.parquet` in the run folder. Only the PC that runs the GUI can open the page, with the link
+that the GUI prints.
 
 ### With commands
 
@@ -203,8 +203,8 @@ GUI prints.
 - **The threshold** is the user's choice, and a higher threshold lists fewer pairs. A run keeps no pair below 4 points
   (`keep_from` in `nayose/config.toml`). `--sample N` lists at most N pairs, as many from each band of points. Once
   people decide them, report.txt shows how many pairs of each band are matches.
-- **The keys** are chosen by each build for its own records. If you add records that fill a field that was empty in every
-  record before, build again, so that nayose also plans for that field.
+- **The keys** are chosen by each build for its own records. If you add records that fill a field that was empty in
+  every record before, build again, so that nayose also plans for that field.
 
 Two more jobs add new records and look up one record:
 
@@ -247,7 +247,7 @@ Two more jobs add new records and look up one record:
   when
   - **the method changed:** the SQL, the mapping, `config.toml`'s values or the functions (a comment may change). Until
     then every other job refuses the run (exit 2). report.txt's second line names the method that built it;
-  - **the run has grown by a tenth** (`[fit] rebuild_after`): an update scores with the build's model, and report.txt
+  - **the run has grown by a tenth** (`[model] rebuild_after`): an update scores with the build's model, and report.txt
     says when it is stale.
 - **Backup and restore:** copy `run.duckdb` at any time, since writers never change it in place. To restore, copy it
   back while no job is writing.

@@ -8,65 +8,78 @@ import pytest
 
 from nayose import fit_model, plan_keys
 
-PHONE_LEVELS = [
-    dict(position=4, comparison="phone", gamma=2, label="exact"),
-    dict(position=4, comparison="phone", gamma=1, label="one digit off"),
-    dict(position=4, comparison="phone", gamma=0, label="else"),
+PHONE = [
+    dict(comparison="phone", level=2, kind="equal", words="a number in common"),
+    dict(comparison="phone", level=1, kind="close", words="one digit apart"),
+    dict(comparison="phone", level=0, kind="different", words="different"),
 ]
 
 
+def fitted_with(model_levels: list[dict[str, Any]]) -> dict[str, Any]:
+    """Return what fit() gives for an empty file and a model given, which has these levels."""
+    notes: dict[str, Any] = {"filled": {"u": [], "m": []}, "adjusted": []}
+    model = dict(levels=model_levels, probability=0.1, fit_records=100, notes=notes)
+    counts = dict(comparisons=["phone"], levels=PHONE, outside=[], counted=[], sampled=[])
+    settings = dict(fit_u_max_pairs=10, u_max_pairs=10)
+    said: dict[str, Any] = json.loads(fit_model.fit(*map(json.dumps, (counts, settings, {"model": model}))))
+    return said
+
+
 def test_a_model_given_is_kept_as_it_is() -> None:
-    model = dict(levels=[level | dict(m=0.5, u=0.1) for level in PHONE_LEVELS])
+    given = [level | dict(m=0.5, u=0.1) for level in PHONE]
 
-    assert fit_model.given(model, PHONE_LEVELS) is model
+    assert fitted_with(given)["model"]["levels"] == given
 
 
-def test_a_model_given_without_one_of_the_levels_is_refused_by_the_level_s_name() -> None:
+def test_a_model_given_without_one_of_the_levels_is_refused() -> None:
     """It comes from another version of the method."""
-    model = dict(levels=[level | dict(m=0.5, u=0.1) for level in PHONE_LEVELS if level["gamma"] != 1])
-
-    with pytest.raises(ValueError, match="one digit off"):
-        fit_model.given(model, PHONE_LEVELS)
+    with pytest.raises(ValueError, match="other levels"):
+        fitted_with([level | dict(m=0.5, u=0.1) for level in PHONE if level["level"] != 1])
 
 
 def test_a_closer_agreement_never_weighs_less_than_a_looser_one() -> None:
-    """Left as they were counted, "same postal" would weigh more than "same address"."""
+    """Left as they were counted, the same postal code would weigh more than the same address."""
     levels: list[dict[str, Any]] = [
-        dict(gamma=3, label="same address", agreement="exact", m=0.3396, u=7.65e-5),
-        dict(gamma=2, label="address close", agreement="fuzzy", m=0.0024, u=1.57e-4),
-        dict(gamma=1, label="same postal", agreement="exact", m=0.6444, u=4.65e-5),
-        dict(gamma=0, label="else", agreement="else", m=0.0069, u=1.0),
+        dict(comparison="address", level=3, kind="equal", m=0.3396, u=7.65e-5),
+        dict(comparison="address", level=2, kind="close", m=0.0024, u=1.57e-4),
+        dict(comparison="address", level=1, kind="equal", m=0.6444, u=4.65e-5),
+        dict(comparison="address", level=0, kind="different", m=0.0069, u=1.0),
     ]
 
-    changed = fit_model.at_least_looser("address", levels)
+    changed = fit_model.sensible_m(dict(levels=levels), set())
 
-    same_address, close, same_postal, other = (level["m"] / level["u"] for level in levels)
-    assert [label for _, label, *_ in changed] == ["address close", "same address"]
-    assert same_address == pytest.approx(same_postal)
-    assert close == pytest.approx(same_postal)
+    same_address, close, same_postal_code, other = (level["m"] / level["u"] for level in levels)
+    assert [level for _, level, *_ in changed] == [2, 3]
+    assert same_address == pytest.approx(same_postal_code)
+    assert close == pytest.approx(same_postal_code)
     assert other == 0.0069
 
 
 def test_the_pairs_that_share_two_fields_teach_a_level_before_those_that_share_one() -> None:
     """People of one home share a phone, and their names differ: the pairs of a phone alone take them for matches."""
+    names = ["name", "phone", "birth date"]
     levels = [
-        dict(comparison="name", gamma=1, label="exact", u=0.001),
-        dict(comparison="name", gamma=0, label="else", u=0.999),
+        dict(comparison=name, level=level, kind="equal" if level else "different", u=0.001 if level else 0.999)
+        for name in names
+        for level in (1, 0)
     ]
-    sessions = [
-        dict(field="phone_birth", start=[["name", "exact"], ["name", "exact"]]),
-        dict(field="phone", start=[["name", "exact"]]),
-    ]
-    patterns: dict[str, list[tuple[Any, ...]]] = {"phone_birth": [(1, 99), (0, 1)], "phone": [(1, 60), (0, 40)]}
+    patterns: dict[str, list[tuple[Any, ...]]] = {
+        "phone + birth date": [(1, None, None, 99), (0, None, None, 1)],
+        "phone": [(1, None, -1, 60), (0, None, -1, 40)],
+    }
 
-    learned, _ = fit_model.learn_m(dict(levels=levels), sessions, patterns, ["name"], lam=0.5)
+    def differ(*sessions: str) -> float:
+        """Return how often a match's names differ, as these sessions teach it."""
+        model = dict(levels=[dict(level) for level in levels])
+        fit_model.learn_m(model, [on.split(" + ") for on in sessions], patterns, names, lam=0.5)
+        return float(model["levels"][1]["m"])
 
-    assert learned["phone"]["name", "else"] > learned["phone_birth"]["name", "else"]
-    assert [level["m"] for level in levels] == [learned["phone_birth"]["name", x] for x in ("exact", "else")]
+    assert differ("phone") > differ("phone + birth date")
+    assert differ("phone + birth date", "phone") == differ("phone + birth date")
 
 
 def test_matches_that_never_differ_say_that_they_hardly_do() -> None:
-    """Without a pair that differs, the else level would keep the m of a session of other pairs, or its u."""
+    """Without a pair that differs, the last level would keep the m of a session of other pairs, or its u."""
     seen = {("name", 1): 200.0}
 
     m = fit_model.maximise(seen, {("name", 1): 0.5, ("name", 0): 0.5}, ["name"])
@@ -75,28 +88,28 @@ def test_matches_that_never_differ_say_that_they_hardly_do() -> None:
     assert fit_model.maximise({("name", 0): 200.0}, {("name", 1): 0.5, ("name", 0): 0.5}, ["name"])["name", 1] is None
 
 
-def planned(cif_bits: float, cif_gated: bool = False) -> dict[str, Any]:
-    """Return plan()'s choice between a key on the whole name and one on a customer ID a digit off, where one that
-    agrees weighs `cif_bits`, and the gate may skip a block of the customer ID's if `cif_gated`."""
-    weights = {"name": [-5.0, 2.0, 10.0], "cif": [0.0, cif_bits, cif_bits]}
+def planned(number_bits: float, number_gated: bool = False) -> dict[str, Any]:
+    """Return plan()'s choice between a key on the whole name and one on a customer number a digit off, where one that
+    agrees weighs `number_bits`, and the gate may skip a block of the number's if `number_gated`."""
+    number = "customer number"
     given = dict(
-        model=[
-            dict(comparison=name, gamma=gamma, label=f"{name} {gamma}", bits=bits)
-            for name, its_bits in weights.items()
-            for gamma, bits in enumerate(its_bits)
+        comparisons=["name", number],
+        levels=[
+            dict(comparison="name", level=6, words="the same", shares="name"),
+            dict(comparison="name", level=0, words="different", shares=""),
+            dict(comparison=number, level=2, words="the same", shares="customer_number customer_number_typo"),
+            dict(comparison=number, level=1, words="one digit apart", shares="customer_number_typo"),
+            dict(comparison=number, level=0, words="different", shares=""),
         ],
+        bits=[0.0, -5.0, 0.0, 0.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 0.0, number_bits, number_bits, *[0.0] * 6],
+        name_most=10.0,
         prior_bits=-5.0,
         floor=-7.0,
-        generators=[
-            dict(g=0, name="name", parts=["name"], cost=100, gated=False),
-            dict(g=1, name="cif_typo", parts=["cif_typo"], cost=1, gated=cif_gated),
+        held=[dict(agreement=[6, 2], n=10)],
+        kinds=[
+            dict(kind=0, name="name", cost=100, gated=False),
+            dict(kind=10, name="customer_number_typo", cost=1, gated=number_gated),
         ],
-        levels=[
-            dict(comparison="name", gamma=2, variant=0, sure=["name"], likely=[]),
-            dict(comparison="cif", gamma=2, variant=0, sure=["cif", "cif_typo"], likely=[]),
-            dict(comparison="cif", gamma=1, variant=0, sure=["cif_typo"], likely=[]),
-        ],
-        held=[dict(name=True, cif=True, n=10)],
     )
     choice: dict[str, Any] = json.loads(plan_keys.plan(json.dumps(given)))
     return choice
@@ -104,26 +117,26 @@ def planned(cif_bits: float, cif_gated: bool = False) -> dict[str, Any]:
 
 def test_a_key_on_a_field_that_weighs_something_is_kept() -> None:
     """It lists the pairs no other key surely lists."""
-    choice = planned(cif_bits=3.0)
+    choice = planned(number_bits=3.0)
 
-    assert [key["name"] for key in choice["kept"]] == ["name", "cif_typo"]
+    assert choice["kept"] == [0, 10]
     assert choice["left_out"] == []
 
 
 def test_a_key_on_a_field_that_weighs_nothing_is_left_out() -> None:
-    """Where customer IDs are handed out in sequence, a digit off is a neighbour's, and the key lists pairs that agree
-    by chance."""
-    choice = planned(cif_bits=0.0)
+    """Where customer numbers are handed out in sequence, a digit off is a neighbour's, and the key lists pairs that
+    agree by chance."""
+    choice = planned(number_bits=0.0)
 
-    assert [key["name"] for key in choice["kept"]] == ["name"]
-    assert choice["left_out"] == ["cif_typo"]
+    assert choice["kept"] == [0]
+    assert choice["left_out"] == ["customer_number_typo"]
 
 
 def test_a_key_whose_blocks_the_gate_may_skip_is_not_counted_on_where_another_lists_the_pairs() -> None:
     """A pair that only a skipped block holds would be lost. The name's key lists every pair of one name."""
-    ways = {gated: planned(cif_bits=3.0, cif_gated=gated)["lists"] for gated in (False, True)}
+    ways = {gated: planned(number_bits=3.0, number_gated=gated)["lists"] for gated in (False, True)}
 
-    assert ways[True]["cif_typo"] < ways[False]["cif_typo"]
+    assert ways[True]["customer_number_typo"] < ways[False]["customer_number_typo"]
     assert ways[True]["name"] == ways[False]["name"]
 
 
@@ -144,11 +157,7 @@ def test_the_cheapest_keys_that_list_every_case_together_are_kept(cost: dict[str
 
 
 def test_fields_that_no_two_records_hold_together_are_not_planned_for() -> None:
-    held = [
-        dict(name=True, company=False, n=9),
-        dict(name=False, company=True, n=9),
-        dict(name=True, company=True, n=1),
-    ]
+    held = [dict(agreement=[6, -1], n=9), dict(agreement=[-1, 2], n=9), dict(agreement=[6, 2], n=1)]
 
     together = plan_keys.fields_together(held, ["name", "company"])
 
@@ -159,7 +168,7 @@ def test_fields_that_no_two_records_hold_together_are_not_planned_for() -> None:
     ("levels", "others", "added"),
     [
         (dict(name=6), 0.0, {"rare_name"}),  # nothing but the name speaks for the pair
-        (dict(name=6, birth=2), 14.0, set()),
+        ({"name": 6, "birth date": 2}, 14.0, set()),
         (dict(name=6, address=2), 14.0, {"name_if_address"}),
         (dict(name=5), 0.0, set()),  # only the same name weighs by how rare it is
     ],

@@ -246,40 +246,6 @@ tr[aria-selected="true"] { background: var(--sel); color: var(--sel-ink); }
 "use strict";
 // What the page says about a pair. No part of this block touches the page, so the tests run it alone.
 
-// the model's labels, by comparison, as people read them
-const WORDS = {
-  name: {
-    exact: "the same",
-    "fold exact": "the same but for voiced or small kana",
-    "same reading": "the same but for long vowels",
-    "fold JW high": "nearly the same",
-    "given name": "the same given name",
-    "fold JW low": "similar",
-    else: "different",
-  },
-  company: { exact: "the same but for the legal form", "JW low": "similar", else: "different" },
-  address: {
-    "same address": "the same, building aside",
-    "address close": "one or two characters apart",
-    "same postal": "the same postal code",
-    else: "different",
-  },
-  phone: {
-    exact: "a number in common",
-    "one digit off": "one digit apart",
-    else: "different",
-  },
-  cif: { exact: "the same", "one digit off": "one digit apart", else: "different" },
-  birth: { exact: "the same", "one digit off": "one digit apart", else: "different" },
-};
-const TITLES = {
-  name: "Name",
-  company: "Company",
-  address: "Address",
-  phone: "Phone",
-  cif: "Customer number",
-  birth: "Birth date",
-};
 // a pair's rows: the field, its title, and the comparison that reads it, on the comparison's first row
 const ROWS = [
   ["person_name", "Name", "name"],
@@ -288,8 +254,8 @@ const ROWS = [
   ["address_code", "Address code"],
   ["postal_code", "Postal code"],
   ["phone", "Phone", "phone"],
-  ["customer_id", "Customer number", "cif"],
-  ["birth_date", "Birth date", "birth"],
+  ["customer_number", "Customer number", "customer number"],
+  ["birth_date", "Birth date", "birth date"],
 ];
 
 const signed = (v) => (Math.abs(v) < 0.05 ? "0.0" : `${v < 0 ? "−" : "+"}${Math.abs(v).toFixed(1)}`);
@@ -303,19 +269,13 @@ function marked(a, b) {
   return [a, b].map((v) => [v.slice(0, i), v.slice(i, v.length - j), v.slice(v.length - j)]);
 }
 
-// how a pair's comparison came out, in words, and its bits
-function compared(k, p) {
-  if (p[k] === "missing") return "not compared: one side is empty · 0.0";
-  const code = several("address_code", p).both.length;
-  const words = k === "address" && p[k] === "same address" && code ? "the same address code" : (WORDS[k][p[k]] ?? p[k]);
-  // people who share a home share both, so where the names differ the weaker counts nothing (functions.sql's home_bits)
-  const twin = { address: "phone", phone: "address" }[k];
-  const differ = ["else", "fold JW low"].includes(p.name) || ["else", "JW low"].includes(p.company);
-  if (twin && differ && p[`${k}_bits`] === 0 && p[`${twin}_bits`] > 0) return `${words} · counted with the ${twin}`;
-  return `${words} · ${signed(p[`${k}_bits`])}`;
+// a pair's evidence by comparison: 'birth date: the same +12.1 · …' (review.sql), as words and points
+function evidence(p) {
+  const items = (p.evidence || "").split(" · ").map((x) => x.match(/^(.+?): (.+) ([+−])([\d.]+)$/));
+  return Object.fromEntries(items.filter(Boolean).map(([, k, words, sign, bits]) => [k, { words, bits: sign === "−" ? -bits : +bits }]));
 }
 
-// a field's values, as the run writes a list of them (functions.sql's shown_list)
+// a field's values, as the run writes a list of them (definitions.sql's shown_list)
 const listed = (text) => (text ? String(text).split(" | ") : []);
 
 // a field's values in a pair: those that both records hold, the value on top for each record, and its others. A value
@@ -327,9 +287,9 @@ function several(field, p) {
   return { all, both, top, others: all.map((xs, side) => xs.filter((v) => v !== top[side])) };
 }
 
-// a pair's points in two parts: its fields' bits, and the rest (the prior, and how rare a shared name is)
+// a pair's points in two parts: its fields' points, and the rest (the start, a rare name, and a home that both share)
 function sums(p) {
-  const fields = Object.keys(TITLES).reduce((sum, k) => sum + p[`${k}_bits`], 0);
+  const fields = Object.values(evidence(p)).reduce((sum, x) => sum + x.bits, 0);
   return { fields, rest: p.points - fields };
 }
 </script>
@@ -540,16 +500,16 @@ function frame() {
 const head = (title, ...more) => h("div", { class: "pagehead" }, h("h1", {}, title), ...more);
 
 const JOBS = {
-  build: ["Building the run…", "The run was not built", ["records", "fit", "score", "decide"]],
-  update: ["Adding the records…", "The records were not added", ["records", "score", "decide"]],
+  build: ["Building the run…", "The run was not built", ["records", "model", "pairs", "entities"]],
+  update: ["Adding the records…", "The records were not added", ["records", "pairs", "entities"]],
   match: ["Listing the pairs…", "The pairs were not listed", []],
   decide: ["Applying your decisions…", "Your decisions were not applied", []],
 };
 const STAGES = {
   records: "Standardize the records",
-  fit: "Learn the weights",
-  score: "Find and score pairs",
-  decide: "Link the entities",
+  model: "Learn the weights",
+  pairs: "Find and score pairs",
+  entities: "Link the entities",
 };
 // the job that runs: its finished stages, the time so far, and the time it took last
 function working() {
@@ -609,21 +569,18 @@ const GROUPS = [
       address: "Address",
       address_code: "Address code",
       postal_code: "Postal code",
-      prefecture: "Prefecture",
-      city: "City",
-      town_code: "Town code",
     },
   ],
   [
     "Phone, customer number, birth date",
-    { phone: "Phone", customer_id: "Customer number", birth_date: "Birth date" },
+    { phone: "Phone", customer_number: "Customer number", birth_date: "Birth date" },
   ],
 ];
 const THIN = {
   person_name: "Name",
   address: "Address",
   phone: "Phone",
-  customer_id: "Customer number",
+  customer_number: "Customer number",
   birth_date: "Birth date",
 };
 const MODES = {
@@ -949,6 +906,7 @@ const policy_table = (ids) =>
   );
 function pair_rows(p) {
   const none = [];
+  const said = evidence(p);
   const rows = ROWS.map(([field, title, k]) => {
     const { all, both, top, others } = several(field, p);
     const [a, b] = top;
@@ -967,7 +925,7 @@ function pair_rows(p) {
       h("td", { class: "f" }, title, Math.max(n, m) > 1 && h("span", { class: "count" }, `A has ${n}, B has ${m}`)),
       h("td", { class: "v" }, value(a, x), also(0)),
       h("td", { class: "v" }, value(b, y), also(1)),
-      h("td", { class: "how" }, k ? compared(k, p) : ""),
+      h("td", { class: "how" }, k ? (said[k] ? `${said[k].words} · ${signed(said[k].bits)}` : "not compared: one side is empty · 0.0") : ""),
     );
   });
   const s = sums(p);
@@ -980,7 +938,7 @@ function pair_rows(p) {
     none.length ? `Neither record has a ${none.join(" or a ")}. ` : "",
     "The fields give ",
     h("b", {}, signed(s.fields)),
-    ". The start, and how rare the name is, give ",
+    ". The start, how rare the name is, and a home that both share give ",
     h("b", {}, signed(s.rest)),
     ". Together: ",
     h("b", {}, `${p.points.toFixed(1)} points`),
@@ -1011,7 +969,7 @@ function pair_card(p) {
       "p",
       { class: "why" },
       `${p.points.toFixed(1)} points${p.rule ? " · kept by a strict rule" : ""}`,
-      p.household && h("span", { class: "tag" }, "maybe one household"),
+      p.maybe_household && h("span", { class: "tag" }, "maybe one household"),
     ),
     h(
       "div",
@@ -1224,7 +1182,7 @@ function entity_card(e) {
     return h("td", {}, first ?? empty(), others.map((v) => h("span", { class: "more" }, v)));
   };
   const record = (r) => {
-    const lists = ["address", "postal_code", "phone", "customer_id"].map((field) => held(r, field));
+    const lists = ["address", "postal_code", "phone", "customer_number"].map((field) => held(r, field));
     const name = r.person_name || r.company_name;
     return h("tr", { "aria-selected": String(r.id === K.record) }, h("td", {}, r.id), cell(name), lists, cell(r.birth_date));
   };
@@ -1264,7 +1222,7 @@ function entity_card(e) {
 function hit(e) {
   const x = e.shown;
   const shown = [e.record, x.person_name || x.company_name, x.address, x.phone, x.birth_date].filter(Boolean);
-  const agrees = Object.entries(e.compared).filter(([, v]) => v !== "else" && v !== "missing");
+  const agrees = Object.entries(evidence(e)).filter(([, x]) => x.bits > 0);
   return card(
     h(
       "div",
@@ -1276,7 +1234,7 @@ function hit(e) {
       h("span", { class: "grow" }),
       btn("group", "Open the entity", () => open_record(e.record)),
     ),
-    h("div", { class: "chips" }, agrees.map(([k, v]) => h("span", { class: "chip" }, `${TITLES[k].toLowerCase()}: ${WORDS[k][v] ?? v}`))),
+    h("div", { class: "chips" }, agrees.map(([k, x]) => h("span", { class: "chip" }, `${k}: ${x.words}`))),
   );
 }
 // the entities that the record, or the values typed in, would join: never the record's own

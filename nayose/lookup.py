@@ -1,20 +1,18 @@
 """The lookup job: which entities a record would join, found as an update of that record alone would find them.
 
-    lookup(engine, record="1234")            a stored record, looked up as if it were new (itself left out)
-    lookup(engine, values={COLUMN: text})    a record typed in, by the input's column names
+    lookup(run, record="1234")            a stored record, looked up as if it were new (itself left out)
+    lookup(run, values={COLUMN: text})    a record typed in, by the input's column names
 
 A lookup writes nothing to the run, and reads only what it touches, in three steps:
 
     1. asked_keys     the record's own keys, made from it alone
-    2. read_index     the records the run's key index holds under those keys
+    2. read_index     the records that the run's index (blocking_keys) holds under those keys
     3. score_asked    the record scored against those records alone
 
-Steps 1 and 3 run the build's own SQL (records.sql, score.sql, then lookup.sql) on temporary copies named like the
-run's tables: on both engines, a statement reads a temporary table before the run's table of that name. The copies end
-with the step (scratch), and TemporaryTables keeps every statement off the run's tables.
-O(G) for the record's G keys + O(b + C·K·L²): b the pairs its keys list, C its candidates, K the comparisons, L a
-value's length.
-"""
+Steps 1 and 3 run the build's own SQL (records.sql, pairs.sql, then lookup.sql) on temporary copies named like the run's
+tables: on both engines, a statement reads a temporary table before the run's table of that name. The copies end with
+the step (scratch), and TemporaryTables keeps every statement off the run's tables. O(b + C·K·L²): b the pairs that the
+record's keys list, C its candidates, K the comparisons and L a value's length."""
 
 import contextlib
 import re
@@ -24,25 +22,26 @@ from collections.abc import Iterator, Sequence
 import numpy as np
 import pandas as pd
 
-import nayose
 from nayose import method
 from nayose.engines import Engine
-from nayose.method import COMPARISONS, LEAD, WRITE, InputError, Values, values_of
+from nayose.method import LEAD, WRITE, InputError, Values, values_of
+from nayose.run import Run
 
 QUERY = "￿asked"  # the ID of a record typed in: no record has it, and it sorts after every ID
-SHOWN = ("full_name", "person_name", "company_name", "address", "postal_code", "phone", "birth_date", "customer_id")
-LISTS = {"address": "addresses", "postal_code": "postal_codes", "phone": "phones", "customer_id": "customer_ids"}
+SHOWN = {  # what a lookup shows of a record: each field, as records holds it
+    **{x: x for x in ("person_name", "company_name", "birth_date")},
+    **dict(address="addresses", postal_code="postal_codes", phone="phones", customer_number="customer_numbers"),
+}
 # A statement that only reads, or makes a temporary function, or makes a temporary table in a form WRITE doesn't read:
-# score.sql's CREATE TEMP TABLE IF NOT EXISTS block_size, which copy_run has made already
+# pairs.sql's CREATE TEMP TABLE IF NOT EXISTS block_size, which score has made already
 READ_OR_TEMP = re.compile(
     rf"^{LEAD}(SELECT|WITH|CREATE\s+(?:OR\s+REPLACE\s+)?TEMP(?:ORARY)?\s+(?:FUNCTION|TABLE))\b", re.I | re.S
 )
 
-Key = tuple[int, int | str]  # a generator's position and its key's hash, or a rule's position and its key's text
+Key = tuple[int, int]  # a kind of key, and the key's hash
 Blocks = dict[Key, tuple[int, set[str]]]  # a key's block: its size, and the IDs read of it
 Answer = dict[str, typing.Any]  # docs/data.md, "A lookup's answer"
-# what step 3 finds: the record as compared, and lookup.sql's candidates, entities and checked
-Found = tuple[pd.Series, pd.DataFrame, pd.DataFrame, pd.DataFrame]
+Found = tuple[pd.Series, pd.DataFrame, pd.DataFrame]  # the record as compared, and lookup.sql's found and checked
 
 
 class Asked(typing.NamedTuple):
@@ -58,7 +57,7 @@ class Asked(typing.NamedTuple):
 
 
 def lookup(
-    engine: Engine,
+    run: Run,
     record: str | None = None,
     values: dict[str, str] | None = None,
     at_least: float | None = None,
@@ -66,14 +65,10 @@ def lookup(
 ) -> Answer:
     """Return the entities the record would be compared with, best first (docs/data.md, "A lookup's answer").
 
-    The answer lists each entity at `at_least` points or more ([lookup] at_least, the review floor), or joined by a
-    rule, with its best record, its points, each comparison's level, the rule that would join it and the generators
-    whose keys listed it: at most `most` of them, else the closest record. It also gives the record as compared, and
-    what each generator looked up.
+    The answer lists each entity at `at_least` points or more ([lookup] at_least), or joined by a strict rule: at most
+    `most` of them, else the closest record. It also gives the record as compared, and what each kind of key found.
     """
     c = method.config()
-    at_least = float(c["lookup"]["at_least"] if at_least is None else at_least)
-    most = int(c["lookup"]["most"] if most is None else most)
     if (record is None) == (values is None):
         raise InputError("give one of: a stored record's ID, or a record's values", fix="for example --record 1234")
     if values is not None and (unknown := sorted(set(values) - set(c["input"]["columns"]))):
@@ -81,100 +76,90 @@ def lookup(
             f"{', '.join(unknown)}: no field reads that column",
             fix=f"the columns a field reads: {', '.join(c['input']['columns'])}",
         )
-    asked = Asked(record, values)
-    nayose.unchanged(engine, nayose.build_again("look up"))  # the key index and the scores are the build's method's
+    asked, engine = Asked(record, values), run.engine
+    run.allow("lookup")  # the index and the model are the build's method's
     if record is not None and not engine.value("SELECT COUNT(*) FROM records WHERE id = @id", {"id": record}):
         raise InputError(
             f"{record}: no record of the run has that ID", fix="give a record ID the run holds, or the record's values"
         )
-    ids, blocks = read_index(engine, asked, asked_keys(engine, asked), int(c["score"]["oversized"]))
-    return answer(asked, *score_asked(engine, asked, ids, blocks, at_least), at_least, most)
+    ids, blocks = read_index(engine, asked, asked_keys(engine, asked), int(c["pairs"]["oversized"]))
+    at_least = float(c["lookup"]["at_least"] if at_least is None else at_least)
+    most = int(c["lookup"]["most"] if most is None else most)
+    return answer(asked, score_asked(engine, asked, ids, blocks), at_least, most)
 
 
 # ---------- the three steps ----------
 
 
-def asked_keys(engine: Engine, asked: Asked) -> dict[str, set[Key]]:
-    """Return the keys of the record asked about, made from it alone: its every_key and rule_keys rows (step 1)."""
+def asked_keys(engine: Engine, asked: Asked) -> set[Key]:
+    """Return the keys of the record asked about, made from it alone (step 1)."""
     with scratch(engine) as own:
         score(own, asked, [] if asked.record is None else [asked.record], until="made_keys")
-        return {
-            "every_key": set(own.rows("SELECT g, key FROM made_keys WHERE id = @id", {"id": asked.id})),
-            "rule_keys": set(own.rows("SELECT i, key FROM made_rule_keys WHERE id = @id", {"id": asked.id})),
-        }
+        rows = own.rows("SELECT kind, key FROM made_keys WHERE id = @id", {"id": asked.id})
+        return {(kind, key) for kind, key in rows}
 
 
-def read_index(engine: Engine, asked: Asked, keys: dict[str, set[Key]], oversized: int) -> tuple[set[str], Blocks]:
-    """Return the records the run's key index holds under the record's keys (step 2).
+def read_index(engine: Engine, asked: Asked, keys: set[Key], oversized: int) -> tuple[set[str], Blocks]:
+    """Return the records the run's index holds under the record's keys, and each key's block (step 2).
 
-    That is every record of each rule key and of each block, but of an oversized block (`oversized` records or more)
-    only its first records by hash: the gate's sample (score.sql), and one more, so the record asked about may rank
-    anywhere. Returns the IDs, and each block.
-    """
-    ids = set() if asked.record is None else {asked.record}
-    if keys["rule_keys"]:
-        rows = engine.rows(
-            "SELECT i, key, id FROM rule_keys WHERE key IN UNNEST(@keys)",
-            {"keys": sorted({key for _, key in keys["rule_keys"]})},
-        )
-        ids |= {record_id for rule_rank, key, record_id in rows if (rule_rank, key) in keys["rule_keys"]}
+    Of a big block (`oversized` records or more), only its first records by hash are read: the gate's sample
+    (pairs.sql), and one more, as the record asked about may rank anywhere."""
     blocks: Blocks = {}
-    if keys["every_key"]:
-        rows = engine.rows(
-            "SELECT g, key, id, COUNT(*) OVER (PARTITION BY g, key) AS n FROM every_key "
-            "WHERE key IN UNNEST(@keys) QUALIFY COUNT(*) OVER (PARTITION BY g, key) < @oversized "
-            "OR ROW_NUMBER() OVER (PARTITION BY g, key ORDER BY er_hash(id)) <= @oversized + 1",
-            {"keys": sorted({key for _, key in keys["every_key"]}), "oversized": oversized},
-        )
-        for g, key, record_id, n in rows:
-            if (g, key) in keys["every_key"]:
-                blocks.setdefault((g, key), (n, set()))[1].add(record_id)
-    return ids | {record_id for _, read in blocks.values() for record_id in read}, blocks
+    rows = engine.rows(
+        "SELECT kind, key, id, COUNT(*) OVER (PARTITION BY kind, key) AS n FROM blocking_keys "
+        "WHERE key IN UNNEST(@keys) QUALIFY COUNT(*) OVER (PARTITION BY kind, key) < @oversized "
+        "OR ROW_NUMBER() OVER (PARTITION BY kind, key ORDER BY er_hash(id)) <= @oversized + 1",
+        {"keys": sorted({key for _, key in keys}) or [0], "oversized": oversized},
+    )
+    for kind, key, record_id, n in rows:
+        if (kind, key) in keys:
+            blocks.setdefault((kind, key), (n, set()))[1].add(record_id)
+    stored = set() if asked.record is None else {asked.record}
+    return stored | {record_id for _, read in blocks.values() for record_id in read}, blocks
 
 
-def score_asked(engine: Engine, asked: Asked, ids: set[str], blocks: Blocks, at_least: float) -> Found:
+def score_asked(engine: Engine, asked: Asked, ids: set[str], blocks: Blocks) -> Found:
     """Return what the record finds among the records `ids` (step 3).
 
-    A block read in part is scored at its whole size. An oversized block that the gate lists makes every pair of it a
-    candidate, so that block is then read whole, from the run's index, and the record scored again: each pass reads
-    more, and the loop ends once no block read in part is listed.
-    """
+    A block read in part is scored at its whole size. A big block that the gate lists makes every pair of it a
+    candidate, so that block is then read whole, and the record scored again, until no block read in part is listed."""
     run_size = engine.value("SELECT COUNT(*) FROM records")
     extra = 1 if asked.record is None else 0  # a typed record isn't in the index: its blocks hold one record more
     while True:
         with scratch(engine) as own:
-            in_part = [(g, key, n + extra) for (g, key), (n, read) in blocks.items() if n > len(read)]
+            in_part = [(kind, key, n + extra) for (kind, key), (n, read) in blocks.items() if n > len(read)]
             score(own, asked, sorted(ids), outside=run_size - len(ids), sized=in_part)
-            gate_listed = set(own.rows("SELECT g, key FROM gated WHERE verdict = 'listed'"))
-            to_read = gate_listed & {(g, key) for g, key, _ in in_part}
+            listed = set(own.rows("SELECT kind, key FROM gated WHERE verdict = 'listed'"))
+            to_read = listed & {(kind, key) for kind, key, _ in in_part}
             if not to_read:
-                return found(own, asked, at_least)
-        # outside the scratch, whose every_key is the lookup's own
-        for g, key, record_id in engine.rows(
-            "SELECT g, key, id FROM every_key WHERE key IN UNNEST(@keys)", {"keys": sorted({key for _, key in to_read})}
+                return found(own, asked)
+        # outside the scratch, whose index is the lookup's own
+        for kind, key, record_id in engine.rows(
+            "SELECT kind, key, id FROM blocking_keys WHERE key IN UNNEST(@keys)",
+            {"keys": sorted({k for _, k in to_read})},
         ):
-            if (g, key) in to_read:
-                blocks[g, key][1].add(record_id)
+            if (kind, key) in to_read:
+                blocks[kind, key][1].add(record_id)
                 ids.add(record_id)
 
 
-def found(own: Engine, asked: Asked, at_least: float) -> Found:
+def found(own: Engine, asked: Asked) -> Found:
     """Run lookup.sql on the scored temporary tables, and return what it finds."""
     c = method.config()
-    nayose.stage(
-        own,
+    own.run(method.statement_making("review", "level_words"))
+    Run(own).stage(
         "lookup",
-        at_least=at_least,
         likely_from=float(c["lookup"]["likely_from"]),
-        oversized=int(c["score"]["oversized"]),
+        oversized=int(c["pairs"]["oversized"]),
         stored=asked.record is not None,
     )
-    shown = ", ".join(f"shown_list({LISTS[f]}) AS {f}" if f in LISTS else f for f in SHOWN)
+    shown = ", ".join(x if x == held else f"shown_list({held}) AS {x}" for x, held in SHOWN.items())
     return (
         own.frame(f"SELECT {shown} FROM records WHERE id = @id", {"id": asked.id}).iloc[0],
-        own.frame("SELECT * FROM candidates ORDER BY points DESC, id"),
-        own.frame("SELECT * FROM entities ORDER BY rule IS NULL, ROUND(points, 2) DESC, points DESC, id"),
-        own.frame("SELECT * FROM checked ORDER BY position"),
+        own.frame(
+            "SELECT * FROM found WHERE nth = 1 ORDER BY any_rule IS NULL, ROUND(points, 2) DESC, points DESC, id"
+        ),
+        own.frame("SELECT * FROM checked ORDER BY kind"),
     )
 
 
@@ -239,34 +224,28 @@ def score(
     ids: list[str],
     until: str | None = None,
     outside: int = 0,
-    sized: Sequence[tuple[int, int | str, int]] = (),
+    sized: Sequence[tuple[int, int, int]] = (),
 ) -> None:
-    """Score the record asked about against the records `ids`, in temporary tables, with score.sql.
+    """Score the record asked about against the records `ids`, in temporary tables, with pairs.sql.
 
-    score.sql runs up to the table `until` makes. `outside` is how many of the run's records the temporary records
-    table doesn't hold; `sized` gives each block it holds in part with its whole size, as (g, key, n).
+    pairs.sql runs up to the table `until` makes. `outside` is how many of the run's records the temporary records table
+    doesn't hold; `sized` gives each block it holds in part with its whole size, as (kind, key, n).
     """
-    copy_run(own, ids, sized)
-    add_asked(own, asked)
-    own.run(method.statement_making("fit", "compared"))  # the columns score compares: fit.sql's view
-    nayose.stage(own, "functions")
-    nayose.stage(own, "score", until=until, **(values_of("score", lookup=True) | {"outside": outside}))
-
-
-def copy_run(own: Engine, ids: list[str], sized: Sequence[tuple[int, int | str, int]]) -> None:
-    """Copy the run's tables a lookup reads: records and gold hold `ids` alone, each read by ID (on BigQuery, from its
-    clustering's blocks); placeholders is copied whole; block_size holds `sized`."""
     if sized:  # three arrays, as a parameter is an array of values on both engines
         own.run(
-            "CREATE OR REPLACE TEMP TABLE block_size AS SELECT g, @key[OFFSET(i)] AS key, @n[OFFSET(i)] AS n "
-            "FROM UNNEST(@g) AS g WITH OFFSET AS i",
-            {"g": [g for g, _, _ in sized], "key": [key for _, key, _ in sized], "n": [n for _, _, n in sized]},
+            "CREATE OR REPLACE TEMP TABLE block_size AS SELECT kind, @keys[OFFSET(i)] AS key, @sizes[OFFSET(i)] AS n "
+            "FROM UNNEST(@kinds) AS kind WITH OFFSET AS i",
+            {name: [row[i] for row in sized] for i, name in enumerate(("kinds", "keys", "sizes"))},
         )
     else:
-        own.run("CREATE OR REPLACE TEMP TABLE block_size (g INT64, key INT64, n INT64)")
-    for table in ("records", "gold"):
+        own.run("CREATE OR REPLACE TEMP TABLE block_size (kind INT64, key INT64, n INT64)")
+    for table in ("records", "entities"):  # each read by ID: on BigQuery, from its clustering's blocks
         own.run(f"CREATE OR REPLACE TEMP TABLE {table} AS SELECT * FROM {table} WHERE id IN UNNEST(@ids)", {"ids": ids})
-    own.run("CREATE OR REPLACE TEMP TABLE placeholders AS SELECT * FROM placeholders")
+    own.run("CREATE OR REPLACE TEMP TABLE dummy_values AS SELECT * FROM dummy_values")
+    add_asked(own, asked)
+    own.run(method.statement_making("model", "compared"))  # the columns pairs.sql compares
+    Run(own).stage("definitions")
+    Run(own).stage("pairs", until=until, **(values_of("pairs", lookup=True) | {"outside": outside}))
 
 
 def add_asked(own: Engine, asked: Asked) -> None:
@@ -294,11 +273,9 @@ def add_asked(own: Engine, asked: Asked) -> None:
         f"CREATE OR REPLACE TEMP TABLE input AS SELECT {', '.join(cells)}",
         {v.removeprefix("@"): str(given[x]) for x, v in read.items() if v},
     )
-    nayose.stage(own, "functions")
-    nayose.stage(own, "mapping", **values_of("mapping"))
-    nayose.stage(own, "records", **values_of("records", lookup=True))
-    filled = f"SELECT COUNT(*) FROM records WHERE id = @id AND COALESCE({', '.join(SHOWN)}) IS NOT NULL"
-    if not own.value(filled, {"id": QUERY}):
+    for name in ("definitions", "mapping", "records"):
+        Run(own).stage(name, **values_of(name, lookup=True))
+    if not own.value("SELECT COUNT(*) FROM facts"):
         shown = [f"{k}={v}" for k, v in values.items() if v not in (None, "")]
         raise InputError(
             f"{', '.join(shown)}: read as missing, as a file's would be" if shown else "no value given",
@@ -309,80 +286,54 @@ def add_asked(own: Engine, asked: Asked) -> None:
 # ---------- the answer ----------
 
 
-def answer(
-    asked: Asked,
-    as_compared: pd.Series,
-    candidates: pd.DataFrame,
-    entities: pd.DataFrame,
-    checked: pd.DataFrame,
-    at_least: float,
-    most: int,
-) -> Answer:
-    """Return what a lookup gives back, from score_asked's tables."""
-    answers = [entity_found(x) for _, x in entities.iterrows()]
-    near = candidates.iloc[0] if len(candidates) and not answers else None
-    closest = (
-        None
-        if near is None
-        else dict(
-            record=near["id"], entity=near["entity"], points=round(float(near["points"]), 2), shown=shown_fields(near)
-        )
-    )
+def answer(asked: Asked, tables: Found, at_least: float, most: int) -> Answer:
+    """Return what a lookup gives back, from score_asked's tables. lookup.sql's found gives each entity's best
+    record."""
+    as_compared, near, checked = tables
+    shown = near[(near["points"] >= at_least) | near["any_rule"].notna()]
+    entities = [entity_found(x) for _, x in shown.iterrows()]
     return dict(
         record={"id": asked.record, **shown_fields(as_compared)},
-        entities=answers[:most],
-        entities_total=len(answers),
+        entities=entities[:most],
+        entities_total=len(entities),
         at_least=at_least,
-        candidates=len(candidates),
-        likely=sum(e["likely"] for e in answers),
-        closest=closest,
-        checked=[generator_checked(x) for _, x in checked.iterrows()],
+        candidates=int(near["records"].sum()),
+        likely=sum(e["likely"] for e in entities),
+        closest=entity_found(near.iloc[0]) if len(near) and not entities else None,
+        checked=[kind_checked(x) for _, x in checked.iterrows()],
     )
-
-
-def as_text(v: object) -> str | None:
-    """Return a cell as text, or None where it is missing."""
-    return None if pd.isna(v) else str(v)
 
 
 def shown_fields(x: pd.Series) -> dict[str, str | None]:
-    """Return the fields a lookup shows of a record (SHOWN), from its row."""
-    return {f: as_text(x[f]) for f in SHOWN}
+    """Return the fields a lookup shows of a record (SHOWN), from its row: text, or None where one is missing."""
+    return {field: None if pd.isna(x[field]) else str(x[field]) for field in SHOWN}
 
 
 def entity_found(x: pd.Series) -> Answer:
-    """Return one entity of a lookup's answer, from its row of lookup.sql's entities."""
-    generators = sorted(x["generators"].split("+")) if as_text(x["generators"]) else []
+    """Return one entity of a lookup's answer, from the row of its best record in lookup.sql's found."""
+    rule = None if pd.isna(x["any_rule"]) else x["any_rule"]
     return dict(
         entity=x["entity"],
         record=x["id"],
         points=round(float(x["points"]), 2),
-        likely=bool(x["likely"]),
-        rule=as_text(x["rule"]),
-        generators=generators,
-        compared={k: x[f"level_{k}"] for k in COMPARISONS},
+        likely=bool(x["likely"] or rule),
+        rule=rule,
+        found_by=[] if pd.isna(x["found_by"]) else x["found_by"].split(", "),
+        evidence=x["evidence"],
         records=int(x["records"]),
         shown=shown_fields(x),
     )
 
 
-def generator_checked(x: pd.Series) -> Answer:
-    """Return one generator (or rule) of a lookup's answer, from its row of lookup.sql's checked: the records its
-    keys found in its blocks of normal size (in_blocks), and why not more."""
-    out = dict(generator=x["generator"], in_blocks=int(x["in_blocks"]))
+def kind_checked(x: pd.Series) -> Answer:
+    """Return one kind of key (or strict rule) of a lookup's answer, from its row of lookup.sql's checked: the records
+    its keys found in small blocks (in_blocks), and why not more."""
+    out = dict(kind=x["name"], in_blocks=int(x["in_blocks"]))
     if x["lacks"]:
         out["why"] = "the record has no value for it"
     if not pd.isna(x["untrusted"]):
         out["why"] = f"its value is on {int(x['untrusted']):,} records: the rule doesn't trust it"
-    # a frame made from Arrow holds a list as an array, one made from rows as a list; NULL (no oversized block) neither
+    # an array is a list or an ndarray, by the engine. No big block is NULL on DuckDB, and an empty array on BigQuery
     if isinstance(x["oversized"], (list, np.ndarray)) and len(x["oversized"]):
-        out["oversized"] = [
-            dict(
-                records=int(b["records"]),
-                sampled=int(b["sampled"]),
-                best=None if b["best"] is None else round(float(b["best"]), 2),
-                verdict=b["verdict"],
-            )
-            for b in x["oversized"]
-        ]
+        out["oversized"] = [dict(b, best=b["best"] and round(float(b["best"]), 2)) for b in x["oversized"]]
     return out

@@ -12,9 +12,10 @@ of detail, and chapter 6 shows its parts at work. Chapter 8 explains the matchin
 
 ## How to read the diagrams
 
-Each diagram's title names the type of the diagram. The context, container, component, dynamic and deployment
-diagrams are the diagrams of the C4 model. The <!-- only: bigquery -->call trees and the <!-- /only -->data-flow, entity-relationship and lineage
-diagrams are not part of the C4 model. The legend below shows the shapes that the flowcharts use.
+Each diagram's title names the type of the diagram. The context, container, component, dynamic and deployment diagrams
+are the diagrams of the C4 model. The <!-- only: bigquery -->call trees and the <!-- /only -->data-flow,
+entity-relationship and lineage diagrams are not part of the C4 model. The legend below shows the shapes that the
+flowcharts use.
 
 ```mermaid
 ---
@@ -241,17 +242,17 @@ gives each record its entity.
 <!-- only: console -->
 | Customer records | in | The external tables `ext_tbl_`… in the dataset. Statement 2 of `run.sql` copies them into the table `input_records`. | [console](console.md#before-you-start) |
 | Column mapping | in | `nayose/mapping.sql`, which `deploy.sql` contains. It says which column contains each field. | [data](data.md#the-mapping-columns-to-fields) |
-| Review table | out | The table `matched` in the dataset, with one row per open pair. | [data](data.md#the-match-table) |
-| Decisions | in | The table `given` in the dataset, with the columns `decision`, `why`, `id_l` and `id_r`. | [data](data.md#peoples-decisions) |
-| Entities | out | The table `gold` in the dataset, with one row per record. | [data](data.md#the-runs-answer-gold) |
+| Review table | out | The table `open_pairs` in the dataset, with one row per open pair. | [data](data.md#the-open-pairs) |
+| Decisions | in | The table `new_decisions` in the dataset, with the columns `decision`, `why`, `id_l` and `id_r`. | [data](data.md#peoples-decisions) |
+| Entities | out | The table `entities` in the dataset, with one row per record. | [data](data.md#the-runs-answer-entities) |
 | Run summary | out | The results of statements 4 and 5 of `run.sql`: the counts of the run, and the size of the training sample. | [console](console.md#2-build-a-smoke-run) |
 <!-- /only -->
 <!-- only: pc -->
 | Customer records<!-- only: jenkins --> on a PC<!-- /only --> | in | A Parquet file with one row per record. | [data](data.md#the-input) |
 | Column mapping<!-- only: jenkins --> on a PC<!-- /only --> | in | `nayose/mapping.sql`. It says which column contains each field. | [data](data.md#the-mapping-columns-to-fields) |
-| Review table<!-- only: jenkins --> on a PC<!-- /only --> | out | Parquet files in the folder `matched/` of the run folder. | [data](data.md#the-match-table) |
+| Review table<!-- only: jenkins --> on a PC<!-- /only --> | out | Parquet files in the folder `matched/` of the run folder. | [data](data.md#the-open-pairs) |
 | Decisions<!-- only: jenkins --> on a PC<!-- /only --> | in | A Parquet file with the columns `id_l`, `id_r`, `decision` and, optionally, `why`. | [data](data.md#peoples-decisions) |
-| Entities<!-- only: jenkins --> on a PC<!-- /only --> | out | The table `gold` in `run.duckdb`. | [data](data.md#the-runs-answer-gold) |
+| Entities<!-- only: jenkins --> on a PC<!-- /only --> | out | The table `entities` in `run.duckdb`. | [data](data.md#the-runs-answer-entities) |
 | Report<!-- only: jenkins --> on a PC<!-- /only --> | out | `report.txt` in the run folder. | [operations](operations.md#running-on-a-pc) |
 | Lookup<!-- only: jenkins --> on a PC<!-- /only --> | in and out | A record's ID or values go in, and the entities that the record would join come out as JSON. | [data](data.md#a-lookups-answer) |
 <!-- /only -->
@@ -259,9 +260,9 @@ gives each record its entity.
 | Job and its arguments | in | The Jenkins parameters `JOB` and `ARGS`. | [operations](operations.md#running-a-job-in-prod) |
 | Customer records on BigQuery | in | Parquet files in the folder `in/` of the bucket. The job runner loads them into the table `input`. | [data](data.md#the-input) |
 | Column mapping on BigQuery | in | In prod, the secret `nayose-mapping`. In staging, `nayose/mapping.sql`. | [data](data.md#the-mapping-columns-to-fields) |
-| Review table on BigQuery | out | The table `matched` in the dataset that `config.toml` names. | [data](data.md#the-match-table) |
-| Decisions on BigQuery | in | A Parquet file. The job runner loads it into the table `given`. | [data](data.md#peoples-decisions) |
-| Entities on BigQuery | out | The table `gold` in the dataset that `config.toml` names. | [data](data.md#the-runs-answer-gold) |
+| Review table on BigQuery | out | The table `open_pairs` in the dataset that `config.toml` names. | [data](data.md#the-open-pairs) |
+| Decisions on BigQuery | in | A Parquet file. The job runner loads it into the table `new_decisions`. | [data](data.md#peoples-decisions) |
+| Entities on BigQuery | out | The table `entities` in the dataset that `config.toml` names. | [data](data.md#the-runs-answer-entities) |
 | Report on BigQuery | out | `report.txt`, which Jenkins keeps with the job. | [operations](operations.md#running-a-job-in-prod) |
 | Lookup on BigQuery | in and out | `JOB=lookup` with a record's ID or values. The job runner writes the question and the answer to the table `looked_up`. | [data](data.md#a-lookups-answer) |
 <!-- /only -->
@@ -280,7 +281,7 @@ paste each script into the BigQuery console and execute it. The table lists what
 | Install or update nayose in the dataset | `data/console/deploy.sql` |
 | Build a run of the first records (`smoke_records` of `config.toml`), or of all records | `data/console/run.sql`. The script marks the line to delete to copy all records. |
 | Check a finished run | `data/console/checks.sql` |
-| Store the decisions | `CALL decide()`, after the table `given` contains the decisions |
+| Store the decisions | `CALL decide()`, after the table `new_decisions` contains the decisions |
 | Add a batch to the run | `CALL build(FALSE)`, after the rows of `input_records` are replaced with the batch |
 <!-- /only -->
 <!-- only: pc -->
@@ -368,7 +369,7 @@ flowchart LR
     scripts["Console scripts [Container: BigQuery SQL scripts]<br/>deploy.sql, run.sql and checks.sql"]
     input[("Input tables [Container: BigQuery tables]<br/>input_records and given")]
     procedures["Procedures [Container: BigQuery procedures and functions]<br/>build, match and decide"]
-    run[("Run [Container: BigQuery tables]<br/>records, scored, matched, gold and others")]
+    run[("Run [Container: BigQuery tables]<br/>records, scored_pairs, open_pairs, entities and others")]
   end
   developer -->|"Executes with --sql [Python]"| deploy
   deploy -->|"Writes deploy.sql [file]"| scripts
@@ -386,9 +387,9 @@ flowchart LR
 |---|---|---|
 | Deploy script | Writes the procedures and functions of the method as SQL statements. | In: the stage files, `config.toml`, `mapping.sql` and the function sources. Out: `data/console/deploy.sql`. |
 | Console scripts | Install nayose, build a run and check it. | In: the customer data. Out: the procedures, the table `input_records` and the results of each statement. |
-| Input tables | Contain what a job reads: `input_records` for a build or an update, and `given` for the decide job. | Out: the rows for the procedures. |
+| Input tables | Contain what a job reads: `input_records` for a build or an update, and `new_decisions` for the decide job. | Out: the rows for the procedures. |
 | Procedures | Execute the stages of each job in order: `build(TRUE)` for a build, `build(FALSE)` for an update, `match(threshold)` and `decide()`. | In: the input tables and the run. Out: the tables of the run. |
-| Run | Contains the tables of one run, which chapter 8 describes. | Out: the review table `matched` and the entity table `gold`. |
+| Run | Contains the tables of one run, which chapter 8 describes. | Out: the review table `open_pairs` and the entity table `entities`. |
 <!-- /only -->
 <!-- only: pc -->
 On a PC, nayose consists of the command line, the GUI and the folder that contains the run. A user starts a job in the
@@ -449,7 +450,7 @@ flowchart LR
     workflow["Workflow [Container: Dataform]<br/>definitions/nayose.js"]
 %% /only
     procedures["Procedures [Container: BigQuery procedures and functions]<br/>build, match and decide"]
-    run[("Run [Container: BigQuery tables]<br/>records, scored, matched, gold and others")]
+    run[("Run [Container: BigQuery tables]<br/>records, scored_pairs, open_pairs, entities and others")]
   end
   jenkins -->|"Starts the deploy of main [shell]"| deploy
   secret -->|"Provides the column mapping in prod [file that Jenkins passes]"| deploy
@@ -474,26 +475,26 @@ flowchart LR
 | Job runner | Makes one job all or nothing, loads its files and calls its procedure. | In: `JOB`, `ARGS` and the files in the bucket. Out: the changes to the run, `report.txt` and one JSON line. |
 | Mapping | Contains the column mapping of prod. | Out: the mapping for the deploy script and for lookups. |
 | Input files | Contain the Parquet files of a job. | Out: the rows for the input tables. |
-| Input tables | Contain what a job reads: `input` for a build or an update, and `given` for the decide job. | Out: the rows for the procedures. The job runner drops these tables when the job ends. |
+| Input tables | Contain what a job reads: `input` for a build or an update, and `new_decisions` for the decide job. | Out: the rows for the procedures. The job runner drops these tables when the job ends. |
 | Procedures | Execute the stages of each job in order. | In: the input tables and the run. Out: the tables of the run. |
-| Run | Contains the tables of one run. | Out: the review table `matched` and the entity table `gold`. |
+| Run | Contains the tables of one run. | Out: the review table `open_pairs` and the entity table `entities`. |
 <!-- /only -->
 
 ### Components of the method
 
 The containers differ between setups, but the method inside them is the same SQL. A job first executes
-`functions.sql`, which defines the SQL functions that the stages call. Then it executes its stages in a fixed order.
-Each stage passes its results to the next stage in tables. The header of each stage file lists the tables that it
-reads and writes, and [data](data.md#the-runs-tables) gives their columns.
+`definitions.sql`, which says what nayose compares and defines the SQL functions that the stages call. Then it executes
+its stages in a fixed order. Each stage passes its results to the next stage in tables. The header of each stage file
+lists the tables that it reads and writes, and [data](data.md#the-runs-tables) gives their columns.
 
 | Stage | File | Step of chapter 1 | Executed by | Writes |
 |---|---|---|---|---|
-| Standardize | `records.sql`, which reads the input through `mapping.sql` | 1 | build, update<!-- only: pc jenkins --> and lookup<!-- /only --> | `records` with one row per record, `set_aside` with the rows that nayose cannot use, and `placeholders` with the dummy values |
-| Learn | `fit.sql` | 3 | build | `model` with the weight of each comparison level, and `fit` with the prior and the size of the training sample |
-| Score | `score.sql` | 2 and 3 | build and update | `scored` with the kept pairs and their scores, and the key index (`every_key` and `rule_keys`) |
-| Link | `decide.sql` | 5 | build, update and decide | `decisions` with people's decisions, and `gold` with each record's entity |
+| Standardize | `records.sql`, which reads the input through `mapping.sql` | 1 | build, update<!-- only: pc jenkins --> and lookup<!-- /only --> | `records` with one row per record, `set_aside` with the rows that nayose cannot use, and `dummy_values` with the values read as missing |
+| Learn | `model.sql` | 3 | build | `model` with the weight of each comparison level, and `fit` with the prior and the size of the training sample |
+| Score | `pairs.sql` | 2 and 3 | build and update | `scored_pairs` with the kept pairs and their scores, and the key index (`blocking_keys`) |
+| Link | `entities.sql` | 5 | build, update and decide | `decisions` with people's decisions, and `entities` with each record's entity |
 | Count | `report.sql` | none | build and update | Counts of the run in the temporary table `report` |
-| List | `match.sql` | 4 | match | `matched`, the review table |
+| List | `review.sql` | 4 | match | `open_pairs`, the review table |
 <!-- only: pc jenkins -->
 | Look up | `lookup.sql` | none | lookup | Nothing. It returns the entities that a record would join. |
 <!-- /only -->
@@ -504,8 +505,8 @@ JSON.
 | Function | Responsibility | Input and output |
 |---|---|---|
 | `cl_levenshtein_cut`, `cl_damerau_levenshtein_cut`, `cl_jaro_winkler_cut` and `cl_hamming_cut` | Compare two strings. | In: two strings and a threshold. Out: the distance or the similarity. |
-| `fit_model` (`fit_model.py`) | Learns the model. | In: the counts that `fit.sql` makes, and the settings of `[fit]`. Out: the model. |
-| `plan_keys` (`plan_keys.py`) | Chooses the key plan. | In: the patterns of comparison levels and the key types. Out: the key types to keep. |
+| `fit_model` (`fit_model.py`) | Learns the model. | In: the counts that `model.sql` makes, and the settings of `[model]`. Out: the model. |
+| `plan_keys` (`plan_keys.py`) | Chooses the key plan. | In: the levels and their weights, and the kinds of key. Out: the kinds of key to keep. |
 
 <!-- only: bigquery -->
 On BigQuery, `cl_levenshtein_cut` uses BigQuery's own `EDIT_DISTANCE`. `cl_jaro_winkler_cut` and `cl_hamming_cut`
@@ -553,10 +554,10 @@ flowchart LR
 <!-- /only -->
 <!-- only: pc -->
 
-On a PC, the command line executes a job's SQL on DuckDB. The method component reads the stage files and the values,
-and it passes each stage's statements to the jobs component. The jobs component sends them to the engine, which
-executes them on DuckDB. After a build or an update, the report component reads the counts of the run and writes
-`report.txt`.
+On a PC, the command line executes a job's SQL on DuckDB. The method component reads the stage files and the values, and
+it passes each stage's statements to the run component. The run component sends them to the engine, which executes them
+on DuckDB. Only the run component changes a run. After a build or an update, the report component reads the counts of
+the run and writes `report.txt`.
 
 ```mermaid
 ---
@@ -567,7 +568,7 @@ flowchart LR
   subgraph container ["Command line [Container: Python with DuckDB]"]
     cli["Command interface [Component: Python module]<br/>__main__.py"]
     method["Method [Component: Python module]<br/>method.py prepares a stage's statements"]
-    jobs["Jobs [Component: Python module]<br/>__init__.py: build, update, match and decide"]
+    jobs["Run [Component: Python module]<br/>run.py: build, update, match and decide"]
     lookup["Lookup [Component: Python module]<br/>lookup.py"]
     engines["Engine [Component: Python module]<br/>engines.py"]
     reporting["Report [Component: Python module]<br/>reporting.py"]
@@ -636,62 +637,79 @@ title: "Call tree 1: the functions that the build, the match job and the decide 
 flowchart LR
   n0(["build"]):::job
   n0 --> n1[/"mapping.sql<br/>columns → fields"/]:::file
-  n1 --> n3["read_value"]:::sql
-  n3 --> n4["whole_number"]:::sql
-  n3 --> n5["cut_short_marked"]:::sql
-  n3 --> n6["unlisted"]:::sql
-  n6 --> n7["item_read"]:::sql
-  n7 --> n8["whole_number"]:::again
-  n7 --> n9["cut_short_marked"]:::again
-  n1 --> n10["nfkc"]:::sql
-  n0 --> n11[/"records.sql<br/>standardize"/]:::file
-  n11 --> n12["blank"]:::sql
-  n11 --> n13["read_value"]:::again
-  n11 --> n14["row_hash"]:::sql
-  n11 --> n15["nfkc"]:::again
-  n11 --> n16["pairs_of"]:::sql
-  n11 --> n17["trimmed"]:::sql
-  n11 --> n49["first_item"]:::sql
-  n0 --> n18[/"fit.sql<br/>learn"/]:::file
-  n18 --> n19["er_hash"]:::sql
-  n18 --> n20["pairs_of"]:::again
-  n18 --> n21["records_for_pairs"]:::sql
-  n18 --> n22["the comparisons: diagram 2"]:::link
-  n18 --> n23["fit_model: diagram 3"]:::link
-  n0 --> n24[/"score.sql<br/>find and score"/]:::file
-  n24 --> n51["rule_names, key_generators, level_atoms"]:::sql
-  n24 --> n52["key_hash"]:::sql
-  n24 --> n61["name_bits"]:::again
-  n24 --> n25["plan_keys"]:::sql
-  n25 --> n26("plan"):::py
-  n26 --> n54("cases_of"):::py
-  n54 --> n55("atoms_of"):::py
-  n54 --> n56("fields_together"):::py
-  n54 --> n57("with_conditions"):::py
-  n26 --> n58("cheapest_set"):::py
-  n58 --> n59("cheaper"):::py
-  n59 --> n60("trade_for"):::py
-  n24 --> n27["er_hash"]:::again
-  n24 --> n28["points_of"]:::sql
-  n28 --> n29["name_bits"]:::sql
-  n29 --> n30["bits_at"]:::sql
-  n28 --> n31["bits_at"]:::again
-  n24 --> n32["the comparisons: diagram 2"]:::link
-  n24 --> n33["pairs_of"]:::again
-  n24 --> n34["the rules' fuzzy tests: diagram 2"]:::link
-  n24 --> n35["probability_of"]:::sql
-  n0 --> n36[/"decide.sql<br/>link into entities"/]:::file
-  n36 --> n37["blank"]:::again
-  n36 --> n38["trimmed"]:::again
-  n0 --> n42[/"report.sql<br/>count"/]:::file
-  n42 --> n43["er_hash"]:::again
-  n42 --> n53["key_generators"]:::again
-  n44(["match"]):::job
-  n44 --> n45[/"match.sql<br/>list the pairs"/]:::file
-  n45 --> n46["household: diagram 2"]:::link
-  n45 --> n50["shown_list"]:::sql
-  n47(["decide"]):::job
-  n47 --> n48[/"decide.sql"/]:::again
+  n1 --> n2["read_value"]:::sql
+  n2 --> n3["whole_number"]:::sql
+  n2 --> n4["cut_short_marked"]:::sql
+  n2 --> n5["unlisted"]:::sql
+  n5 --> n6["item_read"]:::sql
+  n6 --> n7["whole_number"]:::sql
+  n6 --> n8["cut_short_marked"]:::sql
+  n1 --> n9["nfkc"]:::sql
+  n0 --> n10[/"records.sql<br/>standardize"/]:::file
+  n10 --> n11["blank"]:::sql
+  n10 --> n12["read_value"]:::again
+  n10 --> n13["row_hash"]:::sql
+  n10 --> n14["nfkc"]:::sql
+  n10 --> n15["digits_of"]:::sql
+  n15 --> n16["nfkc"]:::sql
+  n10 --> n17["padded"]:::sql
+  n10 --> n18["pairs_of"]:::sql
+  n10 --> n19["trimmed"]:::sql
+  n0 --> n20[/"model.sql<br/>learn"/]:::file
+  n20 --> n21["er_hash"]:::sql
+  n20 --> n22["pairs_of"]:::sql
+  n20 --> n23["may_be_one_edit"]:::sql
+  n20 --> n24["cl_hamming_cut"]:::sql
+  n24 --> n25["cl_hamming_js"]:::sql
+  n25 --> n26{{"hamming"}}:::js
+  n26 --> n27{{"chars"}}:::js
+  n20 --> n28["one_typo"]:::sql
+  n28 --> n29["may_be_one_edit"]:::sql
+  n28 --> n30["cl_damerau_levenshtein_cut"]:::sql
+  n30 --> n31["cl_damerau_levenshtein_js"]:::sql
+  n31 --> n32{{"damerau_levenshtein"}}:::js
+  n32 --> n33{{"chars"}}:::again
+  n20 --> n34["the levels: diagram 2"]:::link
+  n20 --> n35["comparisons"]:::sql
+  n20 --> n36["fit_model: diagram 3"]:::link
+  n20 --> n37["levels"]:::sql
+  n0 --> n38[/"pairs.sql<br/>find and score"/]:::file
+  n38 --> n39["comparisons"]:::sql
+  n38 --> n40["rarity_bits"]:::sql
+  n38 --> n41["key_kinds"]:::sql
+  n38 --> n42["strict_rules"]:::sql
+  n38 --> n43["key_hash"]:::sql
+  n38 --> n44["the levels: diagram 2"]:::link
+  n38 --> n45["plan_keys"]:::sql
+  n45 --> n46("plan"):::py
+  n46 --> n47("cases_of"):::py
+  n47 --> n48("atoms_of"):::py
+  n47 --> n49("fields_together"):::py
+  n47 --> n50("with_conditions"):::py
+  n46 --> n51("cheapest_set"):::py
+  n51 --> n52("cheaper"):::py
+  n52 --> n53("trade_for"):::py
+  n38 --> n54["levels"]:::sql
+  n38 --> n55["er_hash"]:::sql
+  n38 --> n56["points_of"]:::sql
+  n56 --> n57["total"]:::sql
+  n56 --> n58["at_levels"]:::sql
+  n56 --> n59["rarity_bits"]:::sql
+  n56 --> n60["home_bits"]:::sql
+  n38 --> n61["the close tests: diagram 2"]:::link
+  n0 --> n62[/"entities.sql<br/>link into entities"/]:::file
+  n62 --> n63["blank"]:::sql
+  n62 --> n64["trimmed"]:::sql
+  n0 --> n65[/"report.sql<br/>count"/]:::file
+  n65 --> n66["er_hash"]:::sql
+  n65 --> n67["key_kinds"]:::sql
+  n68(["match"]):::job
+  n68 --> n69[/"review.sql<br/>list the pairs"/]:::file
+  n69 --> n70["comparisons"]:::sql
+  n69 --> n71["shown_list"]:::sql
+  n69 --> n72["at_levels"]:::sql
+  n73(["decide"]):::job
+  n73 --> n74[/"entities.sql"/]:::again
   classDef job fill:#1f2937,stroke:#1f2937,color:#ffffff
   classDef file fill:#e5e7eb,stroke:#6b7280,color:#111827
   classDef sql fill:#dbeafe,stroke:#2563eb,color:#111827
@@ -701,9 +719,10 @@ flowchart LR
 ```
 
 <details>
-<summary><b>Call tree 2: the functions that compare two records.</b> fit.sql, score.sql and match.sql call them.</summary>
+<summary><b>Call tree 2: the functions that compare two records.</b> model.sql and pairs.sql call them.</summary>
 
-Each comparison has its own function. The function tries cheap tests first, such as whether the two values are equal
+Each comparison has its own function, and `agreement_of` puts their levels together. `is_close` holds the close tests of
+the strict rules. Each function tries cheap tests first, such as whether the two values are equal
 or their lengths differ too much. It runs the slower comparison of letters (`cl_…`) only when the cheap tests cannot
 decide.
 
@@ -713,67 +732,52 @@ title: "Call tree 2: the functions that compare two records"
 ---
 %%{init: {"flowchart": {"nodeSpacing": 10, "rankSpacing": 90, "curve": "bumpX", "padding": 8}}}%%
 flowchart LR
-  n0["name_score"]:::sql
-  n0 --> n1["name_jw_most"]:::sql
-  n1 --> n2["jaro_winkler_most"]:::sql
-  n2 --> n3["winkler"]:::sql
-  n2 --> n4["common_start"]:::sql
-  n1 --> n5["winkler"]:::again
-  n1 --> n6["letter_count"]:::sql
-  n1 --> n7["common_start"]:::again
-  n0 --> n8["cut_from"]:::sql
-  n0 --> n9["cl_jaro_winkler_cut"]:::sql
-  n9 --> n10{{"jaro_winkler"}}:::js
-  n10 --> n11{{"jaro_double"}}:::js
-  n11 --> n12{{"chars"}}:::js
-  n10 --> n13{{"chars"}}:::again
-  n14["name_level"]:::sql
-  n15["gamma_company"]:::sql
-  n15 --> n16["cl_jaro_winkler_cut"]:::again
-  n17["gamma_address"]:::sql
-  n17 --> n49["both_hold"]:::sql
-  n17 --> n50["shares"]:::sql
-  n17 --> n18["address_close"]:::sql
-  n18 --> n60["may_be_two_edits"]:::sql
-  n18 --> n19["cl_levenshtein_cut"]:::sql
-  n19 --> n20["EDIT_DISTANCE"]:::bq
-  n21["gamma_phone"]:::sql
-  n21 --> n51["both_hold"]:::again
-  n21 --> n52["shares"]:::again
-  n21 --> n53["phone_one_off"]:::sql
-  n53 --> n22["may_be_one_edit"]:::sql
-  n53 --> n23["cl_hamming_cut"]:::sql
-  n23 --> n61["cl_hamming_js"]:::sql
-  n61 --> n24{{"hamming"}}:::js
-  n24 --> n25{{"chars"}}:::again
-  n26["gamma_cif"]:::sql
-  n26 --> n54["both_hold"]:::again
-  n26 --> n55["shares"]:::again
-  n26 --> n56["cif_one_off"]:::sql
-  n56 --> n27["may_be_one_edit"]:::again
-  n56 --> n28["cl_damerau_levenshtein_cut"]:::sql
-  n28 --> n48["cl_damerau_levenshtein_js"]:::sql
-  n48 --> n29{{"damerau_levenshtein"}}:::js
-  n29 --> n30{{"chars"}}:::again
-  n31["gamma_birth"]:::sql
-  n31 --> n32["may_be_one_edit"]:::again
-  n31 --> n33["cl_damerau_levenshtein_cut"]:::again
-  n34["near_name"]:::sql
-  n34 --> n35["cl_damerau_levenshtein_cut"]:::again
-  n36["near_company"]:::sql
-  n36 --> n37["cl_levenshtein_cut"]:::again
-  n38["near_address"]:::sql
-  n38 --> n57["shares"]:::again
-  n38 --> n39["cl_jaro_winkler_cut"]:::again
-  n40["near_phone"]:::sql
-  n40 --> n58["shares"]:::again
-  n40 --> n41["phone_one_off"]:::again
-  n43["household"]:::sql
-  n43 --> n59["shares"]:::again
-  n43 --> n44["two_edits_apart"]:::sql
-  n44 --> n45["may_be_one_edit"]:::again
-  n44 --> n46["cl_damerau_levenshtein_cut"]:::again
-  n43 --> n47["cl_damerau_levenshtein_cut"]:::again
+  n0["agreement_of"]:::sql
+  n0 --> n1["name_level"]:::sql
+  n0 --> n2["name_similarity"]:::sql
+  n2 --> n3["name_most"]:::sql
+  n3 --> n4["letters_in"]:::sql
+  n3 --> n5["common_start"]:::sql
+  n2 --> n6["cl_jaro_winkler_cut"]:::sql
+  n6 --> n7{{"jaro_winkler"}}:::js
+  n7 --> n8{{"chars"}}:::js
+  n7 --> n9{{"jaro_double"}}:::js
+  n9 --> n10{{"chars"}}:::again
+  n0 --> n11["company_level"]:::sql
+  n11 --> n12["cl_jaro_winkler_cut"]:::again
+  n0 --> n13["address_level"]:::sql
+  n13 --> n14["both_hold"]:::sql
+  n13 --> n15["shares"]:::sql
+  n13 --> n16["may_be_two_edits"]:::sql
+  n13 --> n17["cl_levenshtein_cut"]:::sql
+  n17 --> n18["EDIT_DISTANCE"]:::bq
+  n0 --> n19["phone_level"]:::sql
+  n19 --> n20["both_hold"]:::sql
+  n19 --> n21["shares"]:::sql
+  n19 --> n22["may_be_one_edit"]:::sql
+  n19 --> n23["cl_hamming_cut"]:::sql
+  n23 --> n24["cl_hamming_js"]:::sql
+  n24 --> n25{{"hamming"}}:::js
+  n25 --> n26{{"chars"}}:::again
+  n0 --> n27["customer_number_level"]:::sql
+  n27 --> n28["both_hold"]:::sql
+  n27 --> n29["shares"]:::sql
+  n27 --> n30["one_typo"]:::sql
+  n30 --> n31["may_be_one_edit"]:::sql
+  n30 --> n32["cl_damerau_levenshtein_cut"]:::sql
+  n32 --> n33["cl_damerau_levenshtein_js"]:::sql
+  n33 --> n34{{"damerau_levenshtein"}}:::js
+  n34 --> n35{{"chars"}}:::again
+  n0 --> n36["birth_date_level"]:::sql
+  n36 --> n37["one_typo"]:::again
+  n38["is_close"]:::sql
+  n38 --> n39["near_name"]:::sql
+  n39 --> n40["cl_damerau_levenshtein_cut"]:::again
+  n38 --> n41["near_company"]:::sql
+  n41 --> n42["cl_levenshtein_cut"]:::again
+  n38 --> n43["near_address"]:::sql
+  n43 --> n44["cl_jaro_winkler_cut"]:::again
+  n38 --> n45["phone_level"]:::again
   classDef sql fill:#dbeafe,stroke:#2563eb,color:#111827
   classDef js fill:#fef3c7,stroke:#b45309,color:#111827
   classDef bq fill:#ffffff,stroke:#2563eb,color:#111827,stroke-dasharray:4 3
@@ -783,11 +787,11 @@ flowchart LR
 </details>
 
 <details>
-<summary><b>Call tree 3: the functions that learn the model.</b> fit.sql calls them.</summary>
+<summary><b>Call tree 3: the functions that learn the model.</b> model.sql calls them.</summary>
 
 `fit` takes the counts that the SQL makes. It works out how often two values agree by chance. Then it learns how often
 they agree for one customer, by guessing and correcting in rounds (`session`). Finally, it returns what each
-agreement is worth.
+agreement is worth. The tree leaves out two small helpers, `key_of` and `of`.
 
 ```mermaid
 ---
@@ -799,41 +803,34 @@ flowchart LR
   n0 --> n1("fit"):::py
   n1 --> n2("scope_counts"):::py
   n2 --> n3("rows_of"):::py
-  n1 --> n4("exact_u"):::py
-  n4 --> n5("comparisons"):::py
-  n4 --> n6("counted_u"):::py
-  n1 --> n7("given"):::py
-  n1 --> n8("learn"):::py
-  n8 --> n9("comparisons"):::again
-  n8 --> n10("sample_u"):::py
-  n10 --> n11("exact_u"):::again
-  n10 --> n12("sampled_u"):::py
-  n10 --> n13("u_bound"):::py
-  n8 --> n14("anchor_counts"):::py
-  n8 --> n15("prior_rate"):::py
-  n8 --> n16("learn_m"):::py
-  n16 --> n17("session"):::py
-  n17 --> n18("odds"):::py
-  n17 --> n19("first_m"):::py
-  n17 --> n20("bits"):::py
-  n17 --> n21("seen"):::py
-  n17 --> n22("expect"):::py
-  n17 --> n23("maximise"):::py
-  n23 --> n24("share"):::py
-  n8 --> n25("usable"):::py
-  n8 --> n26("sensible_m"):::py
-  n26 --> n27("comparisons"):::again
-  n26 --> n28("fuzzy_without_exact"):::py
-  n26 --> n29("at_least_else"):::py
-  n26 --> n30("at_least_looser"):::py
-  n1 --> n31("sampled_u"):::again
-  n1 --> n32("comparisons"):::again
-  n1 --> n33("fitted"):::py
-  n33 --> n34("bits"):::again
-  n1 --> n35("assemble"):::py
-  n35 --> n36("exact_u"):::again
-  n35 --> n37("u_bound"):::again
-  n35 --> n38("sensible_m"):::again
+  n1 --> n5("exact_u"):::py
+  n1 --> n8("fitted"):::py
+  n8 --> n9("bits"):::py
+  n1 --> n10("learn"):::py
+  n10 --> n11("anchor_counts"):::py
+  n10 --> n14("learn_m"):::py
+  n14 --> n16("session"):::py
+  n16 --> n17("odds"):::py
+  n16 --> n19("first_m"):::py
+  n16 --> n22("expect"):::py
+  n16 --> n24("bits"):::py
+  n16 --> n25("maximise"):::py
+  n25 --> n26("share"):::py
+  n16 --> n27("seen"):::py
+  n10 --> n28("sensible_m"):::py
+  n28 --> n30("close_without_equal"):::py
+  n30 --> n31("held"):::py
+  n28 --> n33("at_least_looser"):::py
+  n33 --> n34("held"):::py
+  n10 --> n35("sampled_u"):::py
+  n10 --> n38("exact_u"):::again
+  n10 --> n39("usable"):::py
+  n10 --> n42("prior_rate"):::py
+  n10 --> n43("u_bound"):::py
+  n1 --> n45("assemble"):::py
+  n45 --> n46("sensible_m"):::again
+  n45 --> n47("u_bound"):::py
+  n1 --> n50("sampled_u"):::again
   classDef sql fill:#dbeafe,stroke:#2563eb,color:#111827
   classDef py fill:#dcfce7,stroke:#15803d,color:#111827
   classDef again fill:#f9fafb,stroke:#d1d5db,color:#6b7280
@@ -860,12 +857,12 @@ flowchart LR
   input[("Input table<br/>the records as given")]
   clean["Standardize (step 1)<br/>records.sql"]
   records[("records")]
-  learn["Learn (step 3)<br/>fit.sql"]
+  learn["Learn (step 3)<br/>model.sql"]
   model[("model")]
-  score["Score (steps 2 and 3)<br/>score.sql"]
-  scored[("scored")]
-  join["Link (step 5)<br/>decide.sql"]
-  gold[("gold")]
+  score["Score (steps 2 and 3)<br/>pairs.sql"]
+  scored[("scored_pairs")]
+  join["Link (step 5)<br/>entities.sql"]
+  gold[("entities")]
   input -->|"Provides each row through the column mapping"| clean
   clean -->|"Writes the standardized records"| records
   records -->|"Provides the training sample"| learn
@@ -883,8 +880,8 @@ and it sets aside the rows that it cannot use. The learn stage learns the weight
 them to `model`.
 
 The score stage builds the blocking keys and scores the candidate pairs. It keeps the pairs at or above the lowest
-kept score in `scored`. The link stage reads the decisions of the run and writes each record's entity
-to `gold`. A first build has no decisions, so each record is an entity by itself.
+kept score in `scored_pairs`. The link stage reads the decisions of the run and writes each record's entity
+to `entities`. A first build has no decisions, so each record is an entity by itself.
 
 The count stage, which the diagram leaves out, then counts the records, the pairs and the entities.
 <!-- only: console -->
@@ -911,11 +908,11 @@ sequenceDiagram
   participant procedures as Procedures [Container]
   participant run as Run [Container]
   user->>procedures: Calls match(threshold) [BigQuery console]
-  procedures->>run: Writes the open pairs at or above the threshold to matched [BigQuery SQL]
+  procedures->>run: Writes the open pairs at or above the threshold to open_pairs [BigQuery SQL]
   Note over run: The table given receives the decisions.
   user->>procedures: Calls decide() [BigQuery console]
   procedures->>run: Stores each decision that changes the standing of its pair [BigQuery SQL]
-  procedures->>run: Links the records into entities again and writes gold [BigQuery SQL]
+  procedures->>run: Links the records into entities again and writes entities [BigQuery SQL]
 ```
 <!-- /only -->
 <!-- only: local -->
@@ -932,7 +929,7 @@ sequenceDiagram
   cli->>folder: Writes the open pairs at or above the threshold to matched/ [Parquet]
   user->>cli: Starts the decide job with a file of decisions [terminal]
   cli->>folder: Stores each decision that changes the standing of its pair [DuckDB]
-  cli->>folder: Links the records into entities again and writes gold [DuckDB]
+  cli->>folder: Links the records into entities again and writes entities [DuckDB]
 ```
 <!-- /only -->
 <!-- only: jenkins -->
@@ -948,7 +945,7 @@ sequenceDiagram
   participant run as Run [Container]
   user->>runner: Starts JOB=match with a threshold [Jenkins]
   runner->>procedures: Calls match(threshold) [BigQuery API]
-  procedures->>run: Writes the open pairs at or above the threshold to matched [BigQuery SQL]
+  procedures->>run: Writes the open pairs at or above the threshold to open_pairs [BigQuery SQL]
   user->>runner: Starts JOB=decide with a file of decisions [Jenkins]
   runner->>procedures: Loads the file into given and calls decide() [BigQuery API]
   procedures->>run: Stores each changing decision and links the records into entities again [BigQuery SQL]
@@ -1035,7 +1032,7 @@ sequenceDiagram
   procedures->>run: Writes the tables of the run [BigQuery SQL]
   scripts-->>user: Statements 4 and 5 return the run summary
   scripts->>procedures: Statement 6 calls match with keep_from [BigQuery SQL]
-  procedures->>run: Writes every kept pair to matched [BigQuery SQL]
+  procedures->>run: Writes every kept pair to open_pairs [BigQuery SQL]
   user->>scripts: Pastes checks.sql and executes it [BigQuery console]
   scripts-->>user: Returns the rows of each check, which are none for a run without errors
 ```
@@ -1114,7 +1111,7 @@ sequenceDiagram
 ```
 
 A job whose process dies leaves its mark behind. `JOB=undo` then restores the tables, once no query of the job's
-session and no load into `input` or `given` is still active.
+session and no load into `input` or `new_decisions` is still active.
 <!-- /only -->
 <!-- only: dataform -->
 
@@ -1130,13 +1127,13 @@ flowchart LR
   input["input_records<br/>copies the records"]
   deploy["deploy<br/>executes deploy.sql"]
   build["build<br/>calls build(TRUE) and returns the counts"]
-  matched["matched<br/>calls match with keep_from"]
+  open_pairs["open_pairs<br/>calls match with keep_from"]
   checks["9 checks<br/>the queries of checks.sql as assertions"]
   columns -->|"Lets input_records start"| input
   input -->|"Provides the records"| build
   deploy -->|"Provides the procedures"| build
-  build -->|"Provides the run"| matched
-  matched -->|"Provides the run and its pairs"| checks
+  build -->|"Provides the run"| open_pairs
+  open_pairs -->|"Provides the run and its pairs"| checks
 ```
 
 The actions `deploy` and `check_columns` depend on no other action. So each of them executes even when the other one
@@ -1302,21 +1299,21 @@ for testing, release, concurrency, security and monitoring.
 The first step standardizes every record. It makes full-width and half-width characters the same (Unicode NFKC). It
 folds the kana of names, so that voiced and small kana compare equal to plain kana. It removes legal forms such as
 株式会社 from company names, and the prefecture from the start of an address. A value counts as a dummy value only when
-it passes the three tests that [data](data.md#placeholders) lists. One of them is that at least 64 records share it.
+it passes the three tests that [data](data.md#dummy-values) lists. One of them is that at least 64 records share it.
 
 The first step also sets aside the rows that nayose cannot use. The table `set_aside` stores each such row with the
 reason. A row is set aside when it has no ID, or when its ID is already in the run. Rows that share an ID but differ in
 content are set aside too.
 
-The second step chooses the candidate pairs. nayose knows 49 ways to build a blocking key, the **key types**. Examples
-are the phone number, or the given name together with the postal code. A build chooses the key types that it needs in
-a **key plan**, and later jobs use the same ones.
+The second step chooses the candidate pairs. nayose knows 49 ways to build a blocking key, the **kinds of key**.
+Examples are the phone number, or the given name together with the postal code. A build chooses the kinds of key that it
+needs in a **key plan**, and later jobs use the same ones.
 
 The plan starts from the patterns of comparison levels that can reach the lowest kept score. The weights of the build's
-own model decide which patterns can. A pattern counts only if its fields occur together in the build's records. The
-plan then counts the pairs that each key type would list. Finally, it keeps the cheapest set of key types that surely
-finds the pairs of every pattern. When no key type surely finds a pattern's pairs, the set holds one that likely finds
-them. A pair that this key type misses is lost.
+own model decide which patterns can. A pattern counts only if its fields occur together in the build's records. The plan
+then counts the pairs that each kind of key would list. Finally, it keeps the cheapest set of kinds of key that surely
+finds the pairs of every pattern. When no kind of key surely finds a pattern's pairs, the set holds one that likely
+finds them. A pair that this kind of key misses is lost.
 
 A large block adds many pairs, because the pairs grow with the square of the block's size. So the **large-block
 gate** first scores the pairs of a sample of 64 records of each block of 64 records or more. nayose lists all pairs of
@@ -1324,7 +1321,7 @@ the block only if a sampled pair reaches the lowest kept score. A block of more 
 full. A pair that only such a block contains is lost.
 
 The third step scores each candidate pair. A **comparison** tests how well two records agree on one kind of fact. It
-gives the pair a **comparison level**, such as "exact", "one digit off" or "different". There are six comparisons:
+gives the pair a **comparison level**, such as "the same", "one digit apart" or "different". There are six comparisons:
 name, company name, address, phone number, customer number and birth date. Each comparison level has a **weight**.
 The pair's score is the sum of its weights and of the **prior**, a starting value that reflects how rare a true pair
 is.
@@ -1344,11 +1341,11 @@ by a hash. A record's group is its postal area, or its name when it has no posta
 use come from all records. nayose counts them exactly where it can, and it estimates the others from pairs drawn at
 random.
 
-Twelve **strict rules** keep a pair whatever its score. An example is two records with the same customer number and
-the same full name. A strict rule ignores a key value that 64 or more records share. People decide these pairs as they
+Nine **strict rules** keep a pair whatever its score. An example is two records with the same customer number and
+a close name. A strict rule ignores a key value that 64 or more records share. People decide these pairs as they
 decide every other pair.
 
-nayose stores each pair that a strict rule finds in the table `scored`. It also stores each pair that scores 4 or
+nayose stores each pair that a strict rule finds in the table `scored_pairs`. It also stores each pair that scores 4 or
 more. This bar of 4 is the **lowest kept score**. People choose from how many points up they review.
 
 The fourth step lists the open pairs at or above the review threshold, highest score first. Each row of the review
@@ -1366,15 +1363,13 @@ the main tables of a run with their key columns only. [Data](data.md#the-runs-ta
 title: "Entity-relationship diagram: the main tables of a run"
 ---
 erDiagram
-  planned_keys ||--o{ every_key : "key type"
-  records ||--o{ every_key : "keys"
-  records ||--o{ rule_keys : "rule keys"
+  chosen_keys ||--o{ blocking_keys : "kind of key"
+  records ||--o{ blocking_keys : "keys"
   records ||--|| compared : "columns"
-  records ||--|| gold : "entity"
+  records ||--|| entities : "entity"
   records }o--|| name_counts : "name"
-  records ||--o{ cands : "candidates"
-  records ||--o{ scored : "pairs"
-  scored ||--o| matched : "review"
+  records ||--o{ scored_pairs : "pairs"
+  scored_pairs ||--o| open_pairs : "review"
   records ||--o{ decisions : "decisions"
   records {
     STRING id PK
@@ -1382,48 +1377,39 @@ erDiagram
     STRING customer
     INT64 batch
   }
-  gold {
+  entities {
     STRING id PK
     STRING entity
-    STRING resolved_by
   }
   compared {
     STRING id PK
   }
-  every_key {
-    INT64 g FK
+  blocking_keys {
+    INT64 kind FK
     INT64 key
     STRING id FK
   }
-  rule_keys {
-    INT64 i
-    STRING key
-    STRING id FK
-  }
-  planned_keys {
-    INT64 g PK
+  chosen_keys {
+    INT64 kind PK
   }
   name_counts {
     STRING person_name PK
     INT64 n
   }
-  cands {
-    STRING l FK
-    STRING r FK
-  }
-  scored {
+  scored_pairs {
     STRING id_l FK
     STRING id_r FK
     FLOAT64 points
   }
   model {
     STRING comparison PK
-    INT64 gamma PK
+    INT64 level PK
     FLOAT64 bits
   }
-  matched {
+  open_pairs {
     STRING id_l FK
     STRING id_r FK
+    STRING evidence
     STRING decision
   }
   decisions {
@@ -1434,7 +1420,7 @@ erDiagram
   }
 ```
 
-The tables `model`, `set_aside`, `placeholders`, `fit` and `method` have no key that another table refers to.
+The tables `model`, `set_aside`, `dummy_values`, `fit` and `method` have no key that another table refers to.
 
 The lineage diagram below shows which stage file writes each table and which stage files read it. An arrow from a stage
 to a table means that the stage writes the table. An arrow from a table to a stage means that the stage reads it. A
@@ -1454,67 +1440,63 @@ title: Lineage of the run's tables
 flowchart LR
   s_mapping["mapping.sql"]
   s_records["records.sql"]
-  s_fit["fit.sql"]
-  s_score["score.sql"]
-  s_decide["decide.sql"]
+  s_model["model.sql"]
+  s_pairs["pairs.sql"]
+  s_entities["entities.sql"]
   s_report["report.sql"]
-  s_match["match.sql"]
+  s_review["review.sql"]
   s_lookup["lookup.sql"]
-  t_cands[("cands")]
+  t_blocking_keys[("blocking_keys")]
+  t_chosen_keys[("chosen_keys")]
   t_compared[("compared")]
   t_decisions[("decisions")]
-  t_every_key[("every_key")]
+  t_dummy_values[("dummy_values")]
+  t_entities[("entities")]
   t_fit[("fit")]
-  t_given[("given")]
-  t_gold[("gold")]
   t_input[("input")]
-  t_matched[("matched")]
   t_model[("model")]
   t_name_counts[("name_counts")]
-  t_placeholders[("placeholders")]
-  t_planned_keys[("planned_keys")]
+  t_new_decisions[("new_decisions")]
+  t_open_pairs[("open_pairs")]
   t_records[("records")]
-  t_rule_keys[("rule_keys")]
-  t_scored[("scored")]
+  t_run_facts[("run_facts")]
+  t_scored_pairs[("scored_pairs")]
   t_set_aside[("set_aside")]
   t_input --> s_mapping
   t_input --> s_records
-  s_records --> t_placeholders
+  s_records --> t_dummy_values
   s_records --> t_records
+  s_records --> t_run_facts
   s_records --> t_set_aside
-  t_records --> s_fit
-  s_fit --> t_compared
-  s_fit --> t_fit
-  s_fit --> t_model
-  t_compared --> s_score
-  t_fit --> s_score
-  t_model --> s_score
-  t_records --> s_score
-  s_score --> t_cands
-  s_score --> t_every_key
-  s_score --> t_name_counts
-  s_score --> t_planned_keys
-  s_score --> t_rule_keys
-  s_score --> t_scored
-  t_given --> s_decide
-  t_records --> s_decide
-  s_decide --> t_decisions
-  s_decide --> t_gold
-  t_cands --> s_report
+  t_records --> s_model
+  s_model --> t_compared
+  s_model --> t_fit
+  s_model --> t_model
+  t_compared --> s_pairs
+  t_fit --> s_pairs
+  t_model --> s_pairs
+  t_records --> s_pairs
+  s_pairs --> t_blocking_keys
+  s_pairs --> t_chosen_keys
+  s_pairs --> t_name_counts
+  s_pairs --> t_scored_pairs
+  t_new_decisions --> s_entities
+  t_records --> s_entities
+  s_entities --> t_decisions
+  s_entities --> t_entities
+  t_chosen_keys --> s_report
   t_decisions --> s_report
-  t_gold --> s_report
-  t_planned_keys --> s_report
+  t_entities --> s_report
   t_records --> s_report
   t_set_aside --> s_report
-  t_decisions --> s_match
-  t_gold --> s_match
-  t_model --> s_match
-  t_records --> s_match
-  t_scored --> s_match
-  s_match --> t_matched
-  t_gold --> s_lookup
-  t_model --> s_lookup
-  t_planned_keys --> s_lookup
+  t_decisions --> s_review
+  t_entities --> s_review
+  t_model --> s_review
+  t_records --> s_review
+  t_scored_pairs --> s_review
+  s_review --> t_open_pairs
+  t_chosen_keys --> s_lookup
+  t_entities --> s_lookup
   t_records --> s_lookup
 ```
 <!-- /lineage -->
@@ -1522,8 +1504,8 @@ flowchart LR
 The diagram leaves out the reads that no SQL file states. The score stage reads the key index that it keeps, and the
 link stage reads the decisions that it adds to. A build writes the table `method` last.
 <!-- only: pc jenkins -->
-The code that writes `report.txt` reads `placeholders`, `model` and `fit`. A lookup executes `records.sql` and
-`score.sql` on temporary tables, and it reads `every_key` and `rule_keys`.
+The code that writes `report.txt` reads `dummy_values`, `model` and `fit`. A lookup executes `records.sql` and
+`pairs.sql` on temporary tables, and it reads `blocking_keys`.
 <!-- /only -->
 
 ### Configuration
@@ -1531,8 +1513,8 @@ The code that writes `report.txt` reads `placeholders`, `model` and `fit`. A loo
 The SQL text is the same for every run, and the values that change between runs come from configuration. The file
 `nayose/config.toml` contains these values, with one section per stage file. Each stage reads them as `@name`
 parameters. The column mapping (`nayose/mapping.sql`) says which input column contains each field
-([data](data.md#the-mapping-columns-to-fields)). The key types and the strict rules are lists in `score.sql`, so
-deleting a line removes one of them.
+([data](data.md#the-mapping-columns-to-fields)). The kinds of key and the strict rules are lists in `definitions.sql`,
+so deleting a line removes one of them.
 <!-- only: bigquery -->
 
 On BigQuery, the deploy writes the values and the column mapping into the procedures. A change therefore reaches a
@@ -1560,7 +1542,7 @@ of that name is in scope. `tests/standards/test_code.py` checks this.
 <!-- /only -->
 Some statements are needed only in some cases. Such a statement has an **execution condition** in the comment above
 it: `-- when: <condition>`, a SQL condition on the job's values and tables. One statement repeats instead: the
-linking of the entities in `decide.sql`. It has `-- while: <condition>`, and it executes again for as long as the
+linking of the entities in `entities.sql`. It has `-- while: <condition>`, and it executes again for as long as the
 condition holds.
 
 <!-- only: pc -->
@@ -1668,7 +1650,7 @@ The customer records are personal data. So the design limits where nayose proces
 | Where nayose processes the records | Every step executes inside BigQuery, in the dataset that contains the customer data. The Python and JavaScript code executes there too, as functions. |
 | Who has access | Each person uses their own roles: *BigQuery User* on the project and *BigQuery Data Editor* on the dataset. |
 | The customer data | nayose reads the external tables and never writes to them. None of its tables has the name of an external table. |
-| What a job leaves behind | `report` is a temporary table. The console guide drops the table `given` after the decide job. |
+| What a job leaves behind | `report` is a temporary table. The console guide drops the table `new_decisions` after the decide job. |
 <!-- /only -->
 <!-- only: local -->
 | Where nayose processes the records | On the PC that stores them. |
@@ -1676,7 +1658,7 @@ The customer records are personal data. So the design limits where nayose proces
 <!-- /only -->
 <!-- only: jenkins -->
 | Where nayose processes the records | On BigQuery, every step executes inside BigQuery. On a PC, every step executes on the PC. |
-| What a job leaves behind | `report.txt` contains counts only. The job runner drops the input tables `input` and `given` when a job ends. The table `looked_up` keeps each lookup's question and answer, which contain values of records. Nothing deletes it. |
+| What a job leaves behind | `report.txt` contains counts only. The job runner drops the input tables `input` and `new_decisions` when a job ends. The table `looked_up` keeps each lookup's question and answer, which contain values of records. Nothing deletes it. |
 | Who has access | The service account `nayose-deployer` creates the functions and procedures and can read the mapping secret. The service account `nayose-runtime` loads the inputs and calls the procedures. It can also read the mapping secret for lookups and list its own BigQuery jobs for undo (`deploy/terraform/iam.tf`). Workload Identity Federation lets Jenkins act as either account without a key. |
 | The column mapping | In prod, the column mapping is a secret. It contains column names, never a record. |
 | What the repository cannot set | The DevOps team decides key policies, VPC Service Controls, encryption keys, audit logs and quotas ([operations](operations.md#what-the-devops-team-decides)). |
@@ -1698,7 +1680,7 @@ Each job leaves evidence of what it did. The table lists where to look.
 | What a job cost | *Bytes billed* in the *Job information* of the job |
 <!-- /only -->
 <!-- only: pc jenkins -->
-| What a build or an update did | The sections of `report.txt`, such as SUMMARY, GENERATORS and COVERAGE |
+| What a build or an update did | The sections of `report.txt`, such as SUMMARY, KEY PLAN and AGREEMENTS |
 | Which method built a run | The second line of `report.txt`, which shows the fingerprint |
 <!-- /only -->
 <!-- only: pc -->
@@ -1751,7 +1733,7 @@ nayose's tables are next to the external tables, which it never writes to. Statu
 ### Decision 4: clustered tables, and no cost tuning of the update
 
 <!-- only: jenkins -->A lookup reads five tables by one column, and an update also reads the key index by `key`.<!-- /only --><!-- only: console -->An update reads the key index by `key`, and the lookup of the other setups reads five tables by one column.<!-- /only -->
-So the stage files cluster `records` and `gold` by `id`, `every_key` and `rule_keys` by `key`, and `name_counts` by
+So the stage files cluster `records` and `entities` by `id`, `blocking_keys` by `key`, and `name_counts` by
 `person_name`. Pull requests #299 and #301 reduced the bytes that an update reads. Commit 01a325c reverted both,
 because at a few million records they do not pay. Status: in effect. Source: the stage files and commit 01a325c.
 <!-- /only -->
@@ -1768,7 +1750,7 @@ bar says. Status: in effect. Source: `keep_from` and `search_floor` in `nayose/c
 
 The customer data has no labels, so no score comes with a known answer. nayose learns its model without labels, and
 it never joins records by itself: only a `match` decision joins two records. As a consequence, people must decide every
-match. Status: in effect. Source: `nayose/sql/decide.sql`.
+match. Status: in effect. Source: `nayose/sql/entities.sql`.
 <!-- only: jenkins -->
 
 ### Decision 7: one job at a time, with a mark and clones
@@ -1799,14 +1781,14 @@ the code. Status: in effect. Source: pull request #311.
 ### Decision 9: string distances
 
 BigQuery has one string distance of its own, `EDIT_DISTANCE`. So the Levenshtein distance uses it, and the other
-distances (Jaro–Winkler, Damerau–Levenshtein and Hamming) are JavaScript functions in `comparisons.js`. The birth
-date, the customer ID and the phone ask only whether two values are one edit apart. For them, Damerau–Levenshtein and
+distances (Jaro–Winkler, Damerau–Levenshtein and Hamming) are JavaScript functions in `comparisons.js`. The birth date,
+the customer number and the phone ask only whether two values are one edit apart. For them, Damerau–Levenshtein and
 Hamming are SQL tests instead, because BigQuery's guide advises SQL functions over JavaScript for simple calculations
-([best practices for functions](https://cloud.google.com/bigquery/docs/best-practices-performance-functions#optimize_udfs)).
-As a consequence, a statement that calls these functions uses slot time even when it compares few pairs
-([performance](performance.md#what-a-job-bills)).
-Cheap tests, such as equality and the lengths, come first, so most pairs never reach the JavaScript. Status: in
-effect. Source: `nayose/engines.py` and `nayose/procedures.py`.
+([best practices for
+functions](https://cloud.google.com/bigquery/docs/best-practices-performance-functions#optimize_udfs)). As a
+consequence, a statement that calls these functions uses slot time even when it compares few pairs
+([performance](performance.md#what-a-job-bills)). Cheap tests, such as equality and the lengths, come first, so most
+pairs never reach the JavaScript. Status: in effect. Source: `nayose/engines.py` and `nayose/procedures.py`.
 <!-- /only -->
 
 ### Decision 10: the record ID is CONT_ID
@@ -1814,7 +1796,7 @@ effect. Source: `nayose/engines.py` and `nayose/procedures.py`.
 A record can hold no CIF number or several, because `run.sql` reads the CIF numbers of a `CONT_ID` as a list. So the
 column `CONT_ID` is a record's ID, and the customer number is evidence, never an ID. As a consequence, no strict rule
 pairs records on the customer number alone. Each such rule also needs a name, a company name or a phone number.
-Status: in effect. Source: `score.sql`.
+Status: in effect. Source: `pairs.sql`.
 <!-- only: local -->
 
 ### Decision 11: a lookup is not a job
@@ -1836,14 +1818,14 @@ BigQuery waits while a job is marked (exit code 75). Status: in effect. Source: 
 
 The pairs must be scored without labels. So nayose uses the Fellegi–Sunter model, learned with
 expectation–maximization as Splink 5.0 learns it. As a consequence, the weights come from the data, and a score is a
-log₂ of odds. Status: in effect. Source: `nayose/sql/fit.sql`.
+log₂ of odds. Status: in effect. Source: `nayose/sql/model.sql`.
 
 ### Decision 13: a training sample of fixed size
 
 The learning of the m rates must not grow with the size of the data. So a build learns the m rates on a sample of
 125,000 records (`fit_records`). As a consequence, the learning of the m rates does not grow with the size of the
 data. The prior and the u rates are still counted on all records, so the learn stage as a whole still grows.
-Status: in effect. Source: `nayose/sql/fit.sql` and `nayose/config.toml`.
+Status: in effect. Source: `nayose/sql/model.sql` and `nayose/config.toml`.
 <!-- only: pc -->
 
 ### Decision 14: the GUI starts the commands, and changes no run itself
@@ -1860,7 +1842,7 @@ A record can hold several phones, addresses and customer numbers, and their orde
 right. So nayose keeps them as lists, makes a key for each of them, and gives a pair the best level that any two values
 reach. A field counts once, however many values the two records share. As a consequence, a record with long lists has
 more keys and more candidate pairs. A record is still one row, because a row per value would pair a record with itself
-and distort the learned weights. Status: in effect. Source: `functions.sql`, section 2.
+and distort the learned weights. Status: in effect. Source: `definitions.sql`, section 2.
 <!-- only: bigquery -->
 
 ### Decision 16: BigQuery runs fewer statements than the files hold
@@ -1940,10 +1922,10 @@ halfway leaves the run half built. The measure is to schedule the workflow apart
 
 ### The blocking keys miss a true pair
 
-A true pair is lost when no key type surely finds it, and it doesn't share the one that likely does. It is also lost when only a block of
-more than 2,000 records contains it, or when the large-block gate stops its block. The review table then never lists
-the pair. The key plan prefers key types that surely find a pattern's pairs, and the gate samples at the lowest kept
-score.
+A true pair is lost when no kind of key surely finds it, and it doesn't share the one that likely does. It is also lost
+when only a block of more than 2,000 records contains it, or when the large-block gate stops its block. The review table
+then never lists the pair. The key plan prefers kinds of key that surely find a pattern's pairs, and the gate samples at
+the lowest kept score.
 <!-- only: pc -->
 After a build on a PC, the section MISSED of `report.txt` counts such pairs on a sample of records.
 <!-- /only -->
@@ -1952,7 +1934,7 @@ After a build on a PC, the section MISSED of `report.txt` counts such pairs on a
 
 An update keeps the u rates that the build measured. So a pair's score drifts from the score that a new build would
 give it. The drift is about k × log₂(1 + growth) points, where k is the number of comparisons on which the pair agrees
-exactly. The measure is to build again once the run has grown by a tenth (`[fit] rebuild_after`).
+exactly. The measure is to build again once the run has grown by a tenth (`[model] rebuild_after`).
 <!-- only: pc jenkins -->
 `report.txt` says when this is due.
 <!-- /only -->
@@ -2023,17 +2005,17 @@ The glossary lists the terms that the document defines, in alphabetical order.
 <!-- only: bigquery -->
 | deploy | The step that creates or replaces nayose's functions and procedures in a BigQuery dataset. |
 <!-- /only -->
-| dummy value | A value that far more records share than one customer could. nayose treats it as missing. The tables call it a placeholder. |
+| dummy value | A value that far more records share than one customer could. nayose treats it as missing. |
 | DuckDB | A database that works inside the Python process. <!-- only: pc -->nayose uses it on a PC and in the tests.<!-- /only --><!-- only: console -->The tests use it in place of BigQuery.<!-- /only --> |
 | entity | The records that belong to one customer. Its ID is the smallest record ID among its records. |
-| entity table | The table `gold`, which gives each record its entity. |
+| entity table | The table `entities`, which gives each record its entity. |
 | execution condition | A comment `-- when: <condition>` above a SQL statement, which says when the statement executes, or `-- while: <condition>`, which says how long it repeats. |
 | field | One fact in a record, such as a name, an address or a phone number. |
-| input table | The table that a build or an update reads the records from<!-- only: console -->, `input_records`<!-- /only --><!-- only: local -->, `input`<!-- /only -->. The decide job reads the table `given`. |
+| input table | The table that a build or an update reads the records from<!-- only: console -->, `input_records`<!-- /only --><!-- only: local -->, `input`<!-- /only -->. The decide job reads the table `new_decisions`. |
 | job | One operation on a run<!-- only: pc jenkins -->, except a lookup<!-- /only -->: build, update, match or decide. |
-| key index | The tables `every_key` and `rule_keys`, which keep every record's blocking keys for later jobs. |
-| key plan | The key types that a run uses: the cheapest set that still finds the pairs that could reach the lowest kept score. |
-| key type | One of the 49 ways to build a blocking key. |
+| key index | The table `blocking_keys`, which keeps every record's blocking keys for later jobs. |
+| key plan | The kinds of key that a run uses: the cheapest set that still finds the pairs that could reach the lowest kept score. |
+| kind of key | One of the 49 ways to build a blocking key. |
 | large-block gate | The test that lists all pairs of a block of 64 records or more only if a pair of a sample of the block reaches the lowest kept score. |
 | lineage | The diagram that shows which stage writes and reads each table. |
 <!-- only: pc jenkins -->
@@ -2054,7 +2036,7 @@ The glossary lists the terms that the document defines, in alphabetical order.
 | procedure | A BigQuery stored procedure that executes the stages of a job in order: `build` for a build or an update, `match` or `decide`. |
 <!-- /only -->
 | record | One row of the customer data. Its ID is in the column `CONT_ID`. |
-| review table | The table `matched`, which lists the open pairs at or above the review threshold. [Data](data.md#the-match-table) calls it the match table. |
+| review table | The table `open_pairs`, which lists the open pairs at or above the review threshold. [Data](data.md#the-open-pairs) gives its columns. |
 | review threshold | The lowest score that people choose to review. |
 | run | The set of tables that a build creates and that later jobs read and change. |
 <!-- only: console -->

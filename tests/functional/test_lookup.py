@@ -9,10 +9,10 @@ from typing import Any
 
 import pytest
 
-import nayose
 from nayose.engines import DuckDB
 from nayose.lookup import lookup, temporary
 from nayose.method import Values
+from nayose.run import Run
 from scripts.generate import Generated
 from tests.helpers import digest
 
@@ -21,7 +21,7 @@ from tests.helpers import digest
 def engine(population_file: Path) -> DuckDB:
     """Return a run built on the population."""
     engine = DuckDB()
-    nayose.build(engine, [population_file])
+    Run(engine).build([population_file])
     return engine
 
 
@@ -66,10 +66,10 @@ def as_on_bigquery(engine: DuckDB, monkeypatch: pytest.MonkeyPatch) -> list[str]
 def test_a_lookup_leaves_the_run_s_tables_as_they_were_with_no_transaction_to_undo_it(
     engine: DuckDB, asked: list[dict[str, Any]], request: pytest.FixtureRequest
 ) -> None:
-    undone, before = [lookup(engine, **ask) for ask in asked], run_tables(engine)
+    undone, before = [lookup(Run(engine), **ask) for ask in asked], run_tables(engine)
     request.getfixturevalue("as_on_bigquery")
 
-    answers = [lookup(engine, **ask) for ask in asked]
+    answers = [lookup(Run(engine), **ask) for ask in asked]
 
     assert answers == undone
     assert run_tables(engine) == before
@@ -80,7 +80,7 @@ def test_a_lookup_makes_temporary_tables_alone(
 ) -> None:
     """No view either: on BigQuery a view reads the run's tables, never a session's."""
     for ask in asked:
-        lookup(engine, **ask)
+        lookup(Run(engine), **ask)
 
     makes = re.compile(r"(?:\s*--[^\n]*\n)*\s*CREATE (OR REPLACE )?(VIEW|TABLE)")
     assert as_on_bigquery
@@ -90,7 +90,7 @@ def test_a_lookup_makes_temporary_tables_alone(
 def test_a_value_typed_for_a_list_column_is_a_list_of_it(engine: DuckDB, asked: list[dict[str, Any]]) -> None:
     name = asked[1]["values"]["FULL_NAME_KANA"]
 
-    answer = lookup(engine, values={"FULL_NAME_KANA": name, "PHONE_NUM": "03-1234-5678"})
+    answer = lookup(Run(engine), values={"FULL_NAME_KANA": name, "PHONE_NUM": "03-1234-5678"})
 
     assert answer["record"]["phone"] == "0312345678"
 
@@ -98,7 +98,7 @@ def test_a_value_typed_for_a_list_column_is_a_list_of_it(engine: DuckDB, asked: 
 @pytest.mark.parametrize(
     "sql",
     [
-        "INSERT INTO scored SELECT * FROM batch_scored",
+        "INSERT INTO scored_pairs SELECT * FROM batch_pairs",
         "INSERT records SELECT 1",
         "DELETE records WHERE TRUE",
         "TRUNCATE TABLE records",

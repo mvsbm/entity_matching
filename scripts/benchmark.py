@@ -27,9 +27,9 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's packages
 
-import nayose
 from nayose import method
 from nayose.engines import DuckDB
+from nayose.run import Run
 from scripts.generate import Spec, generate, load_reference, load_spec, split_by_entity
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,11 +52,14 @@ def accepted(engine: DuckDB) -> tuple[pd.Series, pd.Series, pd.DataFrame]:
     """Return the method's answer at its design threshold, as a match run there would offer it and people take it whole:
     each record's entity, its entity by the rules' pairs alone, and the model's pairs taken.
 
-    Taken are every rule pair, and the model's pairs there or above with a name compared (named), from the run's scored.
-    """
-    scored = engine.frame("SELECT * FROM scored")
-    model = scored[scored["generators"].notna() & scored["named"] & (scored["points"] >= LINE)]
-    rules = scored.loc[scored["rule"].notna(), ["id_l", "id_r"]]
+    Taken are every rule pair, and the model's pairs there or above whose names were compared, from the run's
+    scored_pairs."""
+    model = engine.frame(
+        "SELECT id_l, id_r, points FROM scored_pairs WHERE found_by IS NOT NULL AND points >= @line "
+        "AND (agreement[OFFSET(0)] >= 0 OR agreement[OFFSET(1)] >= 0)",
+        {"line": LINE},
+    )
+    rules = engine.frame("SELECT id_l, id_r FROM scored_pairs WHERE rule IS NOT NULL")
     ids = engine.frame("SELECT id FROM records ORDER BY id")["id"]
     return closure(pd.concat([rules, model[["id_l", "id_r"]]], ignore_index=True), ids), closure(rules, ids), model
 
@@ -64,7 +67,7 @@ def accepted(engine: DuckDB) -> tuple[pd.Series, pd.Series, pd.DataFrame]:
 def closure(edges: pd.DataFrame, ids: pd.Series) -> pd.Series:
     """Return each record of `ids` with its entity, the pairs `edges` (id_l, id_r) taken, by transitive closure.
 
-    An entity is named by its smallest ID, as decide.sql names it.
+    An entity is named by its smallest ID, as entities.sql names it.
     """
     parent: dict[str, str] = {}  # union-find: each ID's parent; a root is its entity's smallest ID
 
@@ -84,7 +87,7 @@ THRESHOLDS = (4, 6, 8, 10, 12)  # points: match runs from keep_from up
 
 
 def by_threshold(engine: DuckDB, truth: pd.DataFrame) -> pd.DataFrame:
-    """Return what each threshold's match run gives (every scored pair at it or above, as match.sql lists them).
+    """Return what each threshold's match run gives (every scored pair at it or above, as review.sql lists them).
 
     Each true pair it lists is decided a match, and no other pair is: the pairs it lists, true, of two people of one
     household, or false, and the recall those decisions give, by transitive closure. The last row takes every
@@ -94,9 +97,12 @@ def by_threshold(engine: DuckDB, truth: pd.DataFrame) -> pd.DataFrame:
     true_entity, household = labelled(truth)
     ids = engine.frame("SELECT id FROM records ORDER BY id")["id"]
     e, h = true_entity.reindex(ids.to_numpy()), household.reindex(ids.to_numpy())
-    scored = engine.frame("SELECT id_l, id_r, points, rule FROM scored")
+    scored = engine.frame("SELECT id_l, id_r, points, rule FROM scored_pairs")
     found = pd.concat(
-        [engine.frame("SELECT l AS id_l, r AS id_r FROM cands"), scored.loc[scored["rule"].notna(), ["id_l", "id_r"]]]
+        [
+            engine.frame("SELECT l AS id_l, r AS id_r FROM candidates"),
+            scored.loc[scored["rule"].notna(), ["id_l", "id_r"]],
+        ]
     ).drop_duplicates()
     listed = {f"{t:g} points": scored[scored["points"] >= t] for t in THRESHOLDS} | {
         "every pair the keys or rules found": found
@@ -174,8 +180,9 @@ def labelled(truth: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
 
 
 def links(model: pd.DataFrame) -> dict[str, Any]:
-    """The model's links taken, and the false ones the model expects among them (the sum of 1 − match probability)."""
-    return dict(model_links=len(model), expected_false=round(float((1 - model["match_probability"]).sum()), 2))
+    """The model's links taken, and the false ones the model expects among them (the sum of 1 − match probability, which
+    is 1 / (1 + 2^points))."""
+    return dict(model_links=len(model), expected_false=round(float((1 / (1 + 2 ** model["points"])).sum()), 2))
 
 
 def quality(engine: DuckDB, truth: pd.DataFrame) -> dict[str, Any]:
@@ -216,8 +223,8 @@ def scenarios() -> tuple[pd.DataFrame, pd.DataFrame]:
         for half in ("train", "test"):
             records[part == half].to_parquet(folder / f"{half}.parquet", index=False)
         train, test = DuckDB(), DuckDB()
-        nayose.build(train, [folder / "train.parquet"])  # the model fitted on train, as a run fits it
-        nayose.build(test, [folder / "test.parquet"], model=train.value("SELECT fitted FROM fit"))
+        Run(train).build([folder / "train.parquet"])  # the model fitted on train, as a run fits it
+        Run(test).build([folder / "test.parquet"], model=train.value("SELECT fitted FROM fit"))
         rows.append(dict(scenario=name, **quality(test, truth)))
         print(rows[-1], flush=True)
         if spec is SPEC:
@@ -320,7 +327,7 @@ def main() -> None:
     report = REPORT.format(
         command=shlex.join(["scripts/benchmark.py", *sys.argv[1:]]),
         line=LINE,
-        keep_from=float(config["score"]["keep_from"]),
+        keep_from=float(config["pairs"]["keep_from"]),
         robust=markdown(robust),
         thresholds=markdown(thresholds),
         limit=args.memory_limit or "nayose's default (a quarter of the machine's memory)",

@@ -14,11 +14,14 @@ Where is each part of nayose? The table gives each folder and file, and what it 
 
 | Path | What it contains |
 |---|---|
-| `nayose/sql/` | The method: one SQL file per stage (functions, records, fit, score, decide, match, lookup and report). |
+| `nayose/sql/` | The method: `definitions.sql` says what nayose compares, and each other file is a stage (records, model, pairs, entities, review, lookup and report). |
 | `nayose/config.toml` | The values that the SQL reads, with one section per stage. |
 | `nayose/mapping.sql` | The mapping of the input's columns to fields. Each deployment can have its own. |
-| `nayose/__init__.py` | The place to start reading: the files in order, the words that they use, and the jobs. |
-| `nayose/__main__.py`, `lookup.py`, `reporting.py` | The commands and the folder of a run on a PC, the lookup of one record, and report.txt. |
+| `nayose/__init__.py` | The place to start reading: the files in order. |
+| `nayose/run.py` | A run: its states, its jobs and their stages. Everything changes a run through it. |
+| `nayose/__main__.py`, `run_folder.py`, `progress.py` | The commands on a PC, the folder of a run, and the line that says how far a job is. |
+| `nayose/lookup.py`, `reporting.py` | The lookup of one record, and report.txt. |
+| `nayose/policies.py` | The policies and claims that the page shows beside a record. |
 | `nayose/gui.py`, `gui.html` | The GUI of a run on a PC: the server that starts the commands and reads the run, and its page. |
 | `nayose/method.py` | The code that reads the statements of the SQL files and the values of config.toml. |
 | `nayose/engines.py` | DuckDB and BigQuery: the translation of the SQL, and DuckDB's twins of the functions. |
@@ -43,8 +46,8 @@ Each rule below says why it holds and what checks it: a test, the pipeline, or a
 | 2 | **No process-wide state.** Nothing in `nayose/` redirects or replaces stdout or stderr, or changes the working folder, the environment or `sys.path` | a process is shared by the code a job calls and by whatever calls the job (a test, the benchmark) | review |
 | 3 | **A store that grows says what bounds it.** A module-level dict, list or set that code adds to says, on the line that makes it, what bounds it (`bounded: …`) or which limit it lacks (`shortcut: …`) | a long-lived process keeps what it never drops | review |
 | 4 | **Every limit names itself.** A number that caps work or output carries `shortcut: <the limit>, <when to raise it>`, or is a value in `nayose/config.toml` | a silent cap shows only at the real size | review |
-| 5 | **Declared once, read by everything.** The method lives in `nayose/sql/`, its values in `nayose/config.toml`, the input's columns in `mapping.sql`, the jobs' words in `nayose/__main__.py`, and the pins in `requirements.txt` (with `deploy/requirements.txt` for the BigQuery client). Things are looked up by name, never by position | a second copy drifts from the first | `tests/unit/test_procedures.py`: every value a procedure reads, declared from `config.toml`; review |
-| 6 | **One owner per thing.** The run's folder and the terminal belong to `nayose/__main__.py`. In that folder, `answers.parquet`, `entities.parquet` and `matched/review.parquet` belong to `nayose/gui.py`. Each table belongs to the stage file whose header lists it under `Writes` | two writers of one thing disagree | review |
+| 5 | **Declared once, read by everything.** What nayose compares is in `nayose/sql/definitions.sql`, the method in `nayose/sql/`, its values in `nayose/config.toml`, the input's columns in `mapping.sql`, the jobs' words in `nayose/__main__.py`, and the pins in `requirements.txt` (with `deploy/requirements.txt` for the BigQuery client). Things are looked up by name, never by position | a second copy drifts from the first | `tests/unit/test_procedures.py`: every value a procedure reads, declared from `config.toml`; review |
+| 6 | **One owner per thing.** A run changes only through `nayose/run.py`. The terminal belongs to `nayose/__main__.py`, and the run's folder to `nayose/run_folder.py`. In that folder, `answers.parquet`, `entities.parquet` and `matched/review.parquet` belong to `nayose/gui.py`. Each table belongs to the stage file whose header lists it under `Writes` | two writers of one thing disagree | review |
 | 7 | **The unhappy paths are tested:** two writers at once, an input given twice, decisions that name nothing or are given twice. A check done by hand becomes a test | a careful walk that waits after every step never meets a race | `tests/functional/test_jobs.py`; review |
 | 8 | **Every pull request is reviewed before it merges**, with its checklist ticked | an author's own walk follows only the paths the author thought of | `.github/workflows/checklist.yml` fails while a box of `.github/pull_request_template.md` is unticked |
 | 9 | **Readable at first sight.** Lines keep to 120 characters (the SQL's string literals aside). A function has at most 10 paths through it and a cognitive complexity of 10, and each argument and result names its type, a `dict`'s and a `list`'s contents included. A statement in SQL says what it means: each alias with `AS`, each join with `ON`. A docstring says, in sentences, what a function does or returns (PEP 257), and one name means one thing. A comment explains the code beside it: it names no project, company, person or date, and doesn't address the reader | the code is read far more often than it is written, mostly by someone who didn't write it | `ruff format --check`, `ruff check`, `mypy` (strict), `complexipy` and `sqlfluff`, each with its rules in `pyproject.toml`; `tests/standards/test_code.py` for the SQL's lines; review |

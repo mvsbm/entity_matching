@@ -12,20 +12,19 @@ from typing import Any
 
 import pytest
 
-import nayose
-import nayose.lookup
 from deploy import bigquery_check, deploy, run
-from nayose import method
+from nayose import lookup as lookup_job, method
 from nayose.engines import DuckDB
 from nayose.procedures import UNFINISHED, functions, procedures, stubs
+from nayose.run import build_again
 from tests.fake_bigquery import LIBRARY, FakeBigQuery, failing, interrupted
 
 Outcome = tuple[int, dict[str, Any]]  # a job's exit code, and the JSON line it says last
 RunJob = Callable[..., Outcome]
 
 FILE = "gs://bucket/in/records.parquet"
-BEFORE = {"records": 1, "scored": 1, "decisions": 1}  # a run's tables, each at its version 1
-MAKES = {"records": 2, "scored": None, "report_steps": 2}  # a procedure's: one made again, one dropped, one new
+BEFORE = {"records": 1, "scored_pairs": 1, "decisions": 1}  # a run's tables, each at its version 1
+MAKES = {"records": 2, "scored_pairs": None, "report_steps": 2}  # a procedure's: one made again, one dropped, one new
 AFTER = {"records": 2, "decisions": 1, "report_steps": 2}
 END_OF_SESSION = "CALL BQ.ABORT_SESSION()"  # what drops a job's temporary tables
 
@@ -113,7 +112,7 @@ def test_the_public_files_are_never_written_with_a_mapping_of_the_deployment_s_o
     [
         ("build", "input", "CALL `p.run`.build(TRUE)"),
         ("update", "input", "CALL `p.run`.build(FALSE)"),  # the build's procedure, on the run as it is
-        ("decide", "given", "CALL `p.run`.decide()"),
+        ("decide", "new_decisions", "CALL `p.run`.decide()"),
     ],
 )
 def test_a_job_loads_its_file_then_calls_its_procedure(run_job: RunJob, job: str, table: str, call: str) -> None:
@@ -148,12 +147,12 @@ def test_a_list_column_a_file_gives_as_text_is_made_a_list(run_job: RunJob) -> N
 
 
 def test_a_decide_adds_each_column_its_file_lacks(run_job: RunJob) -> None:
-    """A column added is empty, and decide.sql says what is wrong with that."""
+    """A column added is empty, and entities.sql says what is wrong with that."""
     client = FakeBigQuery(BEFORE)
 
     run_job(client, "decide", FILE)
 
-    (added,) = [sql for sql in client.sent if sql.startswith("ALTER TABLE `given`")]
+    (added,) = [sql for sql in client.sent if sql.startswith("ALTER TABLE `new_decisions`")]
     assert re.findall(r"IF NOT EXISTS `(\w+)`", added) == ["id_l", "id_r", "decision", "why"]
 
 
@@ -227,12 +226,13 @@ def test_a_job_runs_after_another_one_is_done(run_job: RunJob) -> None:
 
 
 @pytest.mark.parametrize(
-    ("job", "given", "written"), [("build", FILE, {"records", "scored", "decisions"}), ("match", "8", {"matched"})]
+    ("job", "given", "written"),
+    [("build", FILE, {"records", "scored_pairs", "decisions"}), ("match", "8", {"open_pairs"})],
 )
 def test_a_job_clones_only_the_tables_its_procedure_writes(
     run_job: RunJob, job: str, given: str, written: set[str]
 ) -> None:
-    client = FakeBigQuery(BEFORE | {"matched": 1})
+    client = FakeBigQuery(BEFORE | {"open_pairs": 1})
 
     run_job(client, job, given)
 
@@ -241,12 +241,14 @@ def test_a_job_clones_only_the_tables_its_procedure_writes(
 
 def test_a_job_clones_every_table_while_a_deploy_is_under_way(run_job: RunJob) -> None:
     """A stub doesn't say what the procedure writes, and the deploy may put the procedure in its place any time."""
-    client = FakeBigQuery(BEFORE | {"matched": 1}, deployed={"build": f"\nBEGIN\nSELECT ERROR('{UNFINISHED}');\nEND"})
+    client = FakeBigQuery(
+        BEFORE | {"open_pairs": 1}, deployed={"build": f"\nBEGIN\nSELECT ERROR('{UNFINISHED}');\nEND"}
+    )
 
     code, _ = run_job(client, "build", FILE)
 
     assert code == 0
-    assert cloned(client) == {"records", "scored", "decisions", "matched"}
+    assert cloned(client) == {"records", "scored_pairs", "decisions", "open_pairs"}
 
 
 def test_a_job_goes_on_where_the_answer_to_its_mark_was_lost(run_job: RunJob) -> None:
@@ -311,22 +313,22 @@ def test_a_job_interrupted_with_nothing_left_running_is_undone(run_job: RunJob, 
             "update",
             f"Query error: {method.CHANGED}; build the run again at [1:1]",
             f"Query error: {method.CHANGED}; build the run again at [1:1]",
-            nayose.build_again("update"),
+            build_again("update"),
             id="another method built the run",
         ),
         pytest.param(
             "decide",
-            "400 GET https://x: Query error: given: a decision is match or no_match, not maybe, match;; "
+            "400 GET https://x: Query error: new_decisions: a decision is match or no_match, not maybe, match;; "
             "correct those rows, or leave them empty at [p.run.decide:76:1]\n\nJob ID: j",
-            "given: a decision is match or no_match, not maybe, match;",
+            "new_decisions: a decision is match or no_match, not maybe, match;",
             "correct those rows, or leave them empty",
             id="a wrong decision, with a ; in it",
         ),
         pytest.param(
             "decide",
-            "Query error: given: a decision is match or no_match, not\nmaybe; correct those rows "
+            "Query error: new_decisions: a decision is match or no_match, not\nmaybe; correct those rows "
             "at [p.run.decide:76:1]",
-            "given: a decision is match or no_match, not\nmaybe",
+            "new_decisions: a decision is match or no_match, not\nmaybe",
             "correct those rows",
             id="a wrong decision, over two lines",
         ),
@@ -605,7 +607,7 @@ def found(monkeypatch: pytest.MonkeyPatch) -> None:
     def lookup(engine: object, record: str | None = None, values: object = None) -> dict[str, Any]:
         return {"record": {"id": record}, "entities": [{"shown": "ヤマダ"}]}
 
-    monkeypatch.setattr(nayose.lookup, "lookup", lookup)
+    monkeypatch.setattr(lookup_job, "lookup", lookup)
 
 
 @pytest.mark.usefixtures("found")
@@ -653,7 +655,7 @@ def test_a_lookup_of_a_word_without_a_column_is_refused(run_job: RunJob) -> None
 
 
 def test_a_lookup_bigquery_fails_can_be_run_again(run_job: RunJob, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(nayose.lookup, "lookup", lambda *_, **__: failing("boom")())
+    monkeypatch.setattr(lookup_job, "lookup", lambda *_, **__: failing("boom")())
 
     code, said = run_job(FakeBigQuery(BEFORE), "lookup", "--record", "1")
 
@@ -666,7 +668,7 @@ def test_a_lookup_s_mistake_is_said_with_its_fix(run_job: RunJob, monkeypatch: p
     def refused(*_: object, **__: object) -> None:
         raise method.InputError("NOPE: no field reads that column", fix="the columns a field reads: ...")
 
-    monkeypatch.setattr(nayose.lookup, "lookup", refused)
+    monkeypatch.setattr(lookup_job, "lookup", refused)
 
     code, said = run_job(FakeBigQuery(BEFORE), "lookup", "NOPE=1")
 

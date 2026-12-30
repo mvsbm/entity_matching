@@ -1,6 +1,6 @@
-# The values the SQL reads, a section per stage file (sql/). The method itself (the fields, keys, rules and
-# comparisons) is the SQL; what is here are its numbers and lists. A change to any section but [bigquery] changes the
-# run's fingerprint, so updates refuse until a build (procedures.fingerprint).
+# The numbers and lists that the SQL reads, a section per stage file (sql/). What nayose compares is in
+# sql/definitions.sql. A change to any section but [bigquery] and [gui] changes the run's fingerprint, so the run takes no
+# job but a build (procedures.fingerprint).
 
 [records]  # sql/records.sql
 kana_fold_from = "ガギグゲゴザジズゼゾダヂヅデドバビブベボパピプペポヴァィゥェォッャュョヮヵヶヲー"  # kana folding, character by character: voiced → unvoiced, small → large, ヴ/ヂ/ヅ/ヲ, ー → ウ
@@ -31,39 +31,31 @@ prefectures = [
   "滋賀県", "京都府", "大阪府", "兵庫県", "奈良県", "和歌山県", "鳥取県", "島根県", "岡山県", "広島県", "山口県", "徳島県",
   "香川県", "愛媛県", "高知県", "福岡県", "佐賀県", "長崎県", "熊本県", "大分県", "宮崎県", "鹿児島県", "沖縄県",
 ]  # an address's own prefecture, cut off its start
-placeholder_min = 64  # records: the fewest a placeholder is held by
-spread = 10  # a placeholder is held by this many times the field's records per value, or more
-crowd = 64  # the fewest customers (customer IDs, or records without one) a compared field's placeholder is held by
+dummy_min = 64  # records: the fewest that hold a dummy value
+spread = 10  # a dummy value is held by this many times the field's records per value, or more
+crowd = 64  # the fewest customers (customer numbers, or records without one) that hold a field's dummy value
 
-[input]  # sql/functions.sql's intake, and mapping.sql
+[input]  # sql/definitions.sql's intake, and mapping.sql
 nulls = ["NULL", "null", "Null", "\\N", "NaN", "nan", "None", "none", "N/A", "n/a", "#N/A", "-", "－"]  # a value written as one of these is missing
 id = "CONT_ID"  # the column mapping.sql reads a record's ID from (a record looked up by its values takes the lookup's own)
-# every column mapping.sql reads, by its name in the source tables; one a file lacks is read as missing. The generated
-# data (scripts/generate.py) lacks PHONE_NUM and BIRTH_DT, and gives PHONE_NUM_4 and BIRTH_DATE instead
+# every column mapping.sql reads, by its name in the source tables; one a file lacks is read as missing
 columns = ["CONT_ID", "FULL_NAME_KANA", "O_PERSON_NAME_KANA", "LAST_NAME_KANA", "GIVEN_NAME_KANA", "NYS_CNV_P_NAME_KANA",
            "NYS_CNV_O_NAME_KANA", "ORG_NAME_KANA", "STD_ADDRESS", "ORIGINAL_ADDRESS", "SOURCE_ADDR_CD", "POST_CD",
-           "POST_CD_KANA", "ADDRESS_ONE", "ADDR_CD", "ADDRESS_TWO", "PHONE_NUM", "PHONE_NUM_4", "CIF_ID", "BIRTH_DT",
-           "BIRTH_DATE", "PERSON_ORG_CODE"]
+           "POST_CD_KANA", "PHONE_NUM", "PHONE_NUM_4", "CIF_ID", "BIRTH_DT", "PERSON_ORG_CODE"]
 # the columns of `columns` that are lists: one a file lacks is an empty list, and a value given plain a list of one
-lists = ["STD_ADDRESS", "ORIGINAL_ADDRESS", "SOURCE_ADDR_CD", "POST_CD", "POST_CD_KANA", "ADDRESS_ONE", "ADDR_CD",
-         "ADDRESS_TWO", "PHONE_NUM", "PHONE_NUM_4", "CIF_ID"]
+lists = ["STD_ADDRESS", "ORIGINAL_ADDRESS", "SOURCE_ADDR_CD", "POST_CD", "POST_CD_KANA", "PHONE_NUM", "PHONE_NUM_4", "CIF_ID"]
 
-[fit]  # sql/fit.sql, fit_model.py
+[model]  # sql/model.sql, fit_model.py
 fit_records = 125000          # the sample the model is learned on: whole postal areas (else names) by hash, the last cut
 fit_u_max_pairs = 1000000     # u sampled on the fit's sample: about this many pairs
 u_max_pairs = 10000000        # u sampled on the file to be scored: about this many pairs
 rebuild_after = 0.1           # report.txt says to build again once the run has grown this much since its build
 seed = 0                      # the sample's hash seed
-# the EM sessions, in order: each learns from the sample's pairs that share its field (fit.sql em_patterns); `start`:
-# the exact levels the field guarantees, whose evidence λ among its pairs starts from. A session whose pairs share two
-# exact levels is sure: a level that one reached takes its m from the sure sessions alone (fit_model.py's learn_m)
-em_sessions = [{ field = "name_birth", start = [["name", "exact"], ["birth", "exact"]] },
-               { field = "name_phone", start = [["name", "exact"], ["phone", "exact"]] },
-               { field = "phone_birth", start = [["phone", "exact"], ["birth", "exact"]] },
-               { field = "phone", start = [["phone", "exact"]] }, { field = "address", start = [] },
-               { field = "birth", start = [["birth", "exact"]] }, { field = "name", start = [["name", "exact"]] }]
+# the EM sessions, in order: each learns from the sample's pairs that share these values (sql/model.sql's em_values). A
+# session of two is sure: a level that one reached takes its m from the sure sessions alone
+em_sessions = ["name + birth date", "name + phone", "phone + birth date", "phone", "address", "birth date", "name"]
 
-[score]  # sql/score.sql
+[pairs]  # sql/pairs.sql
 keep_from = 4.0      # points: scored pairs are kept from here up (and every rule pair): what a match run can offer
 search_floor = 4.0   # points: a sampled pair at or above it keeps its oversized block
 oversized = 64       # records: a block this big or bigger is checked on a sample of as many of its records first,
@@ -81,20 +73,15 @@ patterns_shown = 12     # PATTERNS BY SCORE shows each band's this many most com
 
 [report.looks]  # sql/report.sql, reporting.py: what each field's values look like, for FIELDS' "looks right" and
 # COLUMNS NOT MAPPED's "looks like" (RE2)
-full_name = '^[ァ-ヴー・ｦ-ﾟ\s　]+$'
 person_name = '^[ァ-ヴー・ｦ-ﾟ\s　]+$'
 given_name = '^[ァ-ヴーｦ-ﾟ]{1,12}$'
 # company_name: kana or Latin letters; a legal form isn't required, as a file may hold it in a column of its own
 company_name = '^[ァ-ヴー・ｦ-ﾟA-Za-zＡ-Ｚａ-ｚ0-9０-９&＆.．,，\-－\s　()（）]+$'
-any_name = '^[ァ-ヴー・ｦ-ﾟ\s　()（）]+$'
 address = '[都道府県市区町村].*[0-9０-９]'
 address_code = '^[0-9]{5,}$'
 postal_code = '^〒?[0-9０-９]{3}[-－]?[0-9０-９]{4}$'
-prefecture = '^(北海道|東京都|京都府|大阪府|.{2,3}県)$'
-town_code = '^[0-9]{10,11}$'
-city = '[市区町村郡]$'
 phone = '^(0[0-9]{9,10}|[0-9]{4})$'   # the whole number, or its last four digits (generated)
-customer_id = '^[0-9]{8,}$'
+customer_number = '^[0-9]{8,}$'
 birth_date = '^((19|20)?[0-9]{2})[-/.]?[01][0-9][-/.]?[0-3][0-9]$'   # 1993-05-25, 19930525, 93-05-25, 1993/05/25
 
 [gui]  # gui.py: what the page shows of a record's policies. It reads them from the file that the record came from, and no
@@ -163,8 +150,7 @@ dates = ["BIRTH_DT"]  # cut to a date, without a time of day
 [[bigquery.sources]]
 table = "ext_tbl_address"
 order = "ADDRESS_ID"
-columns = ["STD_ADDRESS", "ORIGINAL_ADDRESS", "SOURCE_ADDR_CD", "POST_CD", "POST_CD_KANA", "ADDRESS_ONE", "ADDR_CD",
-           "ADDRESS_TWO"]
+columns = ["STD_ADDRESS", "ORIGINAL_ADDRESS", "SOURCE_ADDR_CD", "POST_CD", "POST_CD_KANA"]
 
 [[bigquery.sources]]
 table = "ext_tbl_phone"

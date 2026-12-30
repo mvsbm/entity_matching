@@ -5,7 +5,7 @@ report_ tables).
     python deploy/run.py PROJECT[.DATASET] build gs://BUCKET/in/records.parquet [...]  a run's first batch
     python deploy/run.py PROJECT[.DATASET] update gs://BUCKET/in/batch.parquet         a batch added to the run
     python deploy/run.py PROJECT[.DATASET] decide gs://BUCKET/in/decided.parquet       people's decisions applied
-    python deploy/run.py PROJECT[.DATASET] match 8                                     the match table at 8 points
+    python deploy/run.py PROJECT[.DATASET] match 8                                     the open pairs at 8 points
     python deploy/run.py PROJECT[.DATASET] undo                                        a job that never ended, undone
     python deploy/run.py PROJECT[.DATASET] lookup --record ID | COLUMN=VALUE ...       a lookup, answered in looked_up
 
@@ -25,12 +25,13 @@ A job is all or nothing, though BigQuery takes no DDL in a transaction:
   bills no bytes, and shares its storage until either changes.
 - A job that fails is undone: each table is made again from its clone, and each table it made is dropped. It exits 1.
 - A job whose process died is undone by `undo`, once no query of its session still runs, nor a load into input or
-  given: BigQuery carries on a query or a load its caller left. So is a job interrupted while its file loads, its
-  clones are made or its procedure runs (an interrupt, a client's timeout): it exits 75 with what stopped it, and
+  new_decisions: BigQuery carries on a query or a load its caller left. So is a job interrupted while its file loads,
+  its clones are made or its procedure runs (an interrupt, a client's timeout): it exits 75 with what stopped it, and
   `undo` puts the tables back once that query or load ends.
-- A job done renames its mark before__job_running, so that no job, undo or lookup finds it, then drops input and
-  given, the mark and the clones. The next job drops what is left of them.
-- The run's view (fit.sql's compared) isn't a table: a first build that fails leaves it; the next build makes it again.
+- A job done renames its mark before__job_running, so that no job, undo or lookup finds it, then drops input
+  and new_decisions, the mark and the clones. The next job drops what is left of them.
+- The run's views (compared and run_facts) aren't tables: a first build that fails leaves them; the next build makes
+  them again.
 
 Each run ends with one JSON line on stderr. Its outcomes, their exit codes and their fixes:
 
@@ -68,22 +69,21 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's package
 
-import nayose
-import nayose.lookup
-from nayose import method
+from nayose import lookup as finding, method
 from nayose.engines import BigQuery, bigquery_literal
 from nayose.procedures import JOBS as PROCEDURES, UNFINISHED
 from nayose.reporting import report_text
+from nayose.run import Run, build_again, check_threshold
 
 JOBS = (*PROCEDURES, "update")  # the jobs that call a procedure: build, decide, match, and update
 PROCEDURE = {"update": "build"}  # an update calls the build's procedure, with new_run FALSE
-LOADS = {"build": "input", "update": "input", "decide": "given"}  # the table a job's file is loaded into, for it alone
+LOADS = {"build": "input", "update": "input", "decide": "new_decisions"}  # the table a job's file goes to
 NEEDS_INPUT = ("decide", "match", "lookup")  # a file, a threshold, a record; a build and an update may have none
 MARK, BEFORE = "job_running", "before__"  # the running job's table, and the prefix of its clones
-# One of the SQL's own refusals (ERROR), as BigQuery says it: each names what it refuses first, given or config.toml,
+# One of the SQL's own refusals (ERROR), as BigQuery says it: each names what it refuses first, as new_decisions,
 # then says what is wrong and, after the last "; ", what to do. What is wrong may quote people's values, a ; among
 # them; what to do holds none. A mistake in what the job was given: running it again won't do.
-REFUSED = re.compile(r"Query error: (?P<error>(?:given|config\.toml|deploy)\b.*?); (?P<fix>[^;]*?) at \[", re.S)
+REFUSED = re.compile(r"Query error: (?P<error>(?:new_decisions|config\.toml|deploy)\b.*?); (?P<fix>[^;]*?) at \[", re.S)
 NOT_FOUND = re.compile(r"Not found: Table (\S+)")  # a job given no file: its mapping reads a table that isn't there
 # A statement of a procedure that writes one of the run's tables: the deploy names each of them with its dataset
 # (procedures.in_dataset), and none of the job's temporary tables.
@@ -110,7 +110,7 @@ def main(argv: list[str] | None = None, client: Any = None, bigquery: types.Modu
     dataset, job, given = method.dataset(args[0]), args[1], args[2:]
     if job == "match":
         try:
-            nayose.check_threshold(float(given[0]))  # before any client, as the job does here
+            check_threshold(float(given[0]))  # before any client, as the job does here
         except ValueError as e:  # no number (float's), or a number refused (an InputError, which names its fix)
             return say(2, error=str(e), fix=getattr(e, "fix", "give points as a number, for example 8"))
     engine = BigQuery(dataset, client=client, bigquery=bigquery, job=job)
@@ -200,7 +200,8 @@ def call_procedure(engine: BigQuery, dataset: str, job: str, given: list[str]) -
     elif job in ("build", "update"):
         engine.run(f"DROP TABLE IF EXISTS `{dataset}`.input")
     if job == "decide":
-        engine.read_parquet("given", given, ["id_l", "id_r", "decision", "why"])  # one a file lacks: refused, exit 2
+        columns = ["id_l", "id_r", "decision", "why"]  # one a file lacks is added, as missing: refused, exit 2
+        engine.read_parquet("new_decisions", given, columns)
     argument = f"{float(given[0])!r}" if job == "match" else {"build": "TRUE", "update": "FALSE"}.get(job, "")
     engine.run(f"CALL `{dataset}`.{PROCEDURE.get(job, job)}({argument})")
 
@@ -237,7 +238,7 @@ def say_why(stopped: BaseException, dataset: str, job: str, given: list[str]) ->
     message = str(stopped)
     code, error, fix = 2, described(stopped), ""
     if method.CHANGED in message:  # the procedure's check of the method's fingerprint (method.UNCHANGED)
-        fix = nayose.build_again(job)
+        fix = build_again(job)
     elif not given and (missing := NOT_FOUND.search(message)):
         error = f"no file given, and no table {missing[1]}"
         fix = "give the job a file, or deploy a mapping whose FROM names your table (docs/console.md)"
@@ -252,8 +253,8 @@ def finished(engine: BigQuery, dataset: str, job: str, seconds: float, cloned: l
     """End a job whose procedure succeeded, print a build's or an update's report.txt, and return the exit code.
 
     The mark is renamed before__job_running, then dropped with the loaded files and the clones. Once renamed, it is no
-    mark: no job, undo or lookup finds it. The loaded files (input, given) are the raw records and decisions: only a
-    job reads them, so none outlives one, whatever job left it.
+    mark: no job, undo or lookup finds it. The loaded files (input, new_decisions) are the raw records and decisions:
+    only a job reads them, so none outlives one, whatever job left it.
 
     Where a step fails, or is interrupted, the job is done all the same: it exits 1, saying so and never to run it
     again, which would run it twice. The next job drops the renamed mark and the clones left. A mark left, where the
@@ -273,7 +274,7 @@ def finished(engine: BigQuery, dataset: str, job: str, seconds: float, cloned: l
         )
         step = "report.txt"
         if job in ("build", "update"):
-            print(report_text(engine, {job: seconds}, job))
+            print(report_text(Run(engine), {job: seconds}, job))
     except (Exception, KeyboardInterrupt) as e:
         try:
             marked = MARK in tables(engine, dataset)
@@ -384,14 +385,14 @@ def lookup(engine: BigQuery, dataset: str, given: list[str]) -> int:
                 error=f"a job is marked running in {dataset} ({MARK}): its tables are half made",
                 fix="look up once it ends",
             )
-        answer = nayose.lookup.lookup(engine, record=record, values=values)
+        answer = finding.lookup(Run(engine), record=record, values=values)
         engine.run("CREATE TABLE IF NOT EXISTS looked_up (asked STRING, asked_at TIMESTAMP, answer STRING)")
         asked = json.dumps(dict(record=record, values=values), ensure_ascii=False)
         engine.run(
             "INSERT INTO looked_up (asked, asked_at, answer) SELECT @asked, CURRENT_TIMESTAMP(), @answer",
             {"asked": asked, "answer": json.dumps(answer, ensure_ascii=False)},
         )
-    except method.InputError as e:  # the method changed among them (__init__.py's unchanged)
+    except method.InputError as e:  # the method changed among them (Run.allow)
         return say(2, error=str(e), fix=e.fix)
     except Exception as e:
         return say(1, job="lookup", dataset=dataset, error=described(e), fix="look it up again")

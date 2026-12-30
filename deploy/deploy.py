@@ -1,7 +1,7 @@
 """Deploy into one BigQuery dataset, the run's. It makes, in this order:
 - a stub of each job's procedure, which refuses (procedures.stubs);
 - the functions (procedures.functions): the comparisons, in JavaScript or over BigQuery's own EDIT_DISTANCE;
-  EM and the key plan, in Python; the hash;
+  the model's EM and the key plan, in Python; the hash;
 - the method's SQL functions, and one procedure a job, declaring the values config.toml gives
   (procedures.procedures), in place of the stubs.
 Each statement is CREATE OR REPLACE, so a deploy run again makes the same. A deploy stopped partway leaves the stubs,
@@ -92,9 +92,7 @@ WITH ids AS (
 ){with_}
 SELECT
   CAST(c.{id} AS STRING) AS {id},
-{columns},
-  -- the columns that the mapping reads and no source table gives: empty here
-{empty}
+{columns}{empty}
 FROM `{dataset}.{ids}` AS c JOIN ids USING ({id})
 {joins};
 
@@ -108,10 +106,10 @@ SELECT counts.* FROM report;
 -- 5. How many records the build's model was learned on (fit_records), of how many.
 SELECT records, fit_records FROM `{dataset}`.fit;
 
--- 6. Every pair the run kept, from {keep_from:g} points up (config.toml's keep_from), in the table matched: both
---    records' values side by side, their customer IDs (customer_id_l, customer_id_r) among them. To list fewer, give
---    match a higher number: it lists the pairs from that many points up. To look at the pairs, open matched's Preview
---    tab, which bills nothing. A query of matched bills each column it reads, whatever its LIMIT.
+-- 6. Every pair the run kept, from {keep_from:g} points up (config.toml's keep_from), in the table open_pairs: both
+--    records' values side by side, and the evidence for the pair in words. To list fewer, give match a higher number:
+--    it lists the pairs from that many points up. To look at the pairs, open open_pairs' Preview tab, which bills
+--    nothing. A query of open_pairs bills each column it reads, whatever its LIMIT.
 CALL `{dataset}`.match({keep_from});
 """
 
@@ -125,7 +123,7 @@ CHECKS = """\
 -- check_run_holds_pairs: the run has records, and pairs it kept. An empty run would pass every other check.
 SELECT records, pairs
 FROM (SELECT COUNT(*) AS records FROM `{dataset}`.records),
-     (SELECT COUNT(*) AS pairs FROM `{dataset}`.scored)
+     (SELECT COUNT(*) AS pairs FROM `{dataset}`.scored_pairs)
 WHERE records = 0 OR pairs = 0;
 
 -- check_no_record_is_lost: every ID of input_records is a record of the run, or set aside with its reason.
@@ -138,60 +136,62 @@ WHERE given > kept + set_aside;
 -- check_every_field_is_filled: each field the model compares has a value in some record. One with none was read from
 -- the wrong column, or its table's rows joined no record, and the run matched without it.
 SELECT f.field
-FROM (SELECT COUNT(person_name) AS person_name, COUNT(company_name) AS company_name, COUNT(address) AS address,
-             COUNT(phone) AS phone, COUNT(customer_id) AS customer_id, COUNT(birth_date) AS birth_date
-      FROM `{dataset}`.records),
-     UNNEST([STRUCT('person_name' AS field, person_name AS filled), STRUCT('company_name', company_name),
-             STRUCT('address', address), STRUCT('phone', phone), STRUCT('customer_id', customer_id),
-             STRUCT('birth_date', birth_date)]) AS f
-WHERE f.filled = 0;
+FROM `{dataset}`.records AS r,
+     UNNEST([STRUCT('person_name' AS field, r.person_name IS NOT NULL AS filled),
+             STRUCT('company_name', r.company_name IS NOT NULL), STRUCT('address', ARRAY_LENGTH(r.addresses) > 0),
+             STRUCT('phone', ARRAY_LENGTH(r.phones) > 0),
+             STRUCT('customer_number', ARRAY_LENGTH(r.customer_numbers) > 0),
+             STRUCT('birth_date', r.birth_date IS NOT NULL)]) AS f
+GROUP BY f.field
+HAVING NOT LOGICAL_OR(f.filled);
 
 -- check_equal_values_add_points: for each field compared, two equal values make a match likelier. Where they add
 -- nothing, the model saw no evidence for the field (a few hundred records are too few). Where they take points off, it
 -- learned the field wrongly. Either way, high points no longer mean the same customer as surely.
-SELECT comparison, label, bits
+SELECT comparison, words, bits
 FROM `{dataset}`.model
 WHERE TRUE
-QUALIFY gamma = MAX(gamma) OVER (PARTITION BY comparison) AND NOT COALESCE(bits > 0, FALSE);
+QUALIFY level = MAX(level) OVER (PARTITION BY comparison) AND NOT COALESCE(bits > 0, FALSE);
 
--- check_every_score_is_sound: each pair kept has points and a probability from 0 to 1, and reaches the lowest points
--- kept (config.toml's keep_from) unless a rule keeps it.
-SELECT id_l, id_r, points, match_probability, rule
-FROM `{dataset}`.scored
-WHERE NOT COALESCE(match_probability BETWEEN 0 AND 1 AND (points >= {keep_from:g} OR rule IS NOT NULL), FALSE);
+-- check_every_score_is_sound: each pair kept has points, a finite number, and reaches the lowest points kept
+-- (config.toml's keep_from) unless a rule keeps it.
+SELECT id_l, id_r, points, rule
+FROM `{dataset}`.scored_pairs
+WHERE NOT COALESCE(NOT IS_NAN(points) AND NOT IS_INF(points) AND (points >= {keep_from:g} OR rule IS NOT NULL), FALSE);
 
 -- check_every_pair_is_two_records_once: each pair kept is two different records of the run, the smaller ID first, and
 -- is there once.
 SELECT s.id_l, s.id_r, COUNT(*) AS times
-FROM `{dataset}`.scored AS s
+FROM `{dataset}`.scored_pairs AS s
 LEFT JOIN `{dataset}`.records AS x ON x.id = s.id_l
 LEFT JOIN `{dataset}`.records AS y ON y.id = s.id_r
 GROUP BY s.id_l, s.id_r
 HAVING COUNT(*) > 1 OR COUNT(x.id) = 0 OR COUNT(y.id) = 0 OR NOT COALESCE(s.id_l < s.id_r, FALSE);
 
--- check_every_record_has_one_entity: each record is in gold once, gold holds no other record, and each entity is named
--- by its smallest ID.
-SELECT id, COUNT(r) AS in_records, COUNT(g) AS in_gold, MAX(e) AS entity
+-- check_every_record_has_one_entity: each record is in entities once, entities holds no other record, and each entity
+-- is named by its smallest ID.
+SELECT id, COUNT(r) AS in_records, COUNT(g) AS in_entities, MAX(e) AS entity
 FROM (SELECT id, 1 AS r, NULL AS g, NULL AS e, NULL AS smallest FROM `{dataset}`.records
       UNION ALL
-      SELECT id, NULL, 1, entity, MIN(id) OVER (PARTITION BY entity) FROM `{dataset}`.gold)
+      SELECT id, NULL, 1, entity, MIN(id) OVER (PARTITION BY entity) FROM `{dataset}`.entities)
 GROUP BY id
 HAVING COUNT(r) <> 1 OR COUNT(g) <> 1 OR NOT COALESCE(MAX(e) = MAX(smallest), FALSE);
 
 -- check_decided_matches_are_one_entity: two records that people's latest decision calls a match are one entity.
 SELECT d.id_l, d.id_r
 FROM `{dataset}`.decisions AS d
-JOIN `{dataset}`.gold AS x ON x.id = d.id_l
-JOIN `{dataset}`.gold AS y ON y.id = d.id_r
+JOIN `{dataset}`.entities AS x ON x.id = d.id_l
+JOIN `{dataset}`.entities AS y ON y.id = d.id_r
 WHERE d.latest AND d.decision = 'match' AND x.entity <> y.entity;
 
--- check_every_pair_is_listed: matched lists each pair kept from the lowest points up, but the pairs people said are no
--- match and the pairs already one entity. After a match at more points than the lowest, the pairs under it show here.
+-- check_every_pair_is_listed: open_pairs lists each pair kept from the lowest points up, but the pairs people said are
+-- no match and the pairs already one entity. After a match at more points than the lowest, the pairs under it show
+-- here.
 SELECT s.id_l, s.id_r, s.points
-FROM `{dataset}`.scored AS s
-JOIN `{dataset}`.gold AS x ON x.id = s.id_l
-JOIN `{dataset}`.gold AS y ON y.id = s.id_r
-LEFT JOIN `{dataset}`.matched AS m ON m.id_l = s.id_l AND m.id_r = s.id_r
+FROM `{dataset}`.scored_pairs AS s
+JOIN `{dataset}`.entities AS x ON x.id = s.id_l
+JOIN `{dataset}`.entities AS y ON y.id = s.id_r
+LEFT JOIN `{dataset}`.open_pairs AS m ON m.id_l = s.id_l AND m.id_r = s.id_r
 LEFT JOIN `{dataset}`.decisions AS d
   ON d.id_l = s.id_l AND d.id_r = s.id_r AND d.latest AND d.decision = 'no_match'
 WHERE s.points >= {keep_from:g} AND x.entity <> y.entity AND m.id_l IS NULL AND d.id_l IS NULL;
@@ -315,6 +315,11 @@ def run_sql(dataset: str) -> str:
         for i, s in enumerate(b["sources"], start=1)
     ]
     made = {x for part in parts for x in part.made}
+    empty = [
+        f"CAST(NULL AS {'ARRAY<STRING>' if x in c['input']['lists'] else 'STRING'}) AS {x}"
+        for x in c["input"]["columns"]
+        if x not in made | {key}
+    ]
     wanted = [(b["ids"], [key]), *(w for part in parts for w in part.wanted)]
     starts = [f"    STRUCT('{t.lower()}'{' AS t' * (i == 0)}, [" for i, (t, _) in enumerate(wanted)]
     structs = [
@@ -327,20 +332,15 @@ def run_sql(dataset: str) -> str:
         id=key,
         ids=b["ids"],
         smoke=b["smoke_records"],
-        keep_from=float(c["score"]["keep_from"]),
+        keep_from=float(c["pairs"]["keep_from"]),
         wanted=",\n".join(structs),
         tables=packed([repr(t.lower()) for t, _ in wanted], "    ", "    "),
         with_="".join(part.with_ for part in parts),
         columns=",\n".join(part.columns for part in parts),
         joins="\n".join(part.join for part in parts),
-        empty=packed(
-            [
-                f"CAST(NULL AS {'ARRAY<STRING>' if x in c['input']['lists'] else 'STRING'}) AS {x}"
-                for x in c["input"]["columns"]
-                if x not in made | {key}
-            ],
-            "  ",
-        ),
+        empty=f",\n  -- the columns that the mapping reads and no source table gives: empty here\n{packed(empty, '  ')}"
+        if empty
+        else "",
     )
 
 
@@ -360,7 +360,7 @@ def written() -> dict[str, str]:
         deploy_sql(dataset, [*stubs(dataset), *functions(dataset), *procedures(dataset, method.HERE / "mapping.sql")]),
         run_sql(dataset),
         CHECKS.format(
-            made_from=MADE_FROM, dataset=dataset, id=c["input"]["id"], keep_from=float(c["score"]["keep_from"])
+            made_from=MADE_FROM, dataset=dataset, id=c["input"]["id"], keep_from=float(c["pairs"]["keep_from"])
         ),
         WORKFLOW_SETTINGS.format(made_from=MADE_FROM, **b),
         json.dumps({"dataset": b["dataset"], "region": b["location"]}, indent=2) + "\n",

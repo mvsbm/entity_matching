@@ -31,12 +31,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # this checkout's packages
 
-import nayose
-import nayose.lookup
 from deploy import deploy as installer, run
-from nayose import method
+from nayose import lookup, method
 from nayose.engines import FUNCTIONS, BigQuery, DuckDB
 from nayose.procedures import TEMP_TABLE as TEMP
+from nayose.run import Run
 from tests.helpers import TABLES
 
 SCOPE = ["https://www.googleapis.com/auth/bigquery"]
@@ -153,7 +152,7 @@ class Both:
 def files(folder: Path, entities: int) -> tuple[dict[str, Path], str]:
     """Write the jobs' files from the tests' generated population (tests/conftest.py's), as
     tests/functional/test_results.py makes its runs: the first half, with two crowds of 70 (one block the gate skips,
-    one it lists); the rest, with 70 records of one phone number, a placeholder the update finds, so records are made
+    one it lists); the rest, with 70 records of one phone number, a dummy value the update finds, so records are made
     again.
 
     Return them, and a name of the first file's, for a typed lookup.
@@ -356,11 +355,11 @@ def refuses_dml(client: typing.Any, dataset: str) -> bool:
 
 def check_build_and_update(both: Both, first: Path, batch: Path) -> None:
     """Build the first file and update with the batch, on both engines: the same tables, and the same functions."""
-    nayose.build(both.duck, [first])
+    Run(both.duck).build([first])
     code, report = job(both, "build", str(first))
     say("build, and its report.txt", code == 0 and "ENTITIES" in report)
     same_tables(both, "build")
-    nayose.update(both.duck, [batch])
+    Run(both.duck).update([batch])
     code, report = job(both, "update", str(batch))
     say("update, and its report.txt", code == 0 and "ENTITIES" in report)
     same_tables(both, "update")
@@ -370,21 +369,21 @@ def check_build_and_update(both: Both, first: Path, batch: Path) -> None:
 
 def check_matches_and_decisions(both: Both) -> None:
     """Match, store people's decisions and match again, on both engines: the same pairs, decisions and entities."""
-    matched = "SELECT * FROM matched ORDER BY id_l, id_r"
-    nayose.match(both.duck, 6.0)
+    open_pairs, run = "SELECT * FROM open_pairs ORDER BY id_l, id_r", Run(both.duck)
+    run.match(6.0)
     say("match", job(both, "match", "6")[0] == 0)
-    both.same("match: matched", matched)
+    both.same("match: open_pairs", open_pairs)
     decided = both.folder / "decided.parquet"
     both.duck.frame(
         "SELECT id_l, id_r, CASE WHEN rule IS NOT NULL OR points >= 12 THEN 'match' "
-        "ELSE 'no_match' END AS decision FROM matched"
+        "ELSE 'no_match' END AS decision FROM open_pairs"
     ).to_parquet(decided, index=False)
-    nayose.decide(both.duck, [decided])
+    run.decide([decided])
     say("decide", job(both, "decide", str(decided))[0] == 0)
     same_tables(both, "decide")
-    nayose.match(both.duck, 2.0)  # lower: every pair at 6 is decided now, and a match lists no decided pair
-    say("match again", job(both, "match", "2")[0] == 0)
-    both.same("match again: matched", matched)
+    run.match(4.0)  # lower: every pair at 6 is decided now, and a match lists no decided pair
+    say("match again", job(both, "match", "4")[0] == 0)
+    both.same("match again: open_pairs", open_pairs)
 
 
 def check_lookups(both: Both, name: str) -> None:
@@ -401,7 +400,7 @@ def check_lookups(both: Both, name: str) -> None:
 
 def same_answer(both: Both, words: list[str], **asked: typing.Any) -> None:
     """Look one record up on both engines: `asked` as lookup.py takes it, `words` as deploy/run.py does."""
-    ours = nayose.lookup.lookup(both.duck, **asked)
+    ours = lookup.lookup(Run(both.duck), **asked)
     code, _ = job(both, "lookup", *words)
     theirs = json.loads(both.bq.value("SELECT answer FROM looked_up ORDER BY asked_at DESC LIMIT 1"))
     say(f"lookup {' '.join(words)[:40]}: exit 0", code == 0)
@@ -412,7 +411,7 @@ def check_undo(both: Both) -> None:
     """Give a decide a wrong file: it must be refused, and leave the run as it was."""
     queries = {
         "decisions": "SELECT * FROM decisions ORDER BY id_l, id_r, round",
-        "gold": "SELECT * FROM gold ORDER BY id",
+        "entities": "SELECT * FROM entities ORDER BY id",
     }
     before = {table: both.bq.rows(sql) for table, sql in queries.items()}
     wrong = both.folder / "wrong.parquet"
@@ -422,7 +421,7 @@ def check_undo(both: Both) -> None:
         same(f"undone: {table} as before", before[table], both.bq.rows(sql))
     left = both.bq.rows(
         f"SELECT table_name FROM `{both.bq.dataset}`.INFORMATION_SCHEMA.TABLES "
-        "WHERE STARTS_WITH(table_name, 'before__') OR table_name IN ('job_running', 'input', 'given')"
+        "WHERE STARTS_WITH(table_name, 'before__') OR table_name IN ('job_running', 'input', 'new_decisions')"
     )
     say("no mark, clone or loaded file left", not left, ", ".join(table for (table,) in left))
 
