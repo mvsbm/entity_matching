@@ -127,20 +127,18 @@ pull request that changes SQL quotes these before and after ([contributing](../C
 - **The tables a job reads by key are clustered by it** (`blocking_keys` by key; `records`, `entities` by ID).
 - **On DuckDB,** three more things keep the cost down. DuckDB's own functions compare two strings that hold one byte
   per character. A comparison stops once its threshold is decided. Each large temporary table is dropped after its last
-  use (`SPENT` in `nayose/__init__.py`). DuckDB also runs each statement of the stage files by itself, as one large
+  use (`SPENT` in `nayose/run.py`). DuckDB also runs each statement of the stage files by itself, as one large
   statement needs more memory at once.
 
-## Better keys: what report.txt shows
+## Are the keys good enough? What report.txt shows
 
-A build on a PC ends its report.txt with what helps choose keys on real records, as counts alone. A match here is a pair
-of 6 points or more with a name compared, or a rule's pair.
+Each build chooses its own keys. On a PC, its report.txt says how well they work on the real records, as counts alone. A
+match here is a pair of 6 points or more with a name compared.
 
-- **FILLED TOGETHER:** which fields records fill together. A key reaches only the records that fill its fields.
-- **SHAPES:** each input column's commonest shapes, such as `D3-D4` for 123-4567.
-- **KEYS:** each kind of key's candidates, its matches, those only it finds, and its biggest block.
+- **KEY PLAN:** the kinds of key that the build chose, with the pairs that each one lists and its biggest block. It names
+  the ways to agree that no key surely finds.
 - **MISSED:** 10,000 records paired with every record that shares their postal code, phone, address code or birth date.
   It counts the matches among them that the run didn't list.
-- **DIFFERENCES** and **CONFUSED:** how the two records of a match differ, field by field, and which characters replace
-  each other.
+- **SHAPES:** each input column's commonest shapes, such as `D3-D4` for 123-4567.
 - **REVIEWED:** how often people called each band of points a match. `match --threshold 4 --sample N` lists N pairs of
   each band to decide, and `decide` writes this section again.
