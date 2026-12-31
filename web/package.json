@@ -1,0 +1,38 @@
+{
+  "name": "nayose-gui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "make": "node make.ts",
+    "build": "node make.ts && tsc && vite build --outDir dist/page && cp dist/page/index.html ../nayose/gui.html",
+    "sample": "node make.ts && tsc && VITE_SAMPLE=1 vite build --outDir dist/sample",
+    "dev": "node make.ts && vite",
+    "rules": "npm run sample && node m3.ts",
+    "format": "prettier --ignore-path ../.gitignore --write src '*.ts' index.html package.json",
+    "lint": "prettier --ignore-path ../.gitignore --check src '*.ts' index.html package.json"
+  },
+  "dependencies": {
+    "@emotion/react": "11.14.0",
+    "@emotion/styled": "11.14.1",
+    "@fontsource-variable/google-sans-flex": "6.0.2",
+    "@mui/material": "9.6.0",
+    "@tanstack/react-query": "5.109.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@material-symbols/svg-400": "0.51.0",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "prettier": "3.10.3",
+    "smol-toml": "1.9.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vite-plugin-singlefile": "2.3.4"
+  },
+  "prettier": {
+    "printWidth": 120
+  }
+}

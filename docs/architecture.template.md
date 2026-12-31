@@ -405,7 +405,7 @@ flowchart LR
   user(["User [Person]"])
   files[("Customer data [Data store: Parquet file]")]
   subgraph system ["nayose [Software System]"]
-    gui["GUI [Container: Python web server and HTML page]<br/>python -m nayose.gui"]
+    gui["GUI [Container: Python API with FastAPI, and a React page]<br/>python -m nayose.gui"]
     cli["Command line [Container: Python with DuckDB]<br/>python -m nayose"]
     folder[("Run folder [Container: DuckDB file and Parquet files]<br/>run.duckdb, report.txt and matched/")]
   end
@@ -1833,7 +1833,7 @@ Status: in effect. Source: `nayose/sql/model.sql` and `nayose/config.toml`.
 People need to see the pairs and to answer them without editing files. So a page in the browser shows the run and starts
 each job as a command in a process of its own. As a consequence, the lock, the copy of the run and the refusals stay in
 one place, and a job that crashes leaves the page and the run as they were. The page's server listens on this PC only
-and asks for the token of the link that it prints. Status: in effect. Source: `nayose/gui.py`.
+and asks for the token of the link that it prints. Status: in effect. Source: `nayose/session.py` and `nayose/gui.py`.
 <!-- /only -->
 
 ### Decision 15: every value of a record is compared
@@ -1851,6 +1851,18 @@ BigQuery waits over a second before it runs a statement, and DuckDB needs more m
 several small ones. So the stage files hold small steps, and the deploy joins them for BigQuery where that computes
 nothing twice. As a consequence, a statement of `deploy.sql` can hold several steps of a stage file, each under its own
 name. Status: in effect. Source: `folded_in` and `made_once` in `nayose/procedures.py`.
+<!-- /only -->
+<!-- only: pc -->
+
+### Decision 17: the page is a list of parts, and one description of the data types it
+
+The page and its server must agree on every field, although one is TypeScript and the other is Python. So the classes in
+`nayose/gui.py` describe what the page gets, and the types of the page are made from them. A page is a list of parts in
+`web/pages.toml`, and each part names a brick and the data that it shows. As a consequence, a part that names a brick, a
+route or a field that isn't there doesn't compile. The page takes its look from the Google Cloud console: dense tables
+in white panels. `web/m3.toml` holds the rules of Material Design 3 that the page keeps, and where the console departs
+from them. A PC needs no Node, because the built page `nayose/gui.html` is in the
+repository. Status: in effect. Source: `nayose/gui.py` and `web/`.
 <!-- /only -->
 
 ## 10. Quality requirements

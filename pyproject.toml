@@ -12,7 +12,7 @@ build-backend = "setuptools.build_meta"
 include = ["nayose*"]
 
 [tool.setuptools.package-data]
-"nayose" = ["*.js", "*.toml", "*.sql", "sql/*.sql", "*.html"]  # the method (sql/), its values and mapping, the comparison functions in JavaScript, and the GUI's page
+"nayose" = ["*.js", "*.toml", "*.sql", "sql/*.sql", "*.html"]  # the method (sql/), its values and mapping, the comparison functions in JavaScript, and the GUI's page, which web/ builds
 
 [tool.ruff]
 src = ["."]  # this repository's own modules, for the order of imports

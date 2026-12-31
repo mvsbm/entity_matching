@@ -1,0 +1,285 @@
+# The pages of nayose on a PC: each is a list of parts, and a part is one brick with the data that it shows.
+#
+# page     id, name, icon. layout: one (a single panel) or beside (a list, and what is open from it). under: the page
+#          that it belongs to, if it has no place of its own in the sidebar. button: what stands in its head
+# part     brick: how it looks (web/src/bricks.tsx). of: whose data, a route of nayose/api.py. list: the list in that
+#          answer, if the answer isn't one itself. ask: what the route is given. show or columns: which field goes where
+#          at: list or open, the panel of a page beside. title and note: said over the part
+# when     the states in which a part shows, as docs/domain.md draws them. A part whose ask needs {record}, {place},
+#          {file} or {typed} shows only while there is one, and `without` names what must not be there
+#
+# npm run make turns this file into types: a brick, a route, a field or a state that doesn't exist doesn't compile.
+
+# ---------- Review: decide pairs, one at a time ----------
+
+[[page]]
+id = "review"
+name = "Review"
+icon = "pairs"
+layout = "beside"
+needs = "run"
+button = { name = "Your answers", count = "answers", to = "answers" }
+
+[[page.part]]
+brick = "picker"
+at = "list"
+of = "figures"
+list = "scores"
+show = { name = "name", value = "count", start = "start" }
+does = "match"
+when = { page = ["idle", "building"] }
+
+[[page.part]]
+brick = "table"
+at = "list"
+of = "pairs"
+ask = { record = "{find}" }
+columns = [
+  { name = "Record A", key = "name_l" },
+  { name = "Record B", key = "name_r" },
+  { name = "Points", key = "points", as = "points" },
+  { name = "Answer", key = "decision", as = "sign" },
+]
+opens = { page = "review", with = { place = "place" } }
+find = "Filter by record ID"
+empty = "No open pair names this record"
+when = { pairs = ["ready", "stale"], page = ["idle", "building"] }
+
+[[page.part]]
+brick = "compare"
+at = "open"
+title = "Same customer?"
+of = "pair"
+ask = { place = "{place}", record = "{find}" }
+when = { pairs = ["ready", "stale"], page = ["idle", "building"] }
+
+[[page.part]]
+brick = "says"
+at = "open"
+text = "Choose from how many points you want to review pairs, and list them"
+when = { pairs = "none", page = ["idle", "building"] }
+
+[[page.part]]
+brick = "job"
+at = "open"
+when = { page = ["listing", "applying"] }
+
+[[page]]
+id = "answers"
+name = "Your answers"
+under = "review"
+layout = "one"
+needs = "run"
+
+[[page.part]]
+brick = "buttons"
+note = "Your answers change nothing until you apply them"
+buttons = [{ name = "Apply answers", icon = "check", does = "decide", first = true, then = "review" }]
+when = { page = "idle", run = "ready", answers = "some" }
+
+[[page.part]]
+brick = "table"
+of = "answers"
+columns = [
+  { name = "Record A", key = "name_l" },
+  { name = "Record B", key = "name_r" },
+  { name = "Your answer", key = "decision", as = "decision" },
+  { name = "Reason", key = "why" },
+]
+each = ["turn", "drop"]
+empty = "No answer waits"
+when = { page = ["idle", "building"] }
+
+[[page.part]]
+brick = "job"
+when = { page = ["listing", "applying"] }
+
+# ---------- Entities: who is one with whom ----------
+
+[[page]]
+id = "entities"
+name = "Entities"
+icon = "entities"
+layout = "beside"
+needs = "run"
+
+[[page.part]]
+brick = "table"
+at = "list"
+title = "Called different, but still one entity"
+note = "Matches with other records join them. If they are two customers, change one of those matches."
+of = "figures"
+list = "conflicts"
+columns = [{ name = "Name", key = "name" }, { name = "Records", key = "about" }]
+opens = { page = "entities", with = { record = "record" } }
+when = { conflicts = "some" }
+
+[[page.part]]
+brick = "table"
+at = "list"
+of = "entities"
+columns = [
+  { name = "Name", key = "name" },
+  { name = "Address, phone", key = "about" },
+  { name = "Records", key = "records", as = "count" },
+]
+opens = { page = "entities", with = { record = "record" } }
+empty = "No records have joined yet. They join when you apply answers of Review."
+
+[[page.part]]
+brick = "says"
+at = "open"
+text = "Choose an entity, or search a record ID above"
+without = ["record"]
+
+[[page.part]]
+brick = "records"
+at = "open"
+of = "entity"
+ask = { record = "{record}" }
+
+[[page.part]]
+brick = "table"
+at = "open"
+title = "Decisions that joined it"
+note = "A change waits in Your answers until you apply it"
+of = "entity"
+list = "decisions"
+ask = { record = "{record}" }
+columns = [
+  { name = "Record A", key = "id_l" },
+  { name = "Record B", key = "id_r" },
+  { name = "Decision", key = "decision", as = "decision" },
+  { name = "Reason", key = "why" },
+]
+each = ["turn"]
+hides = true
+
+[[page.part]]
+brick = "table"
+at = "open"
+title = "Entities that it could join"
+of = "matches"
+ask = { record = "{record}" }
+columns = [
+  { name = "Name", key = "name" },
+  { name = "Address, phone, birth date", key = "about" },
+  { name = "What agrees", key = "evidence" },
+  { name = "Points", key = "points", as = "points" },
+]
+opens = { page = "entities", with = { record = "record" } }
+empty = "No other entity has enough points with it"
+
+# ---------- Find: is this customer already here? ----------
+
+[[page]]
+id = "find"
+name = "Find"
+icon = "search"
+layout = "beside"
+needs = "run"
+
+[[page.part]]
+brick = "form"
+at = "list"
+note = "Fill in what you know of a customer. All fields are optional, and nothing that you type is stored."
+into = "typed"
+fields = [
+  { name = "Full name", key = "FULL_NAME_KANA" },
+  { name = "Company name", key = "ORG_NAME_KANA" },
+  { name = "Address", key = "STD_ADDRESS" },
+  { name = "Address code", half = true, key = "SOURCE_ADDR_CD" },
+  { name = "Postal code", half = true, key = "POST_CD" },
+  { name = "Phone", half = true, key = "PHONE_NUM" },
+  { name = "Birth date", half = true, key = "BIRTH_DT" },
+  { name = "Customer number", key = "CIF_ID" },
+]
+
+[[page.part]]
+brick = "says"
+at = "open"
+text = "The entities that this customer could belong to appear here"
+without = ["typed"]
+
+[[page.part]]
+brick = "table"
+at = "open"
+title = "Entities that this customer could belong to"
+of = "matches"
+ask = { typed = "{typed}", at_least = "{at_least}" }
+columns = [
+  { name = "Name", key = "name" },
+  { name = "Address, phone, birth date", key = "about" },
+  { name = "What agrees", key = "evidence" },
+  { name = "Points", key = "points", as = "points" },
+]
+opens = { page = "entities", with = { record = "record" } }
+empty = "No entity has enough points with it. This looks like a new customer."
+
+# ---------- Run: the records in it, and how they stand ----------
+
+[[page]]
+id = "run"
+name = "Run"
+icon = "run"
+layout = "one"
+
+[[page.part]]
+brick = "job"
+when = { page = "building" }
+
+[[page.part]]
+brick = "facts"
+of = "figures"
+show = { records = "Records", entities = "Entities", joined = "Entities of two records or more", kept = "Pairs kept" }
+when = { run = "ready", page = ["idle", "listing", "applying"] }
+
+[[page.part]]
+brick = "file"
+title = "Load records"
+note = "nayose reads the file where it is, and never changes it"
+into = "file"
+when = { page = "idle" }
+
+[[page.part]]
+brick = "checks"
+of = "check"
+ask = { path = "{file}" }
+show = { good = "good", warn = "warnings", more = "unread" }
+when = { page = "idle" }
+
+[[page.part]]
+brick = "buttons"
+ask = { path = "{file}" }
+buttons = [
+  { name = "Build run", icon = "build", does = "build", first = true, when = { run = "none" } },
+  { name = "Add records", icon = "add", does = "update", first = true, when = { run = "ready" } },
+  { name = "Build again", icon = "again", does = "build", when = { run = ["ready", "outdated"] } },
+]
+when = { page = "idle" }
+
+[[page.part]]
+brick = "bars"
+of = "check"
+list = "fields"
+ask = { path = "{file}" }
+show = { name = "name", value = "count", note = "note" }
+heads = ["Field", "Filled", "Example"]
+hides = true
+when = { page = "idle" }
+
+[[page.part]]
+brick = "buttons"
+title = "Save the result"
+note = "Writes each record's entity to a Parquet file beside the run"
+buttons = [{ name = "Save entities", icon = "save", does = "save" }]
+when = { run = "ready", page = "idle" }
+without = ["file"]
+
+[[page.part]]
+brick = "text"
+title = "Report of the last build or update"
+of = "report"
+show = "text"
+when = { run = ["ready", "outdated"], page = "idle" }
+without = ["file"]

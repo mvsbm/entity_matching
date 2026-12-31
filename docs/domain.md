@@ -152,7 +152,7 @@ stateDiagram-v2
   }
 ```
 
-`ALLOWED` in `nayose/gui.py` holds the same states, and a test compares it with this table.
+`ALLOWED` in `nayose/session.py` holds the same states, and a test compares it with this table.
 
 | State | The job that works | What the page takes |
 |---|---|---|

@@ -22,13 +22,15 @@ Where is each part of nayose? The table gives each folder and file, and what it 
 | `nayose/__main__.py`, `run_folder.py`, `progress.py` | The commands on a PC, the folder of a run, and the line that says how far a job is. |
 | `nayose/lookup.py`, `reporting.py` | The lookup of one record, and report.txt. |
 | `nayose/policies.py` | The policies and claims that the page shows beside a record. |
-| `nayose/gui.py`, `gui.html` | The GUI of a run on a PC: the server that starts the commands and reads the run, and its page. |
+| `nayose/gui.py`, `gui.html` | The GUI of a run on a PC: its server and API, and the page as `web/` builds it. |
+| `nayose/session.py` | A person's work on a run in the GUI: the job that works, the list of pairs, and the answers that wait. |
 | `nayose/method.py` | The code that reads the statements of the SQL files and the values of config.toml. |
 | `nayose/engines.py` | DuckDB and BigQuery: the translation of the SQL, and DuckDB's twins of the functions. |
 | `nayose/procedures.py` | The statements of the deploy: the functions, and one procedure per job. |
 | `nayose/fit_model.py`, `plan_keys.py`, `comparisons.js` | The Python functions that BigQuery calls (the learning of the model and the key plan), and the comparisons in JavaScript. |
 | `config/generator.toml` | The settings of the generated records. |
 | `deploy/` | The deploy to BigQuery. It also holds the Jenkinsfile, the job runner and the Terraform of the planned Jenkins setup. |
+| `web/` | The source of the GUI's page: `pages.toml` lists the parts of each page, `src/` holds the parts, and `m3.toml` the rules of the look ([the page](#changing-the-page-of-the-gui)). |
 | `scripts/` | The tools for development: generate (generated records), benchmark, estimate_cost and design (the design document of each setup). |
 | `data/reference/` | The public names, companies and addresses that the generator reads. |
 | `data/console/` | The SQL files that a user pastes into the BigQuery console: the deploy (written by `deploy/deploy.py --sql`), the run and its checks. |
@@ -46,8 +48,8 @@ Each rule below says why it holds and what checks it: a test, the pipeline, or a
 | 2 | **No process-wide state.** Nothing in `nayose/` redirects or replaces stdout or stderr, or changes the working folder, the environment or `sys.path` | a process is shared by the code a job calls and by whatever calls the job (a test, the benchmark) | review |
 | 3 | **A store that grows says what bounds it.** A module-level dict, list or set that code adds to says, on the line that makes it, what bounds it (`bounded: …`) or which limit it lacks (`shortcut: …`) | a long-lived process keeps what it never drops | review |
 | 4 | **Every limit names itself.** A number that caps work or output carries `shortcut: <the limit>, <when to raise it>`, or is a value in `nayose/config.toml` | a silent cap shows only at the real size | review |
-| 5 | **Declared once, read by everything.** What nayose compares is in `nayose/sql/definitions.sql`, the method in `nayose/sql/`, its values in `nayose/config.toml`, the input's columns in `mapping.sql`, the jobs' words in `nayose/__main__.py`, and the pins in `requirements.txt` (with `deploy/requirements.txt` for the BigQuery client). Things are looked up by name, never by position | a second copy drifts from the first | `tests/unit/test_procedures.py`: every value a procedure reads, declared from `config.toml`; review |
-| 6 | **One owner per thing.** A run changes only through `nayose/run.py`. The terminal belongs to `nayose/__main__.py`, and the run's folder to `nayose/run_folder.py`. In that folder, `answers.parquet`, `entities.parquet` and `matched/review.parquet` belong to `nayose/gui.py`. Each table belongs to the stage file whose header lists it under `Writes` | two writers of one thing disagree | review |
+| 5 | **Declared once, read by everything.** What nayose compares is in `nayose/sql/definitions.sql`, the method in `nayose/sql/`, its values in `nayose/config.toml`, the input's columns in `mapping.sql`, the jobs' words in `nayose/__main__.py`, what the page gets in `nayose/gui.py`, and the pins in `requirements.txt` (with `deploy/requirements.txt` for the BigQuery client, and `web/package-lock.json` for the page). Things are looked up by name, never by position | a second copy drifts from the first | `tests/unit/test_procedures.py`: every value a procedure reads, declared from `config.toml`; review |
+| 6 | **One owner per thing.** A run changes only through `nayose/run.py`. The terminal belongs to `nayose/__main__.py`, and the run's folder to `nayose/run_folder.py`. In that folder, `answers.parquet`, `entities.parquet` and `matched/review.parquet` belong to `nayose/session.py`. Each table belongs to the stage file whose header lists it under `Writes` | two writers of one thing disagree | review |
 | 7 | **The unhappy paths are tested:** two writers at once, an input given twice, decisions that name nothing or are given twice. A check done by hand becomes a test | a careful walk that waits after every step never meets a race | `tests/functional/test_jobs.py`; review |
 | 8 | **Every pull request is reviewed before it merges**, with its checklist ticked | an author's own walk follows only the paths the author thought of | `.github/workflows/checklist.yml` fails while a box of `.github/pull_request_template.md` is unticked |
 | 9 | **Readable at first sight.** Lines keep to 120 characters (the SQL's string literals aside). A function has at most 10 paths through it and a cognitive complexity of 10, and each argument and result names its type, a `dict`'s and a `list`'s contents included. A statement in SQL says what it means: each alias with `AS`, each join with `ON`. A docstring says, in sentences, what a function does or returns (PEP 257), and one name means one thing. A comment explains the code beside it: it names no project, company, person or date, and doesn't address the reader | the code is read far more often than it is written, mostly by someone who didn't write it | `ruff format --check`, `ruff check`, `mypy` (strict), `complexipy` and `sqlfluff`, each with its rules in `pyproject.toml`; `tests/standards/test_code.py` for the SQL's lines; review |
@@ -135,9 +137,40 @@ Some changes need more than the tests. A pull request that changes one of these 
 - **The checks of `data/console/checks.sql`** (`CHECKS` in `deploy/deploy.py`): a new check comes with the fault that it
   finds (`FAULTS` in `tests/functional/test_console.py`).
 
+- **The page, or a class of `nayose/gui.py`:** the pull request builds the page again
+  ([the page](#changing-the-page-of-the-gui)). CI fails while `nayose/gui.html` differs from what `web/` builds.
+
 The tests that compile the repository with Dataform are skipped on a machine without the Dataform command, but never in
 the Linux job of CI. To install the command, run `npm install --global @dataform/cli@VERSION`, with the version that
 `workflow_settings.yaml` names.
+
+## Changing the page of the GUI
+
+How does a developer change what the GUI shows? The page is written in TypeScript with React and Material UI. It needs
+Node 22 or later, and `.venv` for the types that it takes from `nayose/gui.py`.
+
+1. Install the packages once: `cd web && npm ci`. The folder `web/node_modules/` appears.
+2. Change the page in one of these places:
+
+   | To change | Edit |
+   |---|---|
+   | which part stands on which page, with which data | `web/pages.toml` |
+   | how a part looks or works | `web/src/bricks.tsx`, and `web/src/style.css` for its place |
+   | a color, a size of text or a component of Material UI | `web/src/theme.ts` |
+   | what the page gets | the classes and routes of `nayose/gui.py` |
+
+3. Check the page against the rules of `web/m3.toml`: `npm run rules`. Chrome opens each page at five window sizes, by
+   day and by night, and the command prints every rule that is broken. It takes about a minute.
+4. Build the page: `npm run build`. TypeScript refuses a brick, a route or a field that doesn't exist. Then
+   `nayose/gui.html` holds the new page.
+
+`npm run sample` builds the page without a server, in `web/dist/sample/index.html`. It shows the answers of
+`web/sample.json`, which the API gave about generated records. After a change of a class in `nayose/gui.py`,
+`test_the_sample_holds_answers_that_the_api_could_give` fails until they are recorded again:
+
+```bash
+NAYOSE_RECORD=1 .venv/bin/python -m pytest tests/functional/test_gui.py -k sample
+```
 
 ## Docs
 

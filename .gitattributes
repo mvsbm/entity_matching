@@ -4,3 +4,7 @@
 data/console/** linguist-generated
 # but deploy.sql's diff is shown: it is what a pull request changes on BigQuery, the part that a review reads
 data/console/deploy.sql -linguist-generated
+# built by web/ (npm run build), recorded by tests/functional/test_gui.py, and locked by npm
+nayose/gui.html linguist-generated -diff
+web/sample.json linguist-generated -diff
+web/package-lock.json linguist-generated -diff

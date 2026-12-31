@@ -15,7 +15,8 @@ one file what nayose compares, which pairs it looks at, and when two values agre
 
 The Python, from the top down. Each module imports only those below it:
 
-    gui.py (gui.html)    the page in the browser, which starts the commands
+    gui.py (gui.html)    the page in the browser and its API. web/ holds the page's source, and builds gui.html
+    session.py           a person's work on a run: the job that works, the list of pairs, the answers that wait
     __main__.py          the commands on a PC: python -m nayose JOB
     progress.py          the line that says how far a job is
     run_folder.py        the folder of a run on a PC: opened, copied and replaced here alone

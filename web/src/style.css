@@ -1,0 +1,771 @@
+/* Where things stand, in the manner of Google Cloud's console. What a part of Material UI looks like, and every color,
+   is in theme.ts. */
+@import "@fontsource-variable/google-sans-flex/wght.css";
+
+:root {
+  --line: var(--mui-palette-divider);
+  --soft: var(--mui-palette-text-secondary);
+  --blue: var(--mui-palette-primary-main);
+}
+* {
+  min-width: 0;
+}
+body {
+  font-variant-numeric: tabular-nums;
+}
+h1,
+h2,
+h3,
+p,
+dl,
+dd,
+ol,
+ul,
+pre {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+h1,
+.title {
+  font-size: 1.375rem;
+  font-weight: 400;
+  line-height: 1.75rem;
+}
+:is(h2, h3):not(.title) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  padding: 20px 16px 8px;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+}
+:is(h2, h3) .quiet {
+  font-weight: 400;
+}
+p {
+  max-width: 46ch;
+}
+:lang(ja) {
+  line-height: 1.53;
+}
+.also :lang(ja) {
+  line-height: 1.43;
+}
+.title :lang(ja) {
+  line-height: 1.36;
+}
+b {
+  font-weight: 500;
+}
+small {
+  display: block;
+  color: var(--soft);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+pre {
+  overflow: auto;
+  padding: 12px 16px;
+  font:
+    0.75rem/1rem "Roboto Mono",
+    Consolas,
+    ui-monospace,
+    monospace;
+}
+kbd {
+  margin-inline-start: 8px;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1rem;
+  opacity: 0.6;
+}
+:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+button.MuiLink-root {
+  padding: 0;
+  font: inherit;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: top;
+  text-align: start;
+}
+.icon {
+  display: inline-block;
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  fill: currentColor;
+  vertical-align: -5px;
+}
+.quiet {
+  color: var(--soft);
+}
+.inset {
+  padding: 8px 16px;
+}
+.hidden {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.hint {
+  border-bottom: 1px dotted var(--soft);
+}
+
+/* ---------- the frame ---------- */
+#root {
+  display: grid;
+  grid-template: 3rem minmax(0, 1fr) / auto minmax(0, 1fr);
+  height: 100dvh;
+}
+.bar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 16px 0 12px;
+}
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 1rem;
+  line-height: 1.5rem;
+  font-weight: 500;
+}
+.logo b {
+  display: grid;
+  place-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 8px;
+  background: var(--blue);
+  color: var(--mui-palette-primary-contrastText);
+  font-size: 1rem;
+}
+.bar .folder {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 8px;
+  height: 2rem;
+  max-width: 280px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--mui-palette-background-paper);
+  color: var(--soft);
+}
+.folder span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.search {
+  display: flex;
+  flex: 0 1 560px;
+  align-items: center;
+  gap: 10px;
+  height: 2.25rem;
+  margin-inline: auto;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--mui-palette-background-paper);
+  color: var(--soft);
+}
+.search:focus-within {
+  outline: 2px solid var(--blue);
+  outline-offset: -1px;
+}
+.search input,
+.filter input {
+  flex: 1;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--mui-palette-text-primary);
+  font: inherit;
+}
+:is(.search, .filter) input::placeholder {
+  color: var(--soft);
+  opacity: 1;
+}
+.places {
+  overflow: hidden;
+  width: 168px;
+  padding: 0 8px;
+}
+.places .MuiListItemButton-root {
+  height: 2.25rem;
+  margin-bottom: 2px;
+  border-radius: 8px;
+}
+.places .MuiListItemIcon-root {
+  min-width: 2rem;
+  color: inherit;
+}
+.places .Mui-selected {
+  color: var(--blue);
+}
+.places .Mui-selected .MuiTypography-root {
+  font-weight: 500;
+}
+.places.folded {
+  width: 56px;
+}
+.folded .MuiListItemText-root {
+  display: none;
+}
+.folded .MuiListItemButton-root {
+  padding-inline: 10px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .places {
+    transition: width 200ms cubic-bezier(0.2, 0, 0, 1);
+  }
+}
+main {
+  display: grid;
+  gap: 8px;
+  padding: 0 8px 8px 0;
+}
+main.beside {
+  grid-template-columns: clamp(320px, 32vw, 440px) minmax(0, 1fr);
+}
+main.beside.find {
+  grid-template-columns: 360px minmax(0, 1fr);
+}
+.panel {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden auto;
+  border-radius: 12px;
+  background: var(--mui-palette-background-paper);
+}
+.panel > header,
+.decide > header,
+.records-part > header,
+.job-part > header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 3rem;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+.panel > header h1,
+.decide > header h2,
+.job-part h2 {
+  margin-inline-end: auto;
+}
+.decide > header .quiet {
+  margin-inline-end: 8px;
+}
+header > span {
+  flex: none;
+}
+.did {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--soft);
+}
+.did .icon,
+.done .icon {
+  color: var(--mui-palette-console-good);
+}
+@media (max-width: 700px) {
+  .folder,
+  .search kbd {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  .logo {
+    font-size: 0;
+    gap: 0;
+  }
+  .logo b {
+    font-size: 1rem;
+  }
+  .file .MuiTextField-root {
+    flex-basis: 100%;
+  }
+}
+
+/* ---------- a part ---------- */
+.part {
+  flex: none;
+}
+.waiting {
+  display: grid;
+  place-items: center;
+  min-height: 96px;
+}
+.says {
+  max-width: 36ch;
+  margin: 28dvh auto 0;
+  color: var(--soft);
+  text-align: center;
+  text-wrap: balance;
+}
+.scroll {
+  overflow: auto;
+}
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  overflow: hidden;
+  margin: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.facts > div {
+  flex: 1 1 100px;
+  position: relative;
+  inset: -1px 0 0 -1px;
+  padding: 8px 16px;
+  border: 1px solid var(--line);
+  border-width: 1px 0 0 1px;
+} /* lines between the facts alone */
+.facts dt {
+  color: var(--soft);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+.facts dd {
+  overflow-wrap: anywhere;
+  font-size: 1rem;
+  line-height: 1.5rem;
+}
+.said {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.said.match {
+  color: var(--blue);
+}
+.said.no_match {
+  color: var(--mui-palette-warning-main);
+}
+.said .icon {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+/* ---------- tables ---------- */
+.list-panel .table-part:last-of-type {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 240px;
+}
+.list-panel .table-part:last-of-type .scroll {
+  flex: 1;
+  min-height: 0;
+}
+table.list {
+  table-layout: fixed;
+}
+table.list td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:is(td, th):first-child {
+  padding-inline-start: 16px;
+}
+:is(td, th):last-child {
+  padding-inline-end: 16px;
+}
+:is(td, th):is(.points, .count) {
+  text-align: end;
+}
+table.list :is(.points, .count) {
+  width: 80px;
+}
+table.list th.sign,
+table.list td.sign {
+  width: 44px;
+  padding-inline: 0 12px;
+}
+table.list .Mui-selected td:first-of-type {
+  box-shadow: inset 4px 0 var(--blue);
+  font-weight: 500;
+}
+.opens {
+  cursor: pointer;
+}
+td.each {
+  white-space: nowrap;
+  text-align: end;
+}
+.each .MuiButton-root {
+  margin-inline-end: 8px;
+}
+.filter {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 2.5rem;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+.filter b {
+  margin-inline-end: 4px;
+}
+.pager {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: end;
+  gap: 8px;
+  padding: 4px 8px;
+  border-top: 1px solid var(--line);
+  color: var(--soft);
+}
+.pager span:first-child {
+  margin-inline-end: 8px;
+}
+.chips {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* ---------- a pair ---------- */
+.compare-part {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+}
+.decide {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  outline: 0;
+}
+.decide .body {
+  flex: 1;
+  overflow: auto;
+}
+.decide > footer {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+}
+.decide > footer .MuiTextField-root {
+  flex: 1 1 140px;
+  max-width: 360px;
+  margin-inline-end: auto;
+}
+table.compare {
+  table-layout: fixed;
+}
+:is(.compare, .records-part table) :is(td, th) {
+  vertical-align: top;
+}
+.compare :is(td, th) {
+  overflow-wrap: anywhere;
+}
+.compare button.MuiLink-root {
+  white-space: normal;
+}
+.compare :is(td, th):nth-child(1) {
+  width: 144px;
+  color: var(--soft);
+}
+.compare thead th:nth-child(1) {
+  color: inherit;
+}
+.compare .agrees {
+  width: 18%;
+}
+.compare .adds {
+  width: 11rem;
+}
+.words {
+  display: none;
+  color: var(--soft);
+}
+.decide {
+  container-type: inline-size;
+}
+@container (max-width: 760px) {
+  /* no room for five columns: what agrees stands under its points */
+  .compare :is(td, th):nth-child(1) {
+    width: 104px;
+  }
+  .compare .agrees {
+    display: none;
+  }
+  .words {
+    display: block;
+  }
+  .compare td small {
+    white-space: normal;
+  }
+}
+@container (max-width: 580px) {
+  /* nor for four: a field's name and its points stand over the two values */
+  .compare,
+  .compare :is(thead, tbody) {
+    display: block;
+  }
+  .compare tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-bottom: 1px solid var(--line);
+  }
+  .compare tr > :is(td, th) {
+    order: 1;
+    width: auto;
+    border: 0;
+  }
+  .compare tr > :is(td, th):first-child,
+  .compare tr > .adds {
+    order: 0;
+    width: auto;
+    padding-bottom: 0;
+  }
+  .compare tr > .agrees,
+  .compare thead :is(th:first-child, .adds) {
+    display: none;
+  }
+  .compare tr > :nth-child(2) {
+    padding-inline-start: 16px;
+  }
+  .compare tr > .wide {
+    grid-column: 1 / -1;
+  }
+}
+td .also {
+  color: var(--soft);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+td small:not(.words) {
+  white-space: nowrap;
+}
+/* a name or a number stays in one piece, with its sign beside it */
+.records-part .short {
+  white-space: nowrap;
+}
+.shared {
+  margin-inline-start: 4px;
+  color: var(--blue);
+}
+.shared .icon {
+  width: 1rem;
+  height: 1rem;
+  vertical-align: -3px;
+}
+mark {
+  border-radius: 4px;
+  background: var(--mui-palette-console-mark);
+  color: inherit;
+}
+.weight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 1.25rem;
+}
+.weight > div {
+  position: relative;
+  flex: 1;
+  height: 12px;
+  border-radius: 4px;
+  background: var(--mui-palette-console-track);
+}
+.weight i {
+  position: absolute;
+  inset-block: 0;
+  min-width: 4px;
+  border: 1px solid var(--mui-palette-console-sameLine);
+  border-radius: 4px;
+  background: var(--mui-palette-console-same);
+}
+.weight .other {
+  border-color: var(--mui-palette-console-otherLine);
+  background: var(--mui-palette-console-other);
+}
+.weight span {
+  flex: none;
+  width: 2.75rem;
+  text-align: end;
+}
+
+/* ---------- points, forms and files ---------- */
+.picker {
+  display: grid;
+  gap: 12px;
+  padding: 4px 16px 16px;
+}
+.picker h2 {
+  padding: 12px 0 0;
+}
+.picker [role="radio"] {
+  display: grid;
+  grid-template-columns: 76px 1fr 48px;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 2rem;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.picker [role="radio"]:hover {
+  background: var(--mui-palette-action-hover);
+}
+.picker [role="radio"][aria-checked="true"] {
+  background: var(--mui-palette-console-chosen);
+}
+.picker i {
+  height: 12px;
+  border-radius: 4px;
+  background: var(--mui-palette-console-track);
+}
+.picker i b {
+  display: block;
+  height: 100%;
+  min-width: 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: var(--mui-palette-action-disabled);
+}
+.picker [data-in="true"] i b {
+  border-color: var(--mui-palette-console-sameLine);
+  background: var(--mui-palette-console-same);
+}
+.picker span:last-child {
+  text-align: end;
+}
+.picker .pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding-top: 4px;
+}
+.picker > .MuiButton-root {
+  justify-self: start;
+}
+.form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px 12px;
+  padding: 12px 16px 16px;
+}
+.form > :not(.half) {
+  grid-column: 1 / -1;
+}
+.form .wide,
+.form > .MuiButton-contained {
+  justify-self: start;
+}
+.file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+}
+.file .MuiTextField-root {
+  flex: 0 1 440px;
+}
+.checks {
+  padding: 0 16px 8px;
+}
+.checks li,
+.file .quiet {
+  overflow-wrap: anywhere;
+}
+.checks li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 1.75rem;
+}
+.checks .icon {
+  color: var(--mui-palette-console-good);
+}
+.checks .warn .icon {
+  color: var(--mui-palette-warning-main);
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+}
+.bars {
+  max-width: 880px;
+  margin-top: 8px;
+}
+.bars {
+  table-layout: fixed;
+}
+.bars :is(td, th) {
+  overflow-wrap: anywhere;
+}
+.bars :is(td, th):nth-child(1) {
+  width: 22%;
+}
+.bars :is(td, th):nth-child(2) {
+  width: 34%;
+}
+
+/* ---------- a job ---------- */
+.job {
+  display: grid;
+  gap: 16px;
+  max-width: 640px;
+  padding: 16px;
+}
+.job li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 2rem;
+  color: var(--soft);
+}
+.job li[aria-current] {
+  color: inherit;
+  font-weight: 500;
+}
+.job li[aria-current] .icon {
+  color: var(--blue);
+}
+.job li span {
+  margin-inline-start: auto;
+}
