@@ -4,6 +4,9 @@ pandas==3.0.3
 duckdb==2.0.0  # the engine of every run on this machine
 pyarrow==26.0.0  # the input's column names read, every Parquet written
 rapidfuzz==3.14.6  # the comparisons' DuckDB twins (engines.py): characters where DuckDB's own read bytes
+fastapi==0.170.8  # the GUI's API (gui.py)
+pydantic==2.14.4  # what the API gives, described once: web/ makes the page's types from it
+uvicorn==0.58.0  # the server of the GUI, for this machine alone
 pytest==9.2.0  # tests/: engine self-checks
 pytest-xdist==3.8.0  # tests/: on every core at once (-n auto)
 mini-racer==0.14.1  # tests/unit/test_functions.py: the comparison functions' JavaScript run in V8, against rapidfuzz

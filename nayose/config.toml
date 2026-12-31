@@ -96,7 +96,7 @@ note = "number, start – end"
 columns = ["POLICY_NO"]
 under = ["INCEPTION_DATE", "EXPIRATION_DATE"]
 newest = "INCEPTION_DATE"
-mark_shared = true  # a value that several of the records shown hold comes first, in blue
+mark_shared = true  # a value that several of the records shown hold comes first, with a sign
 
 [[gui.policies]]
 title = "Product"

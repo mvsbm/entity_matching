@@ -39,6 +39,31 @@ jobs:
       - run: complexipy
       - run: sqlfluff lint nayose data/console/run.sql data/console/checks.sql  # deploy.sql is made from the package's SQL
       - run: python -m pytest -n auto  # -n auto: a test a core
+  page:  # the GUI's page: its types hold it to the API, the page that is committed is the one web/ builds, and its rules hold
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PYTHON: python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: python -m pip install -r requirements.txt
+      - run: npm ci --ignore-scripts
+        working-directory: web
+      - run: npm run lint  # one layout for every file: `npm run format` writes it
+        working-directory: web
+      - run: npm run build && git diff --exit-code --stat ../nayose/gui.html
+        working-directory: web
+      - run: npm run rules
+        working-directory: web
   windows:  # the tests on Windows, set up as a person sets it up there (setup_venv.ps1)
     name: windows
     if: github.event_name != 'pull_request'

@@ -22,3 +22,8 @@ workspaces/
 deploy/terraform/.terraform/
 deploy/terraform/*.tfvars
 /docs/architecture-*.md
+
+# The page: what npm installs, and what web/ makes. nayose/gui.html, the built page, stays tracked: a PC has no Node
+web/node_modules/
+web/dist/
+web/src/made.ts

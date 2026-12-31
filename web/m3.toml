@@ -1,0 +1,904 @@
+# The rules that the pages are held to. m3.ts opens every scene of the sample at Material's five window sizes, by day
+# and by night, and runs each rule (npm run rules).
+#
+# rule     a rule of Material 3. says: the documentation's own words. from: the page of m3.material.io that says so. npm
+#          run rules -- --quotes FOLDER finds each quote in the pages saved there
+# console  where Google Cloud's console departs from Material 3, the pages follow the console: a dense tool on a large
+#          screen, with a mouse and a keyboard. instead: the words that it departs from. console: what it does, as the
+#          pictures in Google Cloud's documentation show it. These are measured too
+# judged   what no machine can say, and what the pages do about it
+#
+# check    the function of m3.ts that measures it; the other keys are what it is given
+# at       the window sizes that the rule is about, if not all: compact, medium, expanded, large, extra-large
+
+# ---------- the window: a bar, the places to go, and one panel or two ----------
+
+[[rule]]
+id = "three-panes-at-most"
+says = "Don't use more than three panes."
+from = "foundations/layout/scaffold/panes"
+check = "number"
+of = "main .panel"
+min = 1
+max = 3
+
+[[rule]]
+id = "one-pane"
+says = "Compact and medium breakpoints: A single pane works best"
+from = "foundations/layout/breakpoints/overview"
+check = "number"
+of = "main .panel"
+at = ["compact", "medium"]
+min = 1
+max = 1
+
+[[rule]]
+id = "two-panes"
+says = "Use a two-pane layout"
+from = "foundations/layout/canonical-examples/list-detail"
+check = "number"
+of = "main .panel"
+when = "main.beside"
+at = ["expanded", "large", "extra-large"]
+min = 2
+max = 2
+
+[[rule]]
+id = "all-in-panes"
+says = "All content must be in a pane."
+from = "foundations/layout/layout-overview/parts-of-layout"
+check = "inside"
+of = "main"
+in = ".panel"
+
+[[rule]]
+id = "rail-leading"
+says = "The navigation rail should be placed on the leading edge of the window."
+from = "components/navigation-rail/guidelines"
+check = "edge"
+of = ".places"
+side = "left"
+is = 0
+
+[[rule]]
+id = "rail-outside-panes"
+says = "the navigation rail should be placed outside any panes, always along the leading edge of the window."
+from = "components/navigation-rail/guidelines"
+check = "number"
+of = ".panel .places"
+max = 0
+
+[[rule]]
+id = "rail-fixed"
+says = "Destinations in the navigation rail should remain visible and fixed when scrolling vertically."
+from = "components/navigation-rail/guidelines"
+check = "fixed"
+of = ".places"
+
+[[rule]]
+id = "three-to-seven-places"
+says = "The collapsed nav rail runs along the leading edge of the window, and should contain 3–7 navigation items."
+from = "components/navigation-rail/guidelines"
+check = "number"
+of = ".places .MuiListItemButton-root"
+when = ".places"
+min = 3
+max = 7
+
+[[rule]]
+id = "one-place-open"
+says = "Don’t use the active indicator for more than one navigation item at a time"
+from = "components/navigation-rail/guidelines"
+check = "number"
+of = ".places .Mui-selected"
+when = ".places"
+min = 1
+max = 1
+
+[[rule]]
+id = "one-word-places"
+says = "All navigation items require a one word label text."
+from = "components/navigation-rail/guidelines"
+check = "words"
+of = ".places .MuiListItemButton-root"
+max_words = 1
+
+[[rule]]
+id = "filled-place"
+says = "Use a filled icon variant on the selected navigation item to differentiate from inactive navigation items"
+from = "components/navigation-rail/accessibility"
+check = "filled"
+
+[[rule]]
+id = "logo-no-button"
+says = "avoid using logos that could be mistaken as buttons."
+from = "components/navigation-rail/guidelines"
+check = "inert"
+of = ".logo"
+
+[[rule]]
+id = "rail-turns"
+says = "Use the menu icon to transition between collapsed and expanded navigation rails"
+from = "components/navigation-rail/guidelines"
+check = "turned"
+
+[[rule]]
+id = "rail-icon-changes"
+says = "When the navigation rail is expanded, the menu icon should change to represent that it can be collapsed."
+from = "components/navigation-rail/guidelines"
+check = "turned"
+
+[[rule]]
+id = "rail-moves-the-page"
+says = "When the navigation rail transitions from collapsed to expanded, the contents of the page should automatically adjust to fit."
+from = "components/navigation-rail/guidelines"
+check = "gap"
+of = [".places", "main"]
+is = 0
+
+[[rule]]
+id = "rail-never-hidden"
+says = "It should not be hidden."
+from = "components/navigation-rail/guidelines"
+check = "size"
+of = ".places"
+side = "width"
+min = 56
+max = 168
+
+[[rule]]
+id = "back-in-single-pane"
+says = "Back button: Appears in detail view only for single-pane layouts"
+from = "foundations/layout/canonical-examples/list-detail"
+check = "number"
+of = "main.beside [aria-label=Back]"
+at = ["expanded", "large", "extra-large"]
+max = 0
+
+[[rule]]
+id = "chosen-beside"
+says = "Selected state: Appears only in list view for two-pane layouts"
+from = "foundations/layout/canonical-examples/list-detail"
+check = "chosen"
+
+[[rule]]
+id = "placeholder"
+says = "while a two-pane layout shows placeholder content in the detail pane."
+from = "foundations/layout/canonical-examples/list-detail"
+check = "full"
+of = "main .open-panel"
+
+[[rule]]
+id = "panes-apart"
+says = "By default, Material 3's surfaces use tonal difference to indicate separation."
+from = "styles/elevation/applying-elevation"
+check = "tones"
+of = ".panel"
+min = 1.05
+
+[[rule]]
+id = "titles-in-line"
+says = "The title ruler creates consistency for the screen’s title"
+from = "foundations/layout/grids-spacing/grids"
+check = "in_line"
+of = [".list-panel h1", ".open-panel h2.title"]
+max = 6
+
+# ---------- space, corners and colors ----------
+
+[[rule]]
+id = "space-steps"
+says = "Material only defines the most recommended spacing unit values on the scale."
+from = "styles/spacing/overview"
+check = "steps"
+of = "(padding|margin|gap)[a-z-]*"
+in = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72]
+
+[[rule]]
+id = "corner-steps"
+says = "The Material 3 shape system uses a size-based scale with ten styles."
+from = "styles/shape/corner-radius-scale"
+check = "steps"
+of = "border-radius"
+in = [0, 4, 8, 12, 16, 20, 28, 32, 48, 9999]
+
+[[rule]]
+id = "nested-corners"
+says = "Avoid using the same corner radius value for nested objects"
+from = "styles/shape/corner-radius-scale"
+check = "nested"
+
+[[rule]]
+id = "colors-are-roles"
+says = "Color roles are implemented in design and code through tokens."
+quote = "Roles are implemented in design and code through tokens."
+from = "styles/color/roles"
+check = "css_never"
+of = "#[0-9a-fA-F]{3,8}\\b|\\brgba?\\(|\\bhsl|\\boklch|color:\\s*(white|black|red|green|blue|gr[ae]y)"
+
+[[rule]]
+id = "layers-apart"
+says = "Any overlapping containment areas or components should have different color roles in order to visually communicate separation."
+from = "styles/elevation/applying-elevation"
+check = "layers"
+
+[[rule]]
+id = "few-shadows"
+says = "Stick to using a small amount of elevation levels"
+from = "styles/elevation/overview"
+check = "css_never"
+of = "box-shadow:(?! inset)|text-shadow|drop-shadow"
+
+# ---------- text ----------
+
+[[rule]]
+id = "type-scale"
+says = "A type scale is a selection of type styles used across a product to ensure consistency."
+from = "styles/typography/type-scale-tokens"
+check = "type_scale"
+
+[[rule]]
+id = "rem"
+says = "Web browsers calculate the REM (the root em size) based on the root element size."
+from = "styles/typography/type-scale-tokens"
+check = "css_never"
+of = "font(-size)?:[^;]*\\dpx"
+
+[[rule]]
+id = "japanese-lines"
+says = "Medium (~7% taller): Amharic, Arabic, Armenian, Bangla, Chinese, Gujarati, Hindi, Japanese"
+from = "styles/typography/type-scale-tokens"
+check = "japanese"
+is = 1.07
+
+[[rule]]
+id = "tabular-numbers"
+says = "Use tabular figures (also known as monospaced numbers) rather than proportional digits in tables or places where values may change often"
+from = "styles/typography/applying-type"
+check = "style"
+of = "td, .facts dd, [role=timer]"
+property = "font-variant-numeric"
+in = ["tabular-nums"]
+
+[[rule]]
+id = "line-length"
+says = "adjust margins and type styles to keep text between 40–60 characters per line."
+from = "foundations/layout/breakpoints/overview"
+check = "line_length"
+max = 62
+
+[[rule]]
+id = "nothing-cut-off"
+says = "Don’t truncate content without providing users another way to see it"
+from = "foundations/writing/text-truncation"
+check = "cut_off"
+
+[[rule]]
+id = "nothing-over-text"
+says = "Resizing containers can prevent text from overlapping, clipping, or truncating."
+from = "foundations/writing/text-resizing"
+check = "uncovered"
+
+[[rule]]
+id = "twice-as-large"
+says = "UIs should support a minimum text increase of 200%."
+from = "foundations/writing/text-resizing"
+check = "twice"
+
+[[rule]]
+id = "size-steps"
+says = "Sizes on the rendered type scale should aim to provide impactful contrast between sizes by avoiding small differences."
+from = "styles/typography/type-scale-tokens"
+check = "size_steps"
+of = "h1, .title, .facts dd"
+min = 1.2
+
+[[rule]]
+id = "text-contrast"
+says = "At least 4.5:1 against the background"
+from = "foundations/designing/color-contrast"
+check = "contrast"
+small = 4.5
+large = 3
+
+[[rule]]
+id = "link-look"
+says = "Hyperlinks should be underlined and use primary or tertiary color"
+from = "styles/typography/applying-type"
+check = "links"
+
+# ---------- what a person presses ----------
+
+[[rule]]
+id = "target"
+says = "When a mouse and keyboard are the primary input methods, measurements may be condensed to accommodate denser layouts."
+from = "styles/icons/applying-icons"
+check = "target"
+is = 32
+
+[[rule]]
+id = "target-space"
+says = "In most cases, targets separated by 8dp of space or more promote balanced information density and usability."
+from = "foundations/designing/structure"
+check = "apart"
+of = ".MuiButton-root, .MuiIconButton-root"
+min = 8
+
+[[rule]]
+id = "button-contrast"
+says = "This is measured from the container for elevated, filled, and tonal button styles, and the label text for outlined and text button styles."
+from = "components/buttons/accessibility"
+check = "button_contrast"
+is = 3
+
+[[rule]]
+id = "icon-contrast"
+says = "Ensure the icon has contrast of at least 3:1 with the surface or background."
+from = "components/icon-buttons/accessibility"
+check = "icon_contrast"
+is = 3
+
+[[rule]]
+id = "one-filled-button"
+says = "the filled style should be used sparingly, ideally for only one action on a page."
+from = "components/buttons/guidelines"
+check = "number"
+of = ".MuiButton-contained"
+max = 1
+
+[[rule]]
+id = "main-action-strongest"
+says = "Primary goals are the main tasks to use a product successfully, like starting a process or making decisions, so they need the strongest emphasis."
+from = "foundations/usability/overview"
+check = "strongest"
+
+[[rule]]
+id = "main-action-largest"
+says = "The most important action or the main call to action (CTA) should be the largest element."
+from = "foundations/usability/overview"
+check = "largest"
+
+[[rule]]
+id = "button-words"
+says = "It should be very brief, ideally 1–3 words."
+from = "components/buttons/guidelines"
+check = "words"
+of = ".MuiButton-root"
+max_words = 3
+
+[[rule]]
+id = "button-one-line"
+says = "Don’t truncate or wrap label text. It should always be fully visible on a single line."
+from = "components/buttons/guidelines"
+check = "one_line"
+of = ".MuiButton-root"
+
+[[rule]]
+id = "button-no-stretch"
+says = "Don’t allow the button to stretch in a way that creates long, flat buttons with very little content inside"
+from = "components/buttons/guidelines"
+check = "stretch"
+of = ".MuiButton-root"
+max = 72
+
+[[rule]]
+id = "button-icon-leads"
+says = "They should be placed on the leading side of the button, before the label text."
+from = "components/buttons/guidelines"
+check = "number"
+of = ".MuiButton-endIcon:not([aria-haspopup] *)"
+max = 0
+
+[[rule]]
+id = "one-icon"
+says = "Don’t use two icons in the same button"
+from = "components/buttons/guidelines"
+check = "each_number"
+of = ".MuiButton-root"
+inner = "svg"
+max = 1
+
+[[rule]]
+id = "tooltip"
+says = "On web, icon buttons should display a tooltip with an accessibility label."
+from = "components/icon-buttons/accessibility"
+check = "tooltip"
+
+[[rule]]
+id = "hover"
+says = "When the mouse rests on an interactive element, the hover state is a valuable cue for interaction."
+from = "foundations/interaction/inputs"
+check = "hover"
+
+[[rule]]
+id = "focus-ring"
+says = "When an element is tabbed to, it appears in its focused state with a ring-like keyboard focus indicator."
+from = "foundations/interaction/states/applying-states"
+check = "focus_ring"
+
+[[rule]]
+id = "focus-order"
+says = "The focus order should match the visual arrangement of the panes on screen"
+from = "foundations/layout/scaffold/panes"
+check = "focus_order"
+
+[[rule]]
+id = "shortcut-focus"
+says = "Activate the shortcut only when a relevant component is focused."
+from = "foundations/designing/flow"
+check = "shortcuts"
+
+[[rule]]
+id = "shortcut-shown"
+says = "Include a tutorial, list, or help center page of all custom keyboard shortcuts in your product."
+from = "foundations/designing/flow"
+check = "each_number"
+of = "[aria-keyshortcuts]"
+inner = "kbd"
+min = 1
+
+[[rule]]
+id = "two-cues"
+says = "don't rely on color as the only visual cue."
+from = "components/lists/accessibility"
+check = "two_cues"
+
+[[rule]]
+id = "arrow-keys"
+says = "Arrow keys navigate up and down through list items"
+from = "components/lists/accessibility"
+check = "arrows"
+
+# ---------- what the page is made of ----------
+
+[[rule]]
+id = "names"
+says = "Labels should concisely describe an element's content, purpose and behavior."
+from = "foundations/designing/elements"
+check = "names"
+
+[[rule]]
+id = "no-role-in-name"
+says = "Do not use an element role (for example, button or menu) in your label."
+from = "foundations/designing/elements"
+check = "no_role_in_name"
+
+[[rule]]
+id = "one-main"
+says = "Main: The main content area as defined by UX. There should be only one."
+from = "foundations/designing/structure"
+check = "number"
+of = "main"
+min = 1
+max = 1
+
+[[rule]]
+id = "one-h1"
+says = "A single H1 for the page title is recommended"
+from = "foundations/designing/structure"
+check = "number"
+of = "h1"
+min = 1
+max = 1
+
+[[rule]]
+id = "headings-in-order"
+says = "Headings should not skip a level, for example, don't go from H2 to H4 without using an H3"
+from = "foundations/designing/structure"
+check = "headings"
+
+[[rule]]
+id = "regions-named"
+says = "Regions should be labeled with names that make the purpose of that region clear."
+from = "foundations/designing/structure"
+check = "regions"
+
+[[rule]]
+id = "hidden-drawings"
+says = "Mark decorative visual elements to \"hide\""
+from = "foundations/designing/elements"
+check = "each_attribute"
+of = "svg.icon"
+attribute = "aria-hidden"
+is = "true"
+
+# ---------- fields and search ----------
+
+[[rule]]
+id = "one-kind-of-field"
+says = "Don’t use a mix of filled and outlined text fields in the same page"
+from = "components/text-fields/guidelines"
+check = "one_kind"
+
+[[rule]]
+id = "outlined-fields"
+says = "Use an outlined text field when sharper contrast is needed"
+from = "components/text-fields/guidelines"
+check = "number"
+of = ".MuiFilledInput-root"
+max = 0
+
+[[rule]]
+id = "field-width"
+says = "Text fields shouldn’t span the full width of expanded, large, or extra-large breakpoints, as it impacts readability."
+from = "components/text-fields/guidelines"
+check = "size"
+of = ".MuiTextField-root"
+side = "width"
+at = ["expanded", "large", "extra-large"]
+max = 480
+
+[[rule]]
+id = "field-space"
+says = "The minimum space of 20dp allows for error messages and supporting text without shifting surrounding content."
+from = "components/text-fields/guidelines"
+check = "below"
+of = "form .MuiTextField-root"
+min = 20
+
+[[rule]]
+id = "field-label"
+says = "Don’t truncate label text. Keep it short, clear, and fully visible."
+from = "components/text-fields/guidelines"
+check = "field_label"
+
+[[rule]]
+id = "fields-optional"
+says = "A note explaining all fields are required or optional"
+from = "components/text-fields/guidelines"
+check = "said"
+of = "form"
+in = ".form-part"
+word = "optional|required"
+
+[[rule]]
+id = "search-says-search"
+says = "Search bars should always include the word Search."
+from = "components/app-bars/guidelines"
+check = "each_attribute"
+of = ".search input"
+attribute = "placeholder"
+like = "\\bSearch\\b"
+
+[[rule]]
+id = "search-name"
+says = "The accessibility label should match the hinted search text"
+from = "components/search/accessibility"
+check = "same_attributes"
+of = ".search input, .filter input"
+attributes = ["placeholder", "aria-label"]
+
+[[rule]]
+id = "search-icon"
+says = "A non-functional search icon"
+from = "components/search/guidelines"
+check = "each_number"
+of = ".search"
+inner = "svg"
+min = 1
+max = 1
+
+# ---------- tables ----------
+
+[[rule]]
+id = "header-band"
+says = "A list should be easy to scan."
+from = "components/lists/guidelines"
+check = "tones"
+of = "thead th"
+min = 1.03
+
+[[rule]]
+id = "three-actions-at-most"
+says = "Limit trailing actions to two or three."
+from = "components/lists/guidelines"
+check = "each_number"
+of = "td.each"
+inner = ".MuiButton-root, .MuiIconButton-root"
+max = 3
+
+# ---------- badges and waiting ----------
+
+[[rule]]
+id = "badge-size"
+says = "Small badge size (HxW)"
+from = "components/badges/specs"
+check = "size"
+of = ".MuiBadge-dot:not(.MuiBadge-invisible)"
+side = "height"
+is = 6
+
+[[rule]]
+id = "badge-goes"
+says = "In navigation bars, hide the badge once the destination has been selected"
+from = "components/badges/guidelines"
+check = "number"
+of = ".places .Mui-selected .MuiBadge-dot:not(.MuiBadge-invisible)"
+max = 0
+
+[[rule]]
+id = "no-indicator-at-once"
+says = "Instant (under 200ms): Display the content immediately"
+from = "components/progress-indicators/guidelines"
+check = "at_once"
+
+[[rule]]
+id = "short-wait"
+says = "Use circular indicators for short, indeterminate activities under 5 seconds"
+from = "components/progress-indicators/guidelines"
+check = "number"
+of = ".MuiCircularProgress-root"
+scene = "slow"
+min = 1
+
+[[rule]]
+id = "long-wait"
+says = "Long (over 5s): Use a progress indicator"
+from = "components/progress-indicators/guidelines"
+check = "number"
+of = ".MuiLinearProgress-root"
+scene = "building"
+min = 1
+max = 1
+
+[[rule]]
+id = "wait-width"
+says = "They shouldn’t be used in any elements smaller than 40dp."
+from = "components/progress-indicators/guidelines"
+check = "size"
+of = ".MuiLinearProgress-root"
+side = "width"
+min = 40
+
+[[rule]]
+id = "wait-role"
+says = "Use the progress bar accessibility role, and write an accessibility label that describes the purpose of the progress indicator."
+from = "components/progress-indicators/accessibility"
+check = "each_attribute"
+of = ".MuiLinearProgress-root, .MuiCircularProgress-root"
+attribute = "aria-label"
+like = "^(Loading|Building|Adding|Listing|Applying) "
+
+[[rule]]
+id = "wait-size"
+says = "They can range from 24dp to 240dp, depending on the placement and the breakpoint."
+from = "components/progress-indicators/guidelines"
+check = "size"
+of = ".MuiCircularProgress-root"
+side = "height"
+min = 24
+max = 240
+
+[[rule]]
+id = "honest-progress"
+says = "When using a determinate indicator, the indicator must accurately represent the progress of what it's measuring."
+from = "components/progress-indicators/guidelines"
+check = "number"
+of = ".MuiLinearProgress-root[aria-valuenow]"
+max = 0
+
+[[rule]]
+id = "no-vanishing-word"
+says = "Avoid using auto-dismissing snackbars on web unless there's also inline feedback."
+from = "components/snackbar/guidelines"
+check = "number"
+of = ".MuiSnackbar-root"
+max = 0
+
+# ---------- words ----------
+
+[[rule]]
+id = "sentence-case"
+says = "Don’t use title case capitalization. Instead, use sentence case."
+from = "foundations/content-design/style-guide/ux-writing-best-practices"
+check = "words"
+of = "h1, h2, h3, .MuiButton-root, .places .MuiListItemButton-root, dt, th"
+never = "^[a-z]|^\\S+ (?!Parquet|ID\\b|[A-Z]\\b)[A-Z][a-z]"
+
+[[rule]]
+id = "no-caps"
+says = "Don't use caps block. Use sentence case for all product text."
+from = "foundations/content-design/style-guide/grammar-and-punctuation"
+check = "css_never"
+of = "uppercase|small-caps"
+
+[[rule]]
+id = "no-last-period"
+says = "Avoid using periods to end single sentences"
+from = "foundations/content-design/style-guide/grammar-and-punctuation"
+check = "words"
+of = "h1, h2, h3, p, li, dt, .MuiButton-root"
+never = "^[^.]*\\.$"
+
+[[rule]]
+id = "no-colon-in-heading"
+says = "Skip colons in headings"
+from = "foundations/content-design/style-guide/grammar-and-punctuation"
+check = "words"
+of = "h1, h2, h3, th"
+never = ":"
+
+[[rule]]
+id = "no-exclamation"
+says = "Avoid using exclamation marks for empty states and common tasks."
+from = "foundations/content-design/style-guide/grammar-and-punctuation"
+check = "words"
+of = "main"
+unless = "pre, [lang=ja]"
+never = "!"
+
+[[rule]]
+id = "no-em-dash"
+says = "Em dashes are best avoided in UX writing"
+from = "foundations/content-design/style-guide/grammar-and-punctuation"
+check = "words"
+of = "main"
+unless = "pre"
+never = "—"
+
+[[rule]]
+id = "en-dash-tight"
+says = "Use an en dash without spaces for ranges"
+from = "foundations/content-design/style-guide/grammar-and-punctuation"
+check = "words"
+of = "main"
+unless = "pre"
+never = "\\d–\\s|\\s–\\d|\\d –|– \\d"
+
+[[rule]]
+id = "contractions"
+says = "Avoid spelling out words that can be contractions"
+from = "foundations/content-design/style-guide/grammar-and-punctuation"
+check = "words"
+of = "main"
+unless = "pre"
+never = "\\b(do|does|did|is|are|can|will|has|have) ?not\\b"
+
+[[rule]]
+id = "no-latin"
+says = "Avoid Latin abbreviations in UI text such as e.g. or etc."
+from = "foundations/content-design/style-guide/ux-writing-best-practices"
+check = "words"
+of = "main"
+unless = "pre"
+never = "\\be\\.g\\.|\\bi\\.e\\.|\\betc\\b"
+
+[[rule]]
+id = "you"
+says = "Avoid using first person pronouns."
+from = "foundations/content-design/style-guide/word-choice"
+check = "words"
+of = "main"
+unless = "pre, [lang=ja]"
+never = "\\b(I|we|our|my|me|us)\\b"
+
+[[rule]]
+id = "no-ellipsis"
+says = "Don’t use ellipses in buttons or menu items"
+from = "foundations/content-design/style-guide/grammar-and-punctuation"
+check = "words"
+of = ".MuiButton-root"
+never = "…|\\.\\.\\."
+
+[[rule]]
+id = "commas"
+says = "Use commas in numbers between 1,000 and 1 million"
+from = "foundations/content-design/style-guide/grammar-and-punctuation"
+check = "words"
+of = ".facts dd, .pager, .decide > header"
+never = "\\b[1-9]\\d{3,}\\b"
+
+# ---------- where the console departs from Material 3 ----------
+
+[[rule]]
+id = "columns-in-line"
+says = "Primary text is aligned for easy scanning"
+from = "components/lists/guidelines"
+check = "in_columns"
+of = "table"
+
+[[rule]]
+id = "text-inside-its-cell"
+says = "Both the label and supporting text can wrap or be truncated."
+from = "components/lists/guidelines"
+check = "in_cell"
+of = "td, th"
+
+[[rule]]
+id = "numbers-in-one-piece"
+says = "If necessary, create a line break between words, or hyphenate longer words."
+from = "components/navigation-rail/guidelines"
+check = "whole"
+of = "td, th"
+like = "^[0-9]{4,}$"
+
+[[console]]
+id = "console-gap"
+instead = "The spacer between panes is 24dp."
+from = "foundations/layout/breakpoints/expanded"
+console = "White panels stand 8 pixels apart, and 8 from the window"
+check = "gap"
+of = ["main .list-panel", "main .open-panel"]
+is = 8
+
+[[console]]
+id = "console-rows"
+instead = "Target size must be at least 48x48dp"
+from = "components/lists/specs"
+console = "A row of a table with one line is 32 to 40 pixels high"
+check = "size"
+of = "table.list tbody tr"
+side = "height"
+min = 32
+max = 40
+
+[[console]]
+id = "console-text"
+instead = "Body styles are used for longer passages of text in your app."
+from = "styles/typography/applying-type"
+console = "Tables, fields and buttons have 14-pixel text"
+check = "style"
+of = "td, .MuiButton-root, .MuiInputBase-input"
+property = "font-size"
+in = ["14px"]
+
+[[console]]
+id = "console-buttons"
+instead = "Round buttons have containers with fully rounded corners"
+from = "components/buttons/guidelines"
+console = "Buttons are 32 to 36 pixels high, with corners of 8"
+check = "size"
+of = ".MuiButton-root:not(.MuiButton-sizeSmall)"
+side = "height"
+min = 32
+max = 36
+
+[[console]]
+id = "console-lines"
+instead = "Too many divider lines will make an interface look cluttered."
+from = "components/divider/guidelines"
+console = "A thin line stands under each row of a table, and in one color everywhere"
+check = "one_line_color"
+of = "td, th"
+
+[[console]]
+id = "console-list-width"
+instead = "the fixed pane should have a width of 412dp by default."
+from = "foundations/layout/breakpoints/large-extra-large"
+console = "The list grows with the window, and never takes more than its half"
+check = "size"
+of = "main .list-panel"
+side = "width"
+at = ["expanded", "large", "extra-large"]
+min = 320
+max = 440
+
+# ---------- what no machine can say ----------
+
+[[judged]]
+says = "Icons should symbolize the content of the page they open"
+from = "components/navigation-rail/guidelines"
+here = "Two frames for the pairs, people for the entities, a person under a lens for Find, a store for the run"
+
+[[judged]]
+says = "Simplifying to one primary task on each page, leveraging empty space to focus attention"
+from = "foundations/usability/overview"
+here = "Review decides, Entities shows who is one, Find asks for one customer, Run loads and saves"
+
+[[judged]]
+says = "In most cases, a state should be saved when navigating between detail views."
+from = "foundations/layout/canonical-examples/list-detail"
+here = "The page's address holds what is open. A new pair starts at its top, as its fields come first"
+
+[[judged]]
+says = "Placing two buttons as a group near content implies they’ll both affect it in similar ways"
+from = "foundations/layout/grids-spacing/spacing"
+here = "Same and Different stand together under the pair that they are about"
+
+[unused]  # components of Material 3 that the pages don't have, so that their rules don't apply
+components = [
+  "app-bars", "bottom-sheets", "button-groups", "cards", "carousel", "checkbox", "chips", "date-pickers", "dialogs",
+  "extended-fab", "fab-menu", "floating-action-button", "loading-indicator", "menus", "navigation-bar",
+  "navigation-drawer", "radio-button", "scroll-fields", "segmented-buttons", "side-sheets", "sliders", "snackbar",
+  "split-button", "switch", "tabs", "time-pickers", "toolbars",
+]

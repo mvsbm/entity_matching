@@ -15,14 +15,14 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.scope import Scope, build_scope, traverse_scope
 
-from nayose import gui, method, policies, run
+from nayose import method, policies, run, session
 from nayose.engines import duckdb_sql
 from nayose.procedures import TEMP_TABLE
 from scripts import design
 from tests.helpers import reserved_names
 
 ROOT = Path(__file__).resolve().parents[2]
-FILE_BUDGET = 98  # the most tracked files the repository holds. docs/domain.md is one: the words, objects and states
+FILE_BUDGET = 117  # the most tracked files the repository holds, 18 of them the source of the GUI's page (web/)
 DEEPEST = 10  # the most functions one inside another, from a command to the last one it reaches
 
 # ---------- the files ----------
@@ -375,8 +375,8 @@ def test_the_docs_list_the_states_of_the_page_as_the_code_holds_them() -> None:
     takes = {state: set(taken.split(", ")) - {"nothing"} for state, _, taken in rows}
     works = {job: state for state, jobs, _ in rows for job in jobs.split(", ") if job != "none"}
 
-    assert takes == gui.ALLOWED
-    assert works == gui.WORKS
+    assert takes == session.ALLOWED
+    assert works == session.WORKS
 
 
 def test_the_docs_name_each_word_s_place_in_the_code() -> None:

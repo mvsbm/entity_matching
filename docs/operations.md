@@ -156,29 +156,43 @@ powershell -ExecutionPolicy Bypass -File setup_venv.ps1
    .venv\Scripts\python -m nayose.gui --out runs\prod --compute temp_directory=runs\spill
    ```
 
-2. Click **Choose a file**, and choose the Parquet file of the records. The page shows how full each field is, before
-   any job starts.
-3. Click **Build**. The page shows each finished stage, and then the results.
-4. Click **Review the pairs**. Type from how many points you want to review, and click **List the pairs**.
-5. Answer each pair with **Same** or **Different**, or with the keys M and N. The answers wait under **Your answers**,
-   where you can change or remove them.
-6. Click **Apply decisions**. The records that you called the same are now one entity, and the page lists the pairs that
-   are left. It also names each pair that you called different and that other matches still join.
+2. On **Run**, click **Choose file**, and choose the Parquet file of the records. The page shows how full each field
+   is, before any job starts.
+3. Click **Build run**. The page shows each finished stage, and then says that the run is built.
+4. Open **Review**, choose from how many points you want to review, and click **List pairs**. In a wide window, the
+   first pair opens beside the list.
+5. Answer each pair with **Same** or **Different**, or with the keys M and N. The key S skips a pair, and the arrow keys
+   move through the list.
+6. Click **Your answers**. The page lists the answers that wait, and you can change or remove each one.
+7. Click **Apply answers**. The records that you called the same are now one entity, and the list holds the pairs that
+   are left.
+
+The page has four places, and each one serves one purpose:
+
+| Place | What a user does there |
+|---|---|
+| Review | Decides whether two records are the same customer. |
+| Entities | Sees which records are one customer, and changes a wrong decision. |
+| Find | Types what is known of a customer, and sees which entities it could belong to. Nothing typed there is stored. |
+| Run | Loads records, builds the run, adds records, saves the entities, and reads the report. |
+
+The button with three lines folds the sidebar to its icons, and unfolds it again. The search above every page opens the
+entity of a record by its ID. The key `/` leads to it.
 
 A record can hold several phones, addresses and customer numbers. The score compares every value of one record with
 every value of the other, and counts the best match of each field once. Review shows them all. A value that both records
-hold is on top, and any other that both hold is blue.
+hold is on top, and any other that both hold has the sign of a link. Where two values on top are nearly the same, the
+characters that differ are marked.
 
 Under these fields, Review shows the policies and claims of both records: the policy number with its dates, the product
 with its status, and the claim with its date of loss. No key, score or rule reads them. A row appears only if one of the
-two records has a value for it, and a policy number that both records hold is on top and blue. **Look up** shows the
-same for each record of an entity.
+two records has a value for it, and a policy number that both records hold is on top and has the sign of a link.
+**Entities** shows the same for each record of an entity.
 
 The page reads the policies from the Parquet file that the run was built from, so keep that file where it is. If the run
 doesn't say which file that was, the page asks for it once. `[gui]` in `nayose/config.toml` lists the columns.
 
-**Look up** finds a record by its ID or by typed values, and it shows the entity of a record with the decisions behind
-it. Change a wrong decision there. **Add new records** and **Build again** are on **Results**, and **Save the entities**
+**Entities** also names each pair that you called different and that other matches still join. **Save entities** on Run
 writes the ID and the entity of each record to `entities.parquet` in the run folder.
 
 To stop the GUI, press Ctrl+C in PowerShell. A job that is running stops too, and the run stays as it was. The answers
